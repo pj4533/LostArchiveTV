@@ -26,7 +26,7 @@ struct CachedVideo: Identifiable, Equatable {
     }
     
     var description: String {
-        metadata.metadata?.description ?? "Internet Archive random video clip"
+        metadata.metadata?.description.map(TextCleaningService.clean) ?? "Internet Archive random video clip"
     }
     
     var thumbnailURL: URL? {
