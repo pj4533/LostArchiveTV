@@ -98,7 +98,19 @@ struct CachedVideoTests {
         // Assert
         #expect(description == "Internet Archive random video clip")
     }
-    
+
+    @Test
+    func description_stripsHTMLFromMetadataDescription() {
+        // Arrange
+        let video = createTestVideo(identifier: "test123", description: "<p>Duck &amp; Cover</p><br>1951")
+
+        // Act
+        let description = video.description
+
+        // Assert
+        #expect(description == "Duck & Cover\n1951")
+    }
+
     @Test
     func thumbnailURL_constructsCorrectURL() {
         // Arrange

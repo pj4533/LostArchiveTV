@@ -133,7 +133,7 @@ extension SearchViewModel {
         
         // Set title and description from metadata
         let title = metadata.metadata?.title ?? identifier.identifier
-        let description = metadata.metadata?.description ?? "Internet Archive video"
+        let description = metadata.metadata?.description.map(TextCleaningService.clean) ?? "Internet Archive video"
         let filename = mp4File.name
         
         // Get estimated duration from metadata

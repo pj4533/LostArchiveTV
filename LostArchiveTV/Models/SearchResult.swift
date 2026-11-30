@@ -9,7 +9,7 @@ struct SearchResult: Identifiable, Equatable {
     
     // Computed properties for UI display
     var title: String { metadata["title"] ?? identifier.identifier }
-    var description: String { metadata["description"] ?? "" }
+    var description: String { metadata["description"].map(TextCleaningService.clean) ?? "" }
     var year: Int? { 
         guard let yearStr = metadata["year"], let year = Int(yearStr) else { return nil }
         return year

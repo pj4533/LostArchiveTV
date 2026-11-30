@@ -348,7 +348,7 @@ actor VideoLoadingService {
         
         // Set title and description from metadata
         let title = metadata.metadata?.title ?? identifier
-        let description = metadata.metadata?.description ?? "Internet Archive random video clip"
+        let description = metadata.metadata?.description.map(TextCleaningService.clean) ?? "Internet Archive random video clip"
         let filename = mp4File.name
         
         // Get estimated duration from metadata
