@@ -15,6 +15,9 @@ struct LostArchiveTVApp: App {
     @Environment(\.scenePhase) private var scenePhase
     
     init() {
+        // The unit tests run inside this app: stay idle so they are not disturbed
+        guard !AppRuntime.isRunningTests else { return }
+        
         // Initialize environment service to load API keys
         let environmentService = EnvironmentService.shared
         
@@ -44,7 +47,11 @@ struct LostArchiveTVApp: App {
     
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            if AppRuntime.isRunningTests {
+                EmptyView()
+            } else {
+                ContentView()
+            }
         }
         .onChange(of: scenePhase) { newPhase in
             switch newPhase {
