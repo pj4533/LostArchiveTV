@@ -73,18 +73,18 @@ class VideoPlaybackManager: ObservableObject {
     
     // MARK: - Cleanup
     
-    /// Cleans up all player resources
-    func cleanupPlayer() {
-        // Get player identifier for logging before cleanup
-        var playerPointerStr = "nil"
-        var playerItemStatus = -1
-        if let existingPlayer = player {
-            playerPointerStr = String(describing: ObjectIdentifier(existingPlayer))
-            playerItemStatus = existingPlayer.currentItem?.status.rawValue ?? -1
-        }
+    /// Lets go of the player without touching it. Its item and everything it has loaded stay usable, so the feed
+    /// can keep it for when the user swipes back.
+    func detach() {
+        removeObservers()
+        player = nil
+        isPlaying = false
+        currentTime = 0
+        videoDuration = 0
+        _currentVideoURL = nil
+    }
 
-        Logger.videoPlayback.debug("🧹 VP_MANAGER: Starting cleanup for player \(playerPointerStr), item status: \(playerItemStatus)")
-
+    private func removeObservers() {
         // Remove time observer
         if let timeObserverToken = timeObserverToken, let player = player {
             Logger.videoPlayback.debug("🧹 VP_MANAGER: Removing time observer")
@@ -113,6 +113,21 @@ class VideoPlaybackManager: ObservableObject {
                 object: currentItem
             )
         }
+    }
+
+    /// Cleans up all player resources
+    func cleanupPlayer() {
+        // Get player identifier for logging before cleanup
+        var playerPointerStr = "nil"
+        var playerItemStatus = -1
+        if let existingPlayer = player {
+            playerPointerStr = String(describing: ObjectIdentifier(existingPlayer))
+            playerItemStatus = existingPlayer.currentItem?.status.rawValue ?? -1
+        }
+
+        Logger.videoPlayback.debug("🧹 VP_MANAGER: Starting cleanup for player \(playerPointerStr), item status: \(playerItemStatus)")
+
+        removeObservers()
 
         // Log URL before clearing
         if let url = _currentVideoURL {

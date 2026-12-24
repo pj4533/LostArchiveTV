@@ -14,6 +14,12 @@ extension VideoPlaybackManager {
     
     /// Uses an existing player instance instead of creating a new one
     func useExistingPlayer(_ player: AVPlayer) {
+        // Cleaning up first would empty the very player that is about to be used
+        guard player !== self.player else {
+            player.rate = 1
+            return
+        }
+
         let playerPointer = String(describing: ObjectIdentifier(player))
         Logger.videoPlayback.debug("🔄 VP_MANAGER: Using existing player \(playerPointer) (preserving seek position)")
         Logger.videoPlayback.info("📍 PLAYER_INIT: useExistingPlayer() called with player \(playerPointer)")
@@ -42,9 +48,11 @@ extension VideoPlaybackManager {
             Logger.videoPlayback.warning("🔄 VP_MANAGER: Could not extract URL from player asset")
         }
 
+        // Before starting it: reading the buffer of a player that just started holds up the main thread for 40 ms
+        SwipeMetrics.landed(player)
+
         // Set playback rate to 1 (normal speed)
         self.player?.rate = 1.0
-        SwipeMetrics.landed(player)
 
         // Add time observer
         setupTimeObserver()
