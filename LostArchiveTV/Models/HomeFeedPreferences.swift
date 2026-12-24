@@ -14,6 +14,7 @@ class HomeFeedPreferences {
     static let enabledCollectionsKey = "EnabledCollections"
     static let legacyIdentifiersKey = "UserSelectedIdentifiers"
     static let hasAddedALFPresetKey = "HasAddedALFPreset"
+    static let hasMigratedLegacyIdentifiersKey = "HasMigratedLegacyIdentifiers"
     
     private let defaults: UserDefaults
     private var presets: [FeedPreset] = []
@@ -162,36 +163,47 @@ class HomeFeedPreferences {
         savePresets()
     }
     
-    // Create initial preset from legacy settings if needed
+    // Turn what was saved before presets existed into a preset
     private func migrateToPresetsIfNeeded() {
-        // Skip if we already have presets
-        if !presets.isEmpty {
-            return
+        let hasMigratedIdentifiers = defaults.bool(forKey: Self.hasMigratedLegacyIdentifiersKey)
+        // Set last, so that nothing is lost if the app is interrupted before the preset is saved
+        defer { defaults.set(true, forKey: Self.hasMigratedLegacyIdentifiersKey) }
+        
+        let identifiers = hasMigratedIdentifiers
+            ? []
+            : SavedList.load(UserSelectedIdentifier.self, forKey: Self.legacyIdentifiersKey, from: defaults)
+        
+        if presets.isEmpty && !shouldUseDefaultCollections() {
+            // The custom feed needs a preset, even an empty one
+            addPreset(FeedPreset(
+                name: Self.migratedPresetName,
+                enabledCollections: legacyEnabledCollections ?? [],
+                savedIdentifiers: identifiers,
+                isSelected: true
+            ))
+            logger.debug("Migrated legacy settings to a preset")
+        } else if !identifiers.isEmpty && !wereMigratedBefore(identifiers) {
+            // Versions up to 1.1 left these behind when the default feed was on. Not selected, so that
+            // the feed stays the same (without any other preset it does become the selected one).
+            addPreset(FeedPreset(
+                name: "Saved Videos",
+                enabledCollections: legacyEnabledCollections ?? [],
+                savedIdentifiers: identifiers
+            ))
+            logger.debug("Migrated \(identifiers.count) legacy identifiers to a preset")
         }
+    }
+    
+    private static let migratedPresetName = "Current"
+    
+    // Versions up to 1.1 did not record that they had migrated. The preset they made was always the first one,
+    // because the ALF preset is only added later. It may have been renamed or changed since.
+    private func wereMigratedBefore(_ identifiers: [UserSelectedIdentifier]) -> Bool {
+        guard let first = presets.first else { return false }
+        if first.name == Self.migratedPresetName { return true }
         
-        // Skip if using default collections
-        if shouldUseDefaultCollections() {
-            return
-        }
-        
-        // Get legacy enabled collections
-        let legacyCollections = legacyEnabledCollections ?? []
-        
-        // Get the identifiers saved before presets existed
-        let savedIdentifiers = SavedList.load(UserSelectedIdentifier.self, forKey: Self.legacyIdentifiersKey, from: defaults)
-        
-        // Create a preset from legacy settings
-        let currentPreset = FeedPreset(
-            name: "Current",
-            enabledCollections: legacyCollections,
-            savedIdentifiers: savedIdentifiers,
-            isSelected: true
-        )
-        
-        presets = [currentPreset]
-        savePresets()
-        
-        logger.debug("Migrated legacy settings to 'Current' preset")
+        let legacy = Set(identifiers.map(\.identifier))
+        return first.name != "ALF" && first.savedIdentifiers.contains { legacy.contains($0.identifier) }
     }
     
     // Call this before showing the presets
