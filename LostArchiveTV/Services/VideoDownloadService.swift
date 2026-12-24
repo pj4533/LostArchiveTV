@@ -1,5 +1,4 @@
 import Foundation
-import Photos
 import OSLog
 import AVFoundation
 import ObjectiveC
@@ -37,8 +36,8 @@ class VideoDownloadService {
         completionHandler: @escaping (Result<Void, Error>) -> Void
     ) {
         // Check photo library permission
-        PHPhotoLibrary.requestAuthorization { status in
-            if status == .authorized {
+        Task {
+            if await PhotoLibrary.requestAddAccess() {
                 // Get the current video URL from the VideoPlayerViewModel
                 Task {
                     do {

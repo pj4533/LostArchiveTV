@@ -1,62 +1,31 @@
 import Foundation
 import AVFoundation
-import Photos
 import OSLog
 import UIKit
 
 class VideoTrimManager {
     private let logger = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "trimming")
     
-    func trimVideo(url: URL, startTime: CMTime, endTime: CMTime, completion: @escaping (Result<URL, Error>) -> Void) {
+    /// Exports part of a video and hands the file to `use`. The file is deleted afterwards, whatever happens.
+    func withTrimmedVideo(
+        from url: URL,
+        startTime: CMTime,
+        endTime: CMTime,
+        use: (URL) async throws -> Void
+    ) async throws {
         self.logger.info("Starting trim process with URL: \(url.absoluteString)")
         
         // Validate the source file exists
-        if !FileManager.default.fileExists(atPath: url.path) {
+        guard FileManager.default.fileExists(atPath: url.path) else {
             self.logger.error("Source file does not exist: \(url.path)")
-            completion(.failure(NSError(domain: "VideoTrimManager", code: 1, userInfo: [NSLocalizedDescriptionKey: "Source video file not found"])))
-            return
+            throw NSError(domain: "VideoTrimManager", code: 1, userInfo: [NSLocalizedDescriptionKey: "Source video file not found"])
         }
         
-        // Create a unique output URL in documents directory
-        let documentsDirectory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-        let dateFormatter = DateFormatter()
-        dateFormatter.dateFormat = "yyyyMMdd_HHmmss"
-        let dateString = dateFormatter.string(from: Date())
-        let outputURL = documentsDirectory.appendingPathComponent("trimmed_\(dateString).mp4")
+        let outputURL = TrimmedVideoFile.makeURL()
+        defer { try? FileManager.default.removeItem(at: outputURL) }
         
-        // Clean up any existing file
-        if FileManager.default.fileExists(atPath: outputURL.path) {
-            try? FileManager.default.removeItem(at: outputURL)
-        }
-        
-        // Create the asset
-        let asset = AVAsset(url: url)
-        
-        // Launch async task to perform the trim
-        Task {
-            do {
-                try await self.performTrim(asset: asset, startTime: startTime, endTime: endTime, outputURL: outputURL)
-                
-                // Success - save to Photos library
-                let success = try await self.saveToPhotosLibrary(videoURL: outputURL)
-                if success {
-                    self.logger.info("Video saved to Photos library")
-                } else {
-                    self.logger.warning("Video wasn't saved to Photos library")
-                }
-                
-                // Return success to caller
-                DispatchQueue.main.async {
-                    completion(.success(outputURL))
-                }
-                
-            } catch {
-                self.logger.error("Trim failed: \(error.localizedDescription)")
-                DispatchQueue.main.async {
-                    completion(.failure(error))
-                }
-            }
-        }
+        try await performTrim(asset: AVURLAsset(url: url), startTime: startTime, endTime: endTime, outputURL: outputURL)
+        try await use(outputURL)
     }
     
     // Modern async/await implementation of video trimming
@@ -136,30 +105,6 @@ class VideoTrimManager {
         } catch {
             self.logger.error("Trim operation failed: \(error.localizedDescription)")
             throw error
-        }
-    }
-    
-    // Helper method to save video to Photos library using Swift Concurrency
-    private func saveToPhotosLibrary(videoURL: URL) async throws -> Bool {
-        return try await withCheckedThrowingContinuation { continuation in
-            PHPhotoLibrary.requestAuthorization { status in
-                if status == .authorized {
-                    PHPhotoLibrary.shared().performChanges {
-                        PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: videoURL)
-                    } completionHandler: { success, error in
-                        if let error = error {
-                            continuation.resume(throwing: error)
-                        } else {
-                            continuation.resume(returning: success)
-                        }
-                    }
-                } else {
-                    let error = NSError(domain: "VideoTrimManager", code: 9, userInfo: [
-                        NSLocalizedDescriptionKey: "Permission to access Photos not granted"
-                    ])
-                    continuation.resume(throwing: error)
-                }
-            }
         }
     }
     

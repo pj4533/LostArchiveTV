@@ -18,6 +18,10 @@ struct LostArchiveTVApp: App {
         // The unit tests run inside this app: stay idle so they are not disturbed
         guard !AppRuntime.isRunningTests else { return }
         
+        Task.detached(priority: .utility) {
+            TrimmedVideoFile.removeLeftovers()
+        }
+        
         // Initialize environment service to load API keys
         let environmentService = EnvironmentService.shared
         

@@ -1,6 +1,5 @@
 import Foundation
 import AVFoundation
-import Photos
 import OSLog
 
 /// Manages exporting trimmed videos and saving to the photo library
@@ -39,53 +38,18 @@ class VideoExportService {
             ])
         }
         
-        // Check for Photos permission
-        let authStatus = try await checkPhotosPermission()
-        
-        if authStatus != .authorized {
+        // Ask before the export, which can take a while
+        guard await PhotoLibrary.requestAddAccess() else {
             throw NSError(domain: "VideoExport", code: 3, userInfo: [
                 NSLocalizedDescriptionKey: "Permission to save to Photos is required. Please allow in Settings."
             ])
         }
         
-        // Perform the trim and get the output URL
-        let outputURL = try await performTrim(url: localFileURL, startTime: startTime, endTime: endTime)
+        try await trimManager.withTrimmedVideo(from: localFileURL, startTime: startTime, endTime: endTime) { clip in
+            try await PhotoLibrary.addVideo(at: clip)
+        }
         
-        // Successfully saved
-        logger.info("Video successfully trimmed and saved to \(outputURL)")
+        logger.info("Video successfully trimmed and saved to Photos")
         return true
-    }
-    
-    /// Check for Photo Library permission
-    /// - Returns: Authorization status
-    /// - Throws: Error during permission check
-    private func checkPhotosPermission() async throws -> PHAuthorizationStatus {
-        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<PHAuthorizationStatus, Error>) in
-            PHPhotoLibrary.requestAuthorization { status in
-                continuation.resume(returning: status)
-            }
-        }
-    }
-    
-    /// Perform the trim operation
-    /// - Parameters:
-    ///   - url: The URL of the video file to trim
-    ///   - startTime: Start time for the trim
-    ///   - endTime: End time for the trim
-    /// - Returns: URL of the trimmed video
-    /// - Throws: Error if trim fails
-    private func performTrim(url: URL, startTime: CMTime, endTime: CMTime) async throws -> URL {
-        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
-            trimManager.trimVideo(url: url, startTime: startTime, endTime: endTime) { result in
-                switch result {
-                case .success(let outputURL):
-                    self.logger.info("Trim successful. Output URL: \(outputURL)")
-                    continuation.resume(returning: outputURL)
-                case .failure(let error):
-                    self.logger.error("Trim failed: \(error.localizedDescription)")
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
     }
 }
