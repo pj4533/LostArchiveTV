@@ -40,10 +40,6 @@ class PineconeService {
         request.addValue(apiKey, forHTTPHeaderField: "Api-Key")
         request.addValue("application/json", forHTTPHeaderField: "Content-Type")
         
-        // Log headers for debugging
-        let headers = request.allHTTPHeaderFields ?? [:]
-        Logger.network.debug("Pinecone Request Headers: \(headers)")
-        
         var requestBody: [String: Any] = [
             "vector": vector,
             "topK": topK,
@@ -88,12 +84,10 @@ class PineconeService {
             Logger.network.error("""
             PINECONE ERROR (\(httpResponse.statusCode)):
             URL: \(self.baseURL.absoluteString)
-            Headers: \(httpResponse.allHeaderFields)
             Body: \(errorString)
             
             Original Request:
             Method: \(request.httpMethod ?? "")
-            Headers: \(headers)
             """)
             
             throw NetworkError.serverError(statusCode: httpResponse.statusCode, message: errorString)
