@@ -6,6 +6,8 @@ struct VideoInfoOverlay: View {
     /// The video this belongs to. It can be a neighbour of the one on screen.
     @ObservedObject var slot: QueueSlot
     let isCurrent: Bool
+    /// The home feed has a settings button. Lists have a back button instead.
+    var showsSettings = true
     
     @State private var downloadedVideoURL: URL? = nil
     @State private var showSettings = false
@@ -14,7 +16,7 @@ struct VideoInfoOverlay: View {
     private let logger = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "ui")
     
     // Reference to the view model - passed from parent
-    @ObservedObject var viewModel: VideoPlayerViewModel
+    @ObservedObject var viewModel: QueueFeedViewModel
     /// Publishes the playback time.
     @ObservedObject var playbackManager: VideoPlaybackManager
     
@@ -39,12 +41,13 @@ struct VideoInfoOverlay: View {
     }
     
     var body: some View {
+        let text = viewModel.text(for: slot, video: slot.video)
         ZStack {
             // Bottom info panel with gradient background
             BottomInfoPanel(
-                title: slot.video?.title,
+                title: text.title,
                 collection: slot.descriptor.identifier.collection,
-                description: slot.video?.description,
+                description: text.description,
                 identifier: slot.identifier,
                 filename: slot.video?.mp4File.name,
                 currentTime: time,
@@ -56,11 +59,13 @@ struct VideoInfoOverlay: View {
             // Right-side buttons
             ButtonPanel(
                 viewModel: viewModel,
+                showsSettingsButton: showsSettings,
                 showSettings: $showSettings,
                 identifier: slot.identifier,
                 isFavorite: viewModel.isFavorite(slot),
                 startTrimFlow: startTrimFlow
             )
+            .padding(.trailing, showsSettings ? 0 : 8)
         }
         // Nothing else may use the player or the connection while a video is being trimmed. The two changes always
         // come in this order, however quickly the sheet is closed.

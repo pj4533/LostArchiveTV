@@ -13,6 +13,7 @@ import AVKit
 class FavoritesManager: ObservableObject {
     @Published private(set) var favorites: [CachedVideo] = []
     private let favoritesKey = "com.lostarchivetv.favorites"
+    private let defaults: UserDefaults
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
     
@@ -26,14 +27,15 @@ class FavoritesManager: ObservableObject {
         let timestamp: Date?
     }
     
-    init() {
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         loadFavorites()
     }
     
     func loadFavorites() {
         favorites = []
         Logger.metadata.debug("Loading favorites from UserDefaults")
-        guard let data = UserDefaults.standard.data(forKey: favoritesKey),
+        guard let data = defaults.data(forKey: favoritesKey),
               let storedFavorites = try? decoder.decode([StoredFavorite].self, from: data) else {
             Logger.metadata.debug("No favorites found in UserDefaults")
             return
@@ -127,8 +129,7 @@ class FavoritesManager: ObservableObject {
         }
         
         if let data = try? encoder.encode(storedFavorites) {
-            UserDefaults.standard.set(data, forKey: favoritesKey)
-            UserDefaults.standard.synchronize()
+            defaults.set(data, forKey: favoritesKey)
             Logger.metadata.debug("Saved \(storedFavorites.count) favorites to UserDefaults")
         }
     }

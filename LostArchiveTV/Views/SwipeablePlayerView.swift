@@ -6,180 +6,92 @@
 //
 
 import SwiftUI
-import AVKit
-import AVFoundation
-import OSLog
 
-struct SwipeablePlayerView<Provider: VideoProvider & ObservableObject>: View {
-    @ObservedObject var provider: Provider
-    // Use the provider's transition manager instead of creating a new one
-    private var transitionManager: VideoTransitionManager {
-        // Return the provider's transition manager if it exists
-        return provider.transitionManager ?? VideoTransitionManager()
-    }
+/// The full-screen player of any feed: one page per video, with its details and buttons.
+struct SwipeablePlayerView: View {
+    @ObservedObject var viewModel: QueueFeedViewModel
+    @ObservedObject private var queue: PlaybackQueue
     @StateObject private var viewState = PlayerViewState()
 
-    // Make the transitionManager accessible to the provider for direct preloading
-    var onPreloadReady: ((VideoTransitionManager) -> Void)? = nil
-    @State private var dragOffset: CGFloat = 0
-    @State private var isDragging = false
-    @State private var showBackButton = false
+    /// For a player shown on top of a list. Adds a back button.
+    private let isPresented: Binding<Bool>?
 
-    // Track downloaded URL for trimming
-    @State private var downloadedVideoURL: URL? = nil
+    init(viewModel: QueueFeedViewModel, isPresented: Binding<Bool>? = nil) {
+        self.viewModel = viewModel
+        queue = viewModel.feedQueue
+        self.isPresented = isPresented
+    }
 
-    // Optional binding for dismissal in modal presentations
-    var isPresented: Binding<Bool>?
-
-    // Use the TrimWorkflowStep enum from PlayerViewState
-    typealias TrimWorkflowStep = PlayerViewState.TrimWorkflowStep
-    
     var body: some View {
-        GeometryReader { geometry in
-            videos(in: geometry)
-            // Sheet for trim workflow (only when a trim step is active)
-            .overlay {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            QueuePagerView(queue: queue, willMove: viewModel.resetPlaybackRate) { slot, isCurrent in
                 ZStack {
-                    // Trim overlay
-                    TrimOverlayView(
-                        provider: provider,
-                        viewState: viewState,
-                        downloadedVideoURL: $downloadedVideoURL
-                    )
-
-                    // Saved identifier notification overlay
-                    NotificationOverlayView(viewState: viewState)
+                    QueueVideoView(slot: slot, isCurrent: isCurrent, isOffline: queue.health == .offline,
+                                   tryAnother: queue.canAdvance ? { queue.advance() } : nil)
+                    VideoInfoOverlay(slot: slot, isCurrent: isCurrent, showsSettings: isPresented == nil, viewModel: viewModel,
+                                     playbackManager: viewModel.playbackManager)
                 }
             }
-            // Present preset selection sheet when the provider's isShowingPresetSelection is true
-            .sheet(isPresented: checkIfBaseViewModel() ?? .constant(false)) {
-                if let baseViewModel = provider as? BaseVideoViewModel,
-                   let data = baseViewModel.presetSelectionData {
-                    PresetSelectionView(
-                        viewModel: HomeFeedSettingsViewModel(databaseService: DatabaseService.shared),
-                        isPresented: checkIfBaseViewModel() ?? .constant(false),
-                        identifier: data.identifier,
-                        title: data.title,
-                        collection: data.collection,
-                        fileCount: data.fileCount,
-                        onSave: { title, presetName in
-                            // Show saved confirmation
-                            viewState.showSavedConfirmation(title: title, presetName: presetName)
-                            
-                            // Also close the sheet
-                            baseViewModel.isShowingPresetSelection = false
-                            baseViewModel.presetSelectionData = nil
-                        }
-                    )
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
-                }
-            }
-            .onAppear {
-                // Show back button if this is a modal presentation
-                showBackButton = isPresented != nil
-                
-                // Assign transition manager to provider
-                configureProvider(provider)
-                
-                // No need to call preloadVideos() here - the video loading system 
-                // already handles preloading through ensureVideosAreCached() after 
-                // the first video loads. This prevents duplicate video loading.
-                
-                // Setup trim observer
-                viewState.setupTrimObserver {
-                    startTrimFlow()
-                }
-                
-                // Setup notification observer
-                viewState.setupNotificationObserver()
-            }
-            .onDisappear {
-                // Clean up resources when view disappears
-                Logger.caching.debug("SwipeablePlayerView disappearing - removing observers")
+            .modifier(DoubleSpeedGesture(provider: viewModel, video: queue.current?.id))
 
-                // Remove observers
-                viewState.removeObservers()
+            if let isPresented { backButton { isPresented.wrappedValue = false } }
 
-                // Reset trim state
-                viewState.trimStep = .none
-                downloadedVideoURL = nil
-            }
+            // Saved identifier notification overlay
+            NotificationOverlayView(viewState: viewState)
         }
-    }
-    
-    @ViewBuilder
-    private func videos(in geometry: GeometryProxy) -> some View {
-        if let queue = provider.queue {
-            QueuePagerView(queue: queue, willMove: endDoubleSpeed) { slot, isCurrent in
-                if let home = provider as? VideoPlayerViewModel {
-                    ZStack {
-                        QueueVideoView(slot: slot, isCurrent: isCurrent, isOffline: queue.health == .offline)
-                        VideoInfoOverlay(slot: slot, isCurrent: isCurrent, viewModel: home,
-                                         playbackManager: home.playbackManager)
+        .sheet(isPresented: $viewModel.isShowingPresetSelection, onDismiss: {
+            // Opening the sheet paused the video
+            Task { await viewModel.resumePlayback() }
+        }) {
+            if let data = viewModel.presetSelectionData {
+                PresetSelectionView(
+                    viewModel: HomeFeedSettingsViewModel(databaseService: DatabaseService.shared),
+                    isPresented: $viewModel.isShowingPresetSelection,
+                    identifier: data.identifier,
+                    title: data.title,
+                    collection: data.collection,
+                    fileCount: data.fileCount,
+                    onSave: { title, presetName in
+                        // Show saved confirmation
+                        viewState.showSavedConfirmation(title: title, presetName: presetName)
+
+                        // Also close the sheet
+                        viewModel.isShowingPresetSelection = false
+                        viewModel.presetSelectionData = nil
                     }
-                }
+                )
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
             }
-            .modifier(DoubleSpeedGesture(provider: provider, video: queue.current?.id))
-        } else {
-            // Feeds that do not have a queue yet
-            VideoLayersView(
-                geometry: geometry,
-                provider: provider,
-                transitionManager: transitionManager,
-                dragOffset: $dragOffset,
-                isPresented: isPresented,
-                showBackButton: showBackButton
-            )
-            .frame(width: geometry.size.width, height: geometry.size.height)
-            .contentShape(Rectangle())
-            .addVideoGestures(
-                transitionManager: transitionManager,
-                provider: provider,
-                geometry: geometry,
-                dragOffset: $dragOffset,
-                isDragging: $isDragging
-            )
         }
+        .onAppear { viewState.setupNotificationObserver() }
+        .onDisappear { viewState.removeObservers() }
     }
 
-    private func endDoubleSpeed() {
-        (provider as? any VideoControlProvider)?.resetPlaybackRate()
-    }
+    /// Stays in place while the pages move.
+    private func backButton(action: @escaping () -> Void) -> some View {
+        VStack {
+            HStack {
+                Button(action: action) {
+                    Image(systemName: "chevron.left")
+                        .font(.title2)
+                        .foregroundColor(.white)
+                        .padding(12)
+                        .background(Circle().fill(Color.black.opacity(0.5)))
+                }
+                .accessibilityLabel("Back")
+                .padding(.top, 50)
+                .padding(.leading, 16)
 
-    // Configure any additional provider setup if needed
-    private func configureProvider(_ provider: Provider) {
-        guard provider.queue == nil else { return }
-        // Log the transition manager we're using
-        Logger.caching.info("Using provider's transition manager: \(String(describing: ObjectIdentifier(transitionManager)))")
-
-        // Use the callback if provided (for custom provider types)
-        onPreloadReady?(transitionManager)
-    }
-    
-    // Function to start the trim flow for any video provider
-    private func startTrimFlow() {
-        guard let _ = provider as? BaseVideoViewModel else { return }
-
-        // Log the action
-        Logger.caching.debug("Starting trim flow for \(type(of: provider))")
-
-        // Start the trim workflow with the download step
-        viewState.trimStep = .downloading
-    }
-    
-    // Helper function to get BaseVideoViewModel binding for sheet presentation
-    private func checkIfBaseViewModel() -> Binding<Bool>? {
-        if let baseViewModel = provider as? BaseVideoViewModel {
-            return Binding<Bool>(
-                get: { baseViewModel.isShowingPresetSelection },
-                set: { baseViewModel.isShowingPresetSelection = $0 }
-            )
+                Spacer()
+            }
+            Spacer()
         }
-        return nil
     }
 }
 
 #Preview {
-    SwipeablePlayerView(provider: VideoPlayerViewModel(favoritesManager: FavoritesManager()))
+    SwipeablePlayerView(viewModel: VideoPlayerViewModel(favoritesManager: FavoritesManager()))
 }

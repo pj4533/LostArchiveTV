@@ -103,23 +103,7 @@ extension TransitionPreloadManager {
         
         // If we reach here, there's no previous video in history
         
-        // Special handling for FavoritesViewModel
-        if let favoritesViewModel = provider as? FavoritesViewModel {
-            // For favorites view, check if we still have favorites in the list
-            let favorites = await MainActor.run { favoritesViewModel.favorites }
-            
-            // If we have more than one favorite, circularly navigate to enable looping
-            if favorites.count > 1 {
-                // We should have been able to get a previous video above, so if we reached here, something's wrong
-                Logger.caching.warning("Failed to preload previous favorite video")
-            } else {
-                // If only one favorite exists, don't enable swiping
-                Logger.caching.info("Only one favorite video found, not marking previous as ready")
-            }
-        } else {
-            // For regular providers (like VideoPlayerViewModel), no previous video means we're at the start
-            Logger.caching.info("ℹ️ PRELOAD PREV: No previous video in history, skipping preload")
-        }
+        Logger.caching.info("ℹ️ PRELOAD PREV: No previous video in history, skipping preload")
         
         // Mark previous as not ready since there's nothing to load
         await MainActor.run {

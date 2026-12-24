@@ -5,167 +5,52 @@
 //  Created by Claude on 4/24/25.
 //
 
-import SwiftUI
-import AVKit
-import AVFoundation
-import OSLog
+import Combine
+import Foundation
 
+/// Plays the stored favorites, each with the file and start position it was saved with.
 @MainActor
-class FavoritesViewModel: BaseVideoViewModel, VideoProvider, CacheableProvider {
-    // Services - required by CacheableProvider protocol
-    let archiveService = ArchiveService()
-    let cacheManager = VideoCacheManager()
-    let cacheService = VideoCacheService()
-    
-    // Favorites manager
-    internal let favoritesManager: FavoritesManager
-    
-    // Additional published properties
-    @Published var currentVideo: CachedVideo?
-    @Published var showMetadata = false
-    
-    // Video management - needs to be public for VideoTransitionManager
-    // Changed to internal with setter for extensions to access
-    internal var currentIndex: Int = 0
-    
-    // Reference to the transition manager for preloading
-    var transitionManager: VideoTransitionManager? = nil
-    
-    // Reference to feed view model for pagination support
-    weak var linkedFeedViewModel: FavoritesFeedViewModel?
-    
-    override init() {
-        // This empty init is needed to satisfy the compiler
-        // We'll use the designated init instead
-        fatalError("Use init(favoritesManager:) instead")
+class FavoritesViewModel: ListFeedViewModel {
+    init(favoritesManager: FavoritesManager, configuration: PlaybackQueue.Configuration = .init(),
+         connectivity: AsyncStream<NetworkConditions>? = nil, resolve: PlaybackQueue.Resolver? = nil) {
+        super.init(feedName: "FavoritesViewModel",
+                   source: ListFeedSource(items: {
+                       favoritesManager.favorites.map { ArchiveIdentifier(identifier: $0.identifier, collection: $0.collection) }
+                   }),
+                   favoritesManager: favoritesManager, configuration: configuration, connectivity: connectivity,
+                   resolve: resolve ?? Self.resolver(favoritesManager))
+        favoritesManager.$favorites
+            .dropFirst()
+            // The publisher speaks before the list has changed
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.source.itemsDidChange() }
+            .store(in: &feedSubscriptions)
     }
-    
-    init(favoritesManager: FavoritesManager) {
-        self.favoritesManager = favoritesManager
-        
-        // Call base class init
-        super.init()
-        
-        // Setup property synchronization
-        setupVideoPropertySynchronization()
-    }
-    
-    /// Sets up synchronization between currentVideo and base class properties
-    private func setupVideoPropertySynchronization() {
-        // When currentVideo changes, update all the base class properties
-        Task {
-            // Use delayed update to allow properties to be properly initialized
-            try? await Task.sleep(for: .seconds(0.1))
-            
-            // Set initial values from currentVideo (if available)
-            updateBasePropertiesFromCurrentVideo()
+
+    private static func resolver(_ favoritesManager: FavoritesManager) -> PlaybackQueue.Resolver {
+        let resolver = VideoResolver(archiveService: ArchiveService())
+        return { descriptor in
+            let id = descriptor.identifier.identifier
+            let favorite = await MainActor.run { favoritesManager.favorites.first { $0.identifier == id } }
+            // Taken off the list while it was loading
+            guard let favorite else { return try await resolver.resolve(descriptor) }
+            return try await resolver.resolve(favorite: favorite, isRetry: descriptor.isRetry)
         }
     }
-    
-    /// Updates base class properties from currentVideo
-    internal func updateBasePropertiesFromCurrentVideo() {
-        if let video = currentVideo {
-            currentIdentifier = video.identifier
-            currentTitle = video.title
-            currentCollection = video.collection
-            currentDescription = video.description
-            currentFilename = video.mp4File.name
 
-            // Update total files count
-            Task {
-                do {
-                    let metadata = try await self.archiveService.fetchMetadata(for: video.identifier)
+    override func text(for slot: QueueSlot, video: CachedVideo?) -> (title: String?, description: String?) {
+        let video = video ?? favoritesManager.favorites.first { $0.identifier == slot.identifier }
+        return (video?.title, video?.description)
+    }
 
-                    self.totalFiles = PlayableFileSelector.selectFiles(from: metadata.files).count
-                    Logger.files.info("📊 FILE COUNT: [\(video.identifier)] \(self.totalFiles) videos")
-                } catch {
-                    Logger.files.error("❌ FILE COUNT: [\(video.identifier)] Failed to get file count: \(error.localizedDescription)")
-                    self.totalFiles = 0
-                }
-            }
-        }
-    }
-    
-    // MARK: - VideoControlProvider Protocol Overrides
-    
-    override var isFavorite: Bool {
-        guard let currentVideo = currentVideo else { return false }
-        return favoritesManager.isFavorite(currentVideo)
-    }
-    
+    /// Taking the current video off the list moves on to the one after it, or to the one before at the end of the
+    /// list. The last favorite stays on screen, where it can be added again.
     override func toggleFavorite() {
-        guard let currentVideo = currentVideo else { return }
-        
-        favoritesManager.toggleFavorite(currentVideo)
-        
-        // If we're unfavoriting the current video, move to the next one
-        if !favoritesManager.isFavorite(currentVideo) {
-            handleVideoRemoval()
-        }
-        
-        objectWillChange.send()
-    }
-    
-    private func handleVideoRemoval() {
-        // If we've unfavorited the current video, we need to move to another one
-        let favorites = favoritesManager.favorites
-        
-        // If no favorites left, clear the current video
-        if favorites.isEmpty {
-            currentVideo = nil
-            return
-        }
-        
-        // Adjust index if needed
-        if currentIndex >= favorites.count {
-            currentIndex = favorites.count - 1
-        }
-        
-        // Load the video at the adjusted index
-        if currentIndex < favorites.count {
-            setCurrentVideo(favorites[currentIndex])
-        }
-    }
-    
-    // MARK: - CacheableProvider Protocol
-    
-    // NOTE: We don't need to override ensureVideosAreCached() anymore
-    // The base implementation now uses TransitionPreloadManager.ensureAllCaching()
-    // which handles both general caching and transition caching in one call
-    
-    /// Helper method to convert favorites to identifiers for caching
-    func getFavoritesAsIdentifiers() -> [ArchiveIdentifier] {
-        // Convert favorites to ArchiveIdentifiers
-        return favoritesManager.favorites.map { favorite in
-            ArchiveIdentifier(
-                identifier: favorite.identifier,
-                collection: favorite.collection
-            )
-        }
-    }
-    
-    /// Returns identifiers to use for caching, implementing CacheableProvider protocol
-    func getIdentifiersForGeneralCaching() -> [ArchiveIdentifier] {
-        // Convert favorites to ArchiveIdentifiers
-        let favorites = favoritesManager.favorites
-        
-        // Return empty array if no favorites
-        guard !favorites.isEmpty else { return [] }
-        
-        // Focus on the current index and the next few favorites
-        let startIndex = currentIndex
-        let endIndex = min(startIndex + 3, favorites.count)
-        
-        var identifiers: [ArchiveIdentifier] = []
-        for i in startIndex..<endIndex {
-            if i < favorites.count {
-                identifiers.append(ArchiveIdentifier(
-                    identifier: favorites[i].identifier,
-                    collection: favorites[i].collection
-                ))
-            }
-        }
-        
-        return identifiers
+        let slot = feedQueue.current
+        super.toggleFavorite()
+        guard let slot, !isFavorite(slot) else { return source.itemsDidChange() }
+        let wasLast = slot.descriptor.position.map { $0.index >= favoritesManager.favorites.count } ?? false
+        source.itemsDidChange()
+        if wasLast, feedQueue.canGoBack { feedQueue.goBack() } else { feedQueue.advance() }
     }
 }

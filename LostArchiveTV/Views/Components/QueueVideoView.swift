@@ -11,6 +11,8 @@ struct QueueVideoView: View {
     @ObservedObject var slot: QueueSlot
     let isCurrent: Bool
     var isOffline = false
+    /// Offered when the video cannot be played.
+    var tryAnother: (() -> Void)?
 
     @State private var pictureOf: ObjectIdentifier?
 
@@ -42,8 +44,7 @@ struct QueueVideoView: View {
                         .animation(.easeOut(duration: 0.15), value: hasPicture)
                         .allowsHitTesting(false)
                     if isCurrent, !slot.isReady {
-                        SlotStatusView(slot: slot, isOffline: isOffline)
-                            .allowsHitTesting(false)
+                        SlotStatusView(slot: slot, isOffline: isOffline, tryAnother: tryAnother)
                     }
                 }
                 .aspectRatio(1, contentMode: .fit)
@@ -130,33 +131,53 @@ private struct StillFrameView: View {
     }
 }
 
-/// What the user is waiting for, when a video takes a moment.
+/// What the user is waiting for, when a video takes a moment, or why it will not play.
 private struct SlotStatusView: View {
     @ObservedObject var slot: QueueSlot
     let isOffline: Bool
+    let tryAnother: (() -> Void)?
     @State private var isVisible = false
 
     var body: some View {
         VStack(spacing: 12) {
-            if slot.isUnavailable {
+            if case .unavailable(let failure) = slot.state {
                 Image(systemName: "film")
                     .font(.largeTitle)
-                Text("This video is no longer available")
+                Text(Self.explanation(failure))
+                    .multilineTextAlignment(.center)
+                if let tryAnother {
+                    Button("Try Another Video", action: tryAnother)
+                        .buttonStyle(.bordered)
+                        .tint(.white)
+                }
             } else {
                 ProgressView()
                     .controlSize(.large)
                     .tint(.white)
-                if isOffline { Text("No internet connection") }
+                if isOffline {
+                    Text("No internet connection")
+                } else if slot.isSlow {
+                    Text("Still loading from the Internet Archive")
+                }
             }
         }
         .font(.subheadline)
         .foregroundColor(.white)
         .shadow(radius: 4)
+        .padding(.horizontal, 40)
         .opacity(isVisible ? 1 : 0)
+        .allowsHitTesting(slot.isUnavailable)
         .task {
             // Most waits are over before this
             do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
             withAnimation { isVisible = true }
+        }
+    }
+
+    private static func explanation(_ failure: PlaybackFailure) -> String {
+        switch failure {
+        case .itemUnavailable, .fileMissing: "This video is no longer available on Archive.org"
+        default: "This video cannot be played"
         }
     }
 }

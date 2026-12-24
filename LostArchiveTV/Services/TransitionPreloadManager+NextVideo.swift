@@ -122,66 +122,7 @@ extension TransitionPreloadManager {
             return
         }
         
-        if let favoritesViewModel = provider as? FavoritesViewModel {
-            // For favorites view, check if we still have favorites in the list
-            let favorites = await MainActor.run { favoritesViewModel.favorites }
-            let currentIndex = await MainActor.run { favoritesViewModel.currentIndex }
-            
-            Logger.caching.info("Preloading NEXT for FavoritesViewModel: \(favorites.count) favorites, currentIndex: \(currentIndex)")
-            
-            // If we have more than one favorite, circularly navigate to enable looping
-            if favorites.count > 1 {
-                Logger.caching.info("Multiple favorites found (\(favorites.count)), attempting to get next video")
-                // We can always loop around in favorites
-                if let nextVideo = await provider.getNextVideo() {
-                    // Create a new player for the asset
-                    let freshPlayerItem = AVPlayerItem(asset: nextVideo.asset)
-                    let player = AVPlayer(playerItem: freshPlayerItem)
-                    
-                    // Prepare player but keep it paused and muted
-                    player.isMuted = true
-                    player.pause()
-                    
-                    // Seek to the start position
-                    let startTime = CMTime(seconds: nextVideo.startPosition, preferredTimescale: 600)
-                    await player.seek(to: startTime, toleranceBefore: .zero, toleranceAfter: .zero)
-
-                    // Update UI on main thread immediately with metadata
-                    await MainActor.run {
-                        // Update next video metadata
-                        nextTitle = nextVideo.title
-                        nextCollection = nextVideo.collection
-                        nextDescription = nextVideo.description
-                        nextIdentifier = nextVideo.identifier
-                        nextFilename = nextVideo.mp4File.name
-                        
-                        // Store reference to next player
-                        nextPlayer = player
-                    }
-                    
-                    // Start asynchronous buffer monitoring task that will update UI status
-                    // as soon as the video is actually ready to play
-                    let videoId = nextVideo.identifier
-                    let preloadStart = preloadStartTime
-                    Task {
-                        // Use the BufferingMonitor's state instead of calculating our own
-                        if let provider = provider as? BaseVideoViewModel {
-                            await monitorNextVideoBufferViaMonitor(provider: provider, videoId: videoId, preloadStart: preloadStart, isRandom: false)
-                        }
-                    }
-                    
-                    Logger.caching.info("✅ Successfully preloaded next favorite video: \(nextVideo.identifier)")
-                } else {
-                    Logger.caching.error("❌ Failed to get next video for favorites - returned nil")
-                }
-            } else {
-                // If only one favorite exists, don't enable swiping
-                Logger.caching.info("⚠️ Only one favorite video found, not marking as ready")
-            }
-        } else {
-            // Unknown provider type
-            Logger.caching.warning("Unknown provider type for preloading")
-        }
+        Logger.caching.warning("Unknown provider type for preloading")
     }
     
     /// Monitor buffer status using the BufferingMonitor as single source of truth

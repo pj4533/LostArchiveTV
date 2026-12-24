@@ -32,7 +32,6 @@ struct DoubleSpeedGesture: ViewModifier {
             }
         }
         .onChange(of: video) { isActive = false }
-        .onReceive(NotificationCenter.default.publisher(for: .startVideoTrimming)) { _ in end() }
     }
 
     private var gesture: some Gesture {

@@ -74,12 +74,11 @@ class BaseVideoViewModel: ObservableObject, VideoDownloadable, VideoControlProvi
     }
     
     func setupDurationObserver() {
-        Task {
+        playbackManager.$videoDuration
             // Twice a second, but views must hear only about real changes
-            for await _ in playbackManager.$videoDuration.values where self.videoDuration != playbackManager.videoDuration {
-                self.videoDuration = playbackManager.videoDuration
-            }
-        }
+            .removeDuplicates()
+            .sink { [weak self] duration in self?.videoDuration = duration }
+            .store(in: &cancellables)
     }
     
     // MARK: - Player Controls

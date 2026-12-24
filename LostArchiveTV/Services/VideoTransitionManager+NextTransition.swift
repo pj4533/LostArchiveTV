@@ -59,26 +59,6 @@ extension VideoTransitionManager {
                 // using peekNextVideo to not change the current index
                 if let existingNextVideo = await provider.peekNextVideo() {
                     Logger.caching.info("📊 TRANSITION: Found existing next video in history: \(existingNextVideo.identifier)")
-
-                    // Handle index updating and cached video tracking
-                    if let favoritesViewModel = provider as? FavoritesViewModel {
-                        // For FavoritesViewModel, we update the index without changing the UI yet
-                        // (UI will be updated by the transition manager)
-                        await MainActor.run {
-                            favoritesViewModel.updateToNextVideo()
-
-                            // Update currentVideo to match the new index
-                            if favoritesViewModel.currentIndex < favoritesViewModel.favorites.count {
-                                let nextVideo = favoritesViewModel.favorites[favoritesViewModel.currentIndex]
-                                favoritesViewModel.setCurrentVideo(nextVideo)
-                            }
-                        }
-                    } else if let searchViewModel = provider as? SearchViewModel {
-                        // For SearchViewModel, update the index similarly to FavoritesViewModel
-                        await MainActor.run {
-                            searchViewModel.updateToNextVideo()
-                        }
-                    }
                 } else if provider.isAtEndOfHistory() {
                     // We need to add a new video to history only if we're at the end
                     // and don't have a next video yet

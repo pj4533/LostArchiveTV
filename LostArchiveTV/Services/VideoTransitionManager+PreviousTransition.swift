@@ -53,28 +53,6 @@ extension VideoTransitionManager {
             // Stop old player
             provider.player?.pause()
             
-            // Different handling based on provider type
-            Task {
-                if let favoritesViewModel = provider as? FavoritesViewModel {
-                    // For FavoritesViewModel, we update the index without changing the UI yet
-                    // (UI will be updated by the transition manager)
-                    await MainActor.run {
-                        favoritesViewModel.updateToPreviousVideo()
-                        
-                        // Update currentVideo to match the new index
-                        if favoritesViewModel.currentIndex < favoritesViewModel.favorites.count {
-                            let prevVideo = favoritesViewModel.favorites[favoritesViewModel.currentIndex]
-                            favoritesViewModel.setCurrentVideo(prevVideo)
-                        }
-                    }
-                } else if let searchViewModel = provider as? SearchViewModel {
-                    // For SearchViewModel, update the index similarly to FavoritesViewModel
-                    await MainActor.run {
-                        searchViewModel.updateToPreviousVideo()
-                    }
-                }
-            }
-            
             // Update the provider with the previous video's metadata
             provider.currentTitle = self.prevTitle
             provider.currentCollection = self.prevCollection

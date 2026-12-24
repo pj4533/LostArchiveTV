@@ -1,5 +1,4 @@
 import SwiftUI
-import OSLog
 
 struct SearchFeedView: View {
     @StateObject var viewModel: SearchFeedViewModel
@@ -21,30 +20,7 @@ struct SearchFeedView: View {
             .sheet(isPresented: $showingFilters) {
                 SearchFilterView(filter: $viewModel.searchFilter)
             }
-            .fullScreenCover(isPresented: $viewModel.showingPlayer, onDismiss: {
-                // Stop playback when the player is dismissed
-                Task {
-                    await viewModel.searchViewModel.pausePlayback()
-                    viewModel.searchViewModel.player = nil
-                }
-                // Unregister from preloading indicator
-                PreloadingIndicatorManager.shared.unregisterProvider()
-            }) {
-                AppContainer {
-                    SwipeablePlayerView(
-                        provider: viewModel.searchViewModel,
-                        isPresented: $viewModel.showingPlayer
-                    )
-                    .onAppear {
-                        // Register with preloading indicator when showing
-                        PreloadingIndicatorManager.shared.registerActiveProvider(viewModel.searchViewModel)
-                    }
-                }
-            }
-        }
-        .onDisappear {
-            // Clean up when view disappears from navigation
-            viewModel.searchViewModel.cleanup()
+            .listPlayer(isPresented: $viewModel.showingPlayer, viewModel: viewModel.searchViewModel)
         }
     }
     

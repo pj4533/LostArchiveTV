@@ -9,35 +9,13 @@ import SwiftUI
 
 // Helper class to manage state for the SwipeablePlayerView
 class PlayerViewState: ObservableObject {
-    @Published var trimStep: TrimWorkflowStep = .none
     @Published var showSavedNotification = false
     @Published var savedIdentifierTitle = ""
     @Published var savedPresetName: String? = nil
     @Published var isDuplicate = false
     
-    private var trimToken: NSObjectProtocol?
     private var notificationToken: NSObjectProtocol?
 
-    enum TrimWorkflowStep {
-        case none        // No trim action in progress
-        case downloading // Downloading video for trimming
-        case trimming    // Showing trim interface
-    }
-
-    func setupTrimObserver(handler: @escaping () -> Void) {
-        // Remove existing observer if it exists
-        removeObservers()
-
-        // Create a new observer
-        trimToken = NotificationCenter.default.addObserver(
-            forName: .startVideoTrimming,
-            object: nil,
-            queue: .main
-        ) { _ in
-            handler()
-        }
-    }
-    
     func showSavedConfirmation(title: String, presetName: String? = nil, isDuplicate: Bool = false) {
         self.savedIdentifierTitle = title
         self.savedPresetName = presetName
@@ -80,11 +58,6 @@ class PlayerViewState: ObservableObject {
     }
     
     func removeObservers() {
-        if let token = trimToken {
-            NotificationCenter.default.removeObserver(token)
-            self.trimToken = nil
-        }
-        
         if let token = notificationToken {
             NotificationCenter.default.removeObserver(token)
             self.notificationToken = nil

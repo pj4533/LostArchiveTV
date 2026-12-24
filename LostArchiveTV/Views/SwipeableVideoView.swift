@@ -24,7 +24,7 @@ struct SwipeableVideoView: View {
                 }
             } else {
                 // Use the shared swipeable player component
-                SwipeablePlayerView(provider: viewModel)
+                SwipeablePlayerView(viewModel: viewModel)
             }
         }
     }
