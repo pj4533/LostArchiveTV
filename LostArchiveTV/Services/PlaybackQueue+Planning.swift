@@ -158,6 +158,9 @@ extension PlaybackQueue {
             if slot.player != nil || (slot.state == .resolving && !lookedUp.contains(slot.id)) { park(slot) }
         }
 
+        let withData = isMemoryTight ? 0 : configuration.keepData
+        for slot in behind.dropLast(withData) + ahead.dropFirst(withData) { slot.releaseData() }
+
         if let current { startLoading(current) }
         guard flickHold == nil else { return }
         let neighbours = interleave(leading.load, following.load)

@@ -45,6 +45,9 @@ final class PlaybackQueue: ObservableObject {
         var trailing = 2
         /// Loaded videos are kept up to this distance, because keeping them costs no data.
         var keep = 3
+        /// Videos on each side whose downloaded data stays in memory after their player is gone, about 20 MB each. The
+        /// ones further away keep only their place, details and position.
+        var keepData = 5
         /// Entries planned beyond the loaded ones, so that quick flicks always have somewhere to go.
         var extraPlanned = 3
         /// Planned entries whose addresses are looked up in advance.

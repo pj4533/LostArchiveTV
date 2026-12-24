@@ -81,7 +81,7 @@ enum SwipeMetrics {
                         // A silent video without data moves its playhead over a frozen picture
                         let isFrozen = current.lastReading?.isDoubtful == true && current.bufferedAhead < 0.25
                         if time > before.time + 0.03, time < before.time + 5, !isFrozen {
-                            event("playing", ["id": id, "slot": "\(current.number)", "ms": "\(Int(Date().timeIntervalSince(start) * 1000))"])
+                            event("playing", ["id": id, "slot": "\(current.number)", "muted": "\(current.player?.isMuted == true)", "ms": "\(Int(Date().timeIntervalSince(start) * 1000))"])
                             return
                         }
                     } else {

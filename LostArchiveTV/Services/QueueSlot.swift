@@ -68,6 +68,8 @@ final class QueueSlot: ObservableObject, Identifiable {
     var lastProgress = 0.0
     var totalLoaded = 0.0
     var stalledSince: Double?
+    /// The video's asset may hold downloaded data, which outlives the player.
+    var holdsData = false
     /// When the player began to decode the first pictures.
     var prerollStarted: Double?
     /// The player knows the video's length and tracks.
@@ -94,6 +96,13 @@ final class QueueSlot: ObservableObject, Identifiable {
         number = Self.count
         self.descriptor = descriptor
         stillFrames = [ArchiveAddress.itemPicture(identifier: descriptor.identifier.identifier)].compactMap { $0 }
+    }
+
+    /// Lets go of the downloaded data, which only a new asset can do.
+    func releaseData() {
+        guard holdsData, player == nil, let source else { return }
+        video = video?.playing(from: source)
+        holdsData = false
     }
 
     /// Stops loading and lets go of the player.

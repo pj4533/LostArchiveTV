@@ -179,6 +179,7 @@ extension PlaybackQueue {
         let player = AVPlayer(playerItem: item)
         player.isMuted = true
         slot.player = player
+        slot.holdsData = true
         slot.startTime = slot.resumeTime ?? video.startPosition
         // Seek before anything is loaded, so that no data is wasted on the beginning of the file
         if slot.startTime > 0 { seek(slot, item) }
