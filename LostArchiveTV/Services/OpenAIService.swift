@@ -31,10 +31,8 @@ class OpenAIService {
         request.addValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         request.addValue("application/json", forHTTPHeaderField: "Content-Type")
         
-        // Log the URL and headers
+        // Log the URL only. Request headers carry the API key, so they are never logged.
         Logger.network.debug("OpenAI embedding request URL: \(self.baseURL.absoluteString)")
-        let headers = request.allHTTPHeaderFields ?? [:]
-        Logger.network.debug("OpenAI Request Headers: \(headers)")
         
         // Prepare body
         let requestBody: [String: Any] = [
@@ -61,9 +59,8 @@ class OpenAIService {
                 throw NetworkError.invalidResponse
             }
             
-            // Log response status and headers
+            // Log response status
             Logger.network.info("OpenAI Response Status: \(httpResponse.statusCode)")
-            Logger.network.debug("OpenAI Response Headers: \(httpResponse.allHeaderFields)")
             
             // Handle error status
             guard httpResponse.statusCode == 200 else {
@@ -72,12 +69,10 @@ class OpenAIService {
                 Logger.network.error("""
                 OPENAI ERROR (\(httpResponse.statusCode)):
                 URL: \(self.baseURL.absoluteString)
-                Headers: \(httpResponse.allHeaderFields)
                 Body: \(errorString)
                 
                 Original Request:
                 Method: \(request.httpMethod ?? "")
-                Headers: \(headers)
                 Body: {"input": "\(truncatedText)...", "model": "\(self.embeddingModel)"}
                 """)
                 
