@@ -64,8 +64,8 @@ class HomeFeedSettingsViewModel: ObservableObject {
                 CollectionItem(
                     id: collection.name,
                     name: collection.name,
-                    // Everything is on until the user has made a choice
-                    isEnabled: enabledCollectionIds?.contains(collection.name) ?? true,
+                    // Everything the app may show is on until the user has made a choice
+                    isEnabled: enabledCollectionIds?.contains(collection.name) ?? !collection.excluded,
                     isPreferred: collection.preferred,
                     isExcluded: collection.excluded
                 )
@@ -87,8 +87,9 @@ class HomeFeedSettingsViewModel: ObservableObject {
         }
     }
     
+    /// Turns on every collection, except those the app excludes: these stay as the user left them.
     func selectAll() {
-        for index in collections.indices {
+        for index in collections.indices where !collections[index].isExcluded {
             collections[index].isEnabled = true
         }
         saveCollections()

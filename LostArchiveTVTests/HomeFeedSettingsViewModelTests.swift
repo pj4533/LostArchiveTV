@@ -138,4 +138,39 @@ struct HomeFeedSettingsViewModelTests {
         #expect(!harness.preferences.shouldUseDefaultCollections())
         #expect(harness.preferences.getSelectedPreset()?.id == "Q")
     }
+    
+    // MARK: - Excluded collections (#158)
+    
+    @Test
+    func selectAll_leavesOutCollectionsTheAppExcludes() async throws {
+        // Arrange
+        let all = try DatabaseService.shared.loadCollections()
+        let excluded = Set(all.filter(\.excluded).map(\.name))
+        try #require(excluded.contains("adultvhs"))
+        let harness = try PresetHarness(presets: [.test("P", collections: [], selected: true)])
+        let viewModel = makeViewModel(harness)
+        await viewModel.loadCollections()
+        
+        // Act
+        viewModel.selectAll()
+        
+        // Assert
+        let enabled = Set(harness.savedPreset("P")?.enabledCollections ?? [])
+        #expect(enabled == Set(all.map(\.name)).subtracting(excluded))
+    }
+    
+    /// Turning one on by hand is still the user's choice.
+    @Test
+    func selectAll_keepsAnExcludedCollectionTheUserTurnedOn() async throws {
+        let harness = try PresetHarness(presets: [.test("P", collections: [], selected: true)])
+        let viewModel = makeViewModel(harness)
+        await viewModel.loadCollections()
+        
+        viewModel.toggleCollection("movie_trailers_picfixer")
+        viewModel.selectAll()
+        #expect(harness.savedPreset("P")?.enabledCollections.contains("movie_trailers_picfixer") == true)
+        
+        viewModel.deselectAll()
+        #expect(harness.savedPreset("P")?.enabledCollections == [])
+    }
 }

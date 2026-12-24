@@ -80,6 +80,12 @@ struct CollectionsView: View {
                                             .font(.caption)
                                             .foregroundColor(.green)
                                     }
+                                    
+                                    if collection.isExcluded {
+                                        Text("Not included in Select All")
+                                            .font(.caption)
+                                            .foregroundColor(.secondary)
+                                    }
                                 }
                                 
                                 Spacer()
