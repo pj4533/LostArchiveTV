@@ -16,6 +16,10 @@ class DatabaseService {
     private var db: OpaquePointer?
     private var isInitialized = false
 
+    /// The connection and the caches are shared by several `ArchiveService` actors. Recursive, because the
+    /// methods below call each other.
+    private let lock = NSRecursiveLock()
+
     // Cache for collections data
     private var cachedCollections: [ArchiveCollection]?
 
@@ -23,6 +27,9 @@ class DatabaseService {
     private init() {}
 
     func openDatabase() throws {
+        lock.lock()
+        defer { lock.unlock() }
+
         // If already opened, do nothing
         if isInitialized && db != nil {
             return
@@ -47,6 +54,9 @@ class DatabaseService {
     }
     
     func closeDatabase() {
+        lock.lock()
+        defer { lock.unlock() }
+
         if db != nil {
             sqlite3_close(db)
             db = nil
@@ -56,6 +66,9 @@ class DatabaseService {
     }
     
     func loadCollections(forceReload: Bool = false) throws -> [ArchiveCollection] {
+        lock.lock()
+        defer { lock.unlock() }
+
         // If we have cached collections and aren't forced to reload, return the cache
         if !forceReload, let cachedCollections = cachedCollections {
             Logger.metadata.debug("Using cached collections (\(cachedCollections.count) collections)")
@@ -111,6 +124,9 @@ class DatabaseService {
     }
     
     func getRandomIdentifierFromEnabledCollections(_ enabledCollections: [String]) throws -> ArchiveIdentifier {
+        lock.lock()
+        defer { lock.unlock() }
+
         // Ensure database is open
         guard db != nil else {
             try openDatabase()
@@ -139,6 +155,9 @@ class DatabaseService {
     }
     
     func loadIdentifiersForCollection(_ collection: String) throws -> [ArchiveIdentifier] {
+        lock.lock()
+        defer { lock.unlock() }
+
         var identifiers: [ArchiveIdentifier] = []
         
         // Create a query to get all identifiers from the collection table
