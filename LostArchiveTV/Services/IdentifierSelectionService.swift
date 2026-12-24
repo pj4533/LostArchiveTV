@@ -154,8 +154,10 @@ class IdentifierSelectionService {
     /// The main method for selecting a random identifier based on current user preferences
     /// - Parameter allIdentifiers: The complete list of identifiers to select from if needed
     /// - Parameter collections: The available collections for selection
+    /// - Parameter excluding: Identifiers to avoid while the preset offers anything else
     /// - Returns: A randomly selected identifier based on user preferences
-    func selectRandomIdentifier(from allIdentifiers: [ArchiveIdentifier], collections: [ArchiveCollection]) -> ArchiveIdentifier? {
+    func selectRandomIdentifier(from allIdentifiers: [ArchiveIdentifier], collections: [ArchiveCollection],
+                                excluding: Set<String> = []) -> ArchiveIdentifier? {
         // Check if the key exists in UserDefaults
         let userDefaults = UserDefaults.standard
         let keyExists = userDefaults.object(forKey: "UseDefaultCollections") != nil
@@ -183,7 +185,7 @@ class IdentifierSelectionService {
         }
         
         // Use the same selection logic for both default and custom presets
-        return selectWithPreset(preset: preset, allIdentifiers: allIdentifiers)
+        return selectWithPreset(preset: preset, allIdentifiers: allIdentifiers, excluding: excluding)
     }
 
     // MARK: - Preset-based Selection with Round-Robin
@@ -193,7 +195,8 @@ class IdentifierSelectionService {
     ///   - preset: The preset to use for selection
     ///   - allIdentifiers: The fallback identifiers if selection fails
     /// - Returns: A randomly selected identifier based on the provided preset
-    private func selectWithPreset(preset: FeedPreset, allIdentifiers: [ArchiveIdentifier]) -> ArchiveIdentifier? {
+    private func selectWithPreset(preset: FeedPreset, allIdentifiers: [ArchiveIdentifier],
+                                  excluding: Set<String>) -> ArchiveIdentifier? {
         logger.info("Using round-robin selection from preset: \(preset.name)")
 
         // Check if preferences have changed since last selection
@@ -217,8 +220,17 @@ class IdentifierSelectionService {
             saveSelectionState()
         }
 
+        // Avoid excluded identifiers, starting a new cycle early if only used items are left to choose from
+        let excludedEntries = Set(excluding.map { "identifier:\($0)" })
+        let isAllowed: (String) -> Bool = { !excludedEntries.contains($0) }
+        if !availableSelectionPool.contains(where: isAllowed), usedSelectionPool.contains(where: isAllowed) {
+            availableSelectionPool += usedSelectionPool
+            usedSelectionPool = []
+        }
+        let candidates = availableSelectionPool.filter(isAllowed)
+
         // Randomly select from the available pool
-        guard let selection = availableSelectionPool.randomElement(),
+        guard let selection = (candidates.isEmpty ? availableSelectionPool : candidates).randomElement(),
               let selectionIndex = availableSelectionPool.firstIndex(of: selection) else {
             logger.error("Failed to select from selection pool")
             return allIdentifiers.randomElement()
@@ -240,14 +252,11 @@ class IdentifierSelectionService {
             logger.debug("Selected collection: \(collectionName)")
 
             do {
-                let collectionIdentifiers = try dbService.loadIdentifiersForCollection(collectionName)
-                if collectionIdentifiers.isEmpty {
+                guard let identifier = try dbService.randomIdentifier(in: collectionName, excluding: excluding) else {
                     logger.warning("No identifiers found in selected collection \(collectionName), falling back to random selection")
                     return allIdentifiers.randomElement()
                 }
-
-                // Return a random identifier from the selected collection
-                return collectionIdentifiers.randomElement()
+                return identifier
             } catch {
                 logger.error("Failed to load identifiers for collection \(collectionName): \(error.localizedDescription)")
                 return allIdentifiers.randomElement()

@@ -16,6 +16,13 @@ class DatabaseService {
     private var db: OpaquePointer?
     private var isInitialized = false
 
+    /// The connection and the caches are shared by several `ArchiveService` actors. Recursive, because the
+    /// methods below call each other.
+    private let lock = NSRecursiveLock()
+
+    /// Row counts by collection. The bundled database never changes while the app runs.
+    private var identifierCounts: [String: Int] = [:]
+
     // Cache for collections data
     private var cachedCollections: [ArchiveCollection]?
 
@@ -23,6 +30,9 @@ class DatabaseService {
     private init() {}
 
     func openDatabase() throws {
+        lock.lock()
+        defer { lock.unlock() }
+
         // If already opened, do nothing
         if isInitialized && db != nil {
             return
@@ -47,6 +57,9 @@ class DatabaseService {
     }
     
     func closeDatabase() {
+        lock.lock()
+        defer { lock.unlock() }
+
         if db != nil {
             sqlite3_close(db)
             db = nil
@@ -56,6 +69,9 @@ class DatabaseService {
     }
     
     func loadCollections(forceReload: Bool = false) throws -> [ArchiveCollection] {
+        lock.lock()
+        defer { lock.unlock() }
+
         // If we have cached collections and aren't forced to reload, return the cache
         if !forceReload, let cachedCollections = cachedCollections {
             Logger.metadata.debug("Using cached collections (\(cachedCollections.count) collections)")
@@ -111,6 +127,9 @@ class DatabaseService {
     }
     
     func getRandomIdentifierFromEnabledCollections(_ enabledCollections: [String]) throws -> ArchiveIdentifier {
+        lock.lock()
+        defer { lock.unlock() }
+
         // Ensure database is open
         guard db != nil else {
             try openDatabase()
@@ -139,6 +158,9 @@ class DatabaseService {
     }
     
     func loadIdentifiersForCollection(_ collection: String) throws -> [ArchiveIdentifier] {
+        lock.lock()
+        defer { lock.unlock() }
+
         var identifiers: [ArchiveIdentifier] = []
         
         // Create a query to get all identifiers from the collection table
@@ -164,5 +186,49 @@ class DatabaseService {
         
         Logger.metadata.debug("Loaded \(identifiers.count) identifiers from collection '\(collection)'")
         return identifiers
+    }
+
+    // MARK: - Single Rows
+
+    func identifierCount(in collection: String) throws -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        if let count = identifierCounts[collection] { return count }
+        let count = try firstRow("SELECT COUNT(*) FROM \(quoted(collection))") { Int(sqlite3_column_int64($0, 0)) } ?? 0
+        identifierCounts[collection] = count
+        return count
+    }
+
+    /// A random identifier of one collection, without reading the whole collection.
+    /// - Parameter excluding: identifiers to avoid. One may still be returned when the collection offers little else.
+    func randomIdentifier(in collection: String, excluding: Set<String> = []) throws -> ArchiveIdentifier? {
+        lock.lock()
+        defer { lock.unlock() }
+        let count = try identifierCount(in: collection)
+        guard count > 0 else { return nil }
+        var pick: String?
+        for _ in 0..<20 {
+            let offset = Int.random(in: 0..<count)
+            pick = try firstRow("SELECT identifier FROM \(quoted(collection)) LIMIT 1 OFFSET \(offset)") {
+                sqlite3_column_text($0, 0).map { String(cString: $0) }
+            } ?? nil
+            if let pick, !excluding.contains(pick) { break }
+        }
+        return pick.map { ArchiveIdentifier(identifier: $0, collection: collection) }
+    }
+
+    private func quoted(_ name: String) -> String {
+        "\"" + name.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+    }
+
+    private func firstRow<T>(_ query: String, read: (OpaquePointer?) -> T) throws -> T? {
+        if db == nil { try openDatabase() }
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_prepare_v2(db, query, -1, &statement, nil) == SQLITE_OK else {
+            let message = String(cString: sqlite3_errmsg(db))
+            throw NSError(domain: "DatabaseService", code: 9, userInfo: [NSLocalizedDescriptionKey: "Query failed: \(message)"])
+        }
+        return sqlite3_step(statement) == SQLITE_ROW ? read(statement) : nil
     }
 }
