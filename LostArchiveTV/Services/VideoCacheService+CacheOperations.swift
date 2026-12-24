@@ -177,20 +177,7 @@ extension VideoCacheService {
 
         // Count unique video files - CHUNK 8
         Logger.caching.info("🔄 CACHE CHUNK 8: Counting video files for \(identifier)")
-        var uniqueBaseNames = Set<String>()
-        let videoFiles = metadata.files.filter {
-            $0.name.hasSuffix(".mp4") ||
-            $0.format == "h.264 IA" ||
-            $0.format == "h.264" ||
-            $0.format == "MPEG4"
-        }
-
-        for file in videoFiles {
-            let baseName = file.name.replacingOccurrences(of: "\\.mp4$", with: "", options: .regularExpression)
-            uniqueBaseNames.insert(baseName)
-        }
-
-        Logger.files.info("📊 CACHE: Found \(uniqueBaseNames.count) unique video files for \(identifier)")
+        let fileCount = PlayableFileSelector.selectFiles(from: metadata.files).count
 
         // Final check before creating the cached video object (CHUNK BREAK POINT 9)
         if isPreloadingInProgress {
@@ -212,7 +199,7 @@ extension VideoCacheService {
             asset: asset,
             startPosition: randomStart,
             addedToFavoritesAt: nil,
-            totalFiles: uniqueBaseNames.count
+            totalFiles: fileCount
         )
         
         // Final check before storing in cache (CHUNK BREAK POINT 10)

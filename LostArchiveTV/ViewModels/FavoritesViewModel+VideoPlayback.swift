@@ -51,20 +51,7 @@ extension FavoritesViewModel {
             do {
                 // Fetch metadata for accurate file count if not already loaded
                 let metadata = try await self.archiveService.fetchMetadata(for: video.identifier)
-                let playableFiles = await self.archiveService.findPlayableFiles(in: metadata)
-
-                // Count unique files
-                let allVideoFiles = metadata.files.filter {
-                    $0.name.hasSuffix(".mp4") ||
-                    $0.format == "h.264 IA" ||
-                    $0.format == "h.264" ||
-                    $0.format == "MPEG4"
-                }
-                var uniqueBaseNames = Set<String>()
-                for file in allVideoFiles {
-                    let baseName = file.name.replacingOccurrences(of: "\\.mp4$", with: "", options: .regularExpression)
-                    uniqueBaseNames.insert(baseName)
-                }
+                let fileCount = PlayableFileSelector.selectFiles(from: metadata.files).count
 
                 // Create a new video with updated count
                 let updatedVideo = CachedVideo(
@@ -76,7 +63,7 @@ extension FavoritesViewModel {
                     asset: video.asset,
                     startPosition: video.startPosition,
                     addedToFavoritesAt: video.addedToFavoritesAt,
-                    totalFiles: uniqueBaseNames.count
+                    totalFiles: fileCount
                 )
 
                 // Update current video

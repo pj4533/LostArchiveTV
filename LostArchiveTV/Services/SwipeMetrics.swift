@@ -18,11 +18,12 @@ enum SwipeMetrics {
         Logger.metrics.notice("EVT \(name, privacy: .public) \(body, privacy: .public)")
     }
 
-    /// Archive.org identifier taken from a download URL (`/download/<identifier>/<file>`).
+    /// Archive.org identifier taken from a video address: `/download/<identifier>/<file>`, or
+    /// `/<disk>/items/<identifier>/<file>` on the server that holds the item.
     static func identifier(of player: AVPlayer?) -> String {
         guard let url = (player?.currentItem?.asset as? AVURLAsset)?.url else { return "" }
         let parts = url.pathComponents
-        guard let index = parts.firstIndex(of: "download"), index + 1 < parts.count else { return url.lastPathComponent }
+        guard let index = parts.firstIndex(where: { $0 == "download" || $0 == "items" }), index + 1 < parts.count else { return url.lastPathComponent }
         return parts[index + 1]
     }
 

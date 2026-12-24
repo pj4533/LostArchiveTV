@@ -20,30 +20,9 @@ actor VideoLoadingService {
     
     /// Calculates the unique file count from archive metadata
     /// - Parameter metadata: The archive metadata containing file information
-    /// - Returns: The count of unique video files (grouped by base filename)
+    /// - Returns: The count of unique video files (see `PlayableFileSelector`)
     static func calculateFileCount(from metadata: ArchiveMetadata) -> Int {
-        Logger.caching.debug("🔍 DEBUG: calculateFileCount called with \(metadata.files.count) total files")
-        
-        // Filter for video files
-        let allVideoFiles = metadata.files.filter {
-            $0.name.hasSuffix(".mp4") ||
-            $0.format == "h.264 IA" ||
-            $0.format == "h.264" ||
-            $0.format == "MPEG4"
-        }
-        
-        Logger.caching.debug("🔍 DEBUG: Found \(allVideoFiles.count) video files after filtering")
-
-        // Count unique file base names
-        var uniqueBaseNames = Set<String>()
-        for file in allVideoFiles {
-            let baseName = file.name.replacingOccurrences(of: "\\.mp4$", with: "", options: .regularExpression)
-            uniqueBaseNames.insert(baseName)
-        }
-        
-        Logger.caching.debug("🔍 DEBUG: Calculated \(uniqueBaseNames.count) unique video files")
-
-        return uniqueBaseNames.count
+        PlayableFileSelector.selectFiles(from: metadata.files).count
     }
     
     func loadIdentifiers() async throws -> [ArchiveIdentifier] {
@@ -54,36 +33,28 @@ actor VideoLoadingService {
         await archiveService.clearIdentifierCaches()
     }
     
+    /// Loads the identifiers of the active preset only. The database holds about a million, and reading them all
+    /// delayed the first video on every launch.
     func loadIdentifiersWithUserPreferences() async throws -> [ArchiveIdentifier] {
-        // Check if user has custom home feed settings using the utility class
-        let enabledCollections = HomeFeedPreferences.getEnabledCollections()
+        // Nil means that the default preset is active
+        let customCollections = HomeFeedPreferences.getEnabledCollections()
+        let preset = customCollections == nil ? DefaultPreset.getPreset() : HomeFeedPreferences.getSelectedPreset()
+        let collections = customCollections ?? preset?.enabledCollections ?? []
 
-        if let enabledCollections = enabledCollections, !enabledCollections.isEmpty {
-            // User has custom collections enabled
-            Logger.metadata.info("Using user-defined collections: \(enabledCollections)")
-
-            var identifiers: [ArchiveIdentifier] = []
-            for collection in enabledCollections {
-                do {
-                    // This will use the cache if available
-                    let collectionIdentifiers = try await archiveService.loadIdentifiersForCollection(collection)
-                    identifiers.append(contentsOf: collectionIdentifiers)
-                } catch {
-                    Logger.metadata.error("Failed to load identifiers for collection \(collection): \(error.localizedDescription)")
-                }
+        var identifiers = preset?.savedIdentifiers.map(\.archiveIdentifier) ?? []
+        for collection in collections {
+            do {
+                identifiers += try await archiveService.loadIdentifiersForCollection(collection)
+            } catch {
+                Logger.metadata.error("Failed to load identifiers for collection \(collection): \(error.localizedDescription)")
             }
-
-            if identifiers.isEmpty {
-                Logger.metadata.warning("No identifiers found in user-enabled collections, falling back to all collections")
-                return try await archiveService.loadArchiveIdentifiers()
-            }
-
-            return identifiers
-        } else {
-            // Use default collection behavior
-            Logger.metadata.info("Using default collection behavior")
+        }
+        if identifiers.isEmpty {
+            Logger.metadata.warning("The active preset has no videos, falling back to all collections")
             return try await archiveService.loadArchiveIdentifiers()
         }
+        Logger.metadata.info("Loaded \(identifiers.count) identifiers for the active preset")
+        return identifiers
     }
     
     /// Loads a complete CachedVideo object for a specific identifier
