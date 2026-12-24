@@ -1,0 +1,131 @@
+//
+//  VideoResolver.swift
+//  LostArchiveTV
+//
+
+import AVFoundation
+import Foundation
+import OSLog
+
+/// One place a video can be played from: a copy of it, on one address.
+struct PlaybackSource: Equatable, Sendable {
+    let file: ArchiveFile
+    /// Where to stream from now. Can name a server, so never store it.
+    let playURL: URL
+    /// The permanent address of the same file, for favorites.
+    let downloadURL: URL
+}
+
+/// A video together with every other way to play it.
+struct ResolvedVideo {
+    /// Set up for the first source.
+    let video: CachedVideo
+    /// All sources, best first. They all hold the same video.
+    let sources: [PlaybackSource]
+    /// Pictures to show until the video plays, best first: a frame near the start, then the item's picture.
+    var stillFrames: [URL] = []
+}
+
+/// Turns a feed entry into a playable video. The single place for file choice, addresses and start position.
+///
+/// The asset plays straight from the item's server when the metadata names one. `videoURL` is always the
+/// permanent `/download/` address: that is what favorites store, and what the queue falls back to.
+struct VideoResolver: Sendable {
+    let archiveService: ArchiveService
+    var startsAtBeginning: @Sendable () -> Bool = { PlaybackPreferences.alwaysStartAtBeginning }
+
+    /// Picks one video of an item. Items with several videos avoid the ones already in the feed.
+    func resolve(_ descriptor: FeedDescriptor) async throws -> ResolvedVideo {
+        let identifier = descriptor.identifier
+        let metadata = try await archiveService.fetchMetadata(for: identifier.identifier, refresh: descriptor.isRetry)
+        let files = await archiveService.findPlayableFiles(in: metadata)
+        guard let file = await choose(from: files, for: descriptor) else { throw PlaybackFailure.noPlayableFile }
+        let start = StartPositionPolicy.startPosition(duration: file.duration, startsAtBeginning: startsAtBeginning())
+        return try Self.resolved(identifier: identifier, metadata: metadata, file: file, totalFiles: files.count,
+                                 startPosition: start)
+    }
+
+    private func choose(from files: [ArchiveFile], for descriptor: FeedDescriptor) async -> ArchiveFile? {
+        if let chosen = descriptor.chosenFile, let same = files.first(where: { $0.name == chosen }) { return same }
+        let unseen = files.filter { !descriptor.avoidedFiles.contains($0.name) }
+        return await archiveService.selectFilePreferringLongerDurations(from: unseen.isEmpty ? files : unseen)
+    }
+
+    /// Prepares a stored favorite: the same video and start position, with a current address and file count.
+    /// If the metadata cannot be read, the stored address is used as it is.
+    func resolve(favorite: CachedVideo, isRetry: Bool = false) async throws -> ResolvedVideo {
+        let identifier = favorite.identifier
+        let start = startsAtBeginning() ? 0 : favorite.startPosition
+        let name = ArchiveAddress.fileName(inDownloadURL: favorite.videoURL, identifier: identifier)
+        let metadata: ArchiveMetadata
+        do {
+            metadata = try await archiveService.fetchMetadata(for: identifier, refresh: isRetry)
+        } catch PlaybackFailure.itemUnavailable {
+            throw PlaybackFailure.itemUnavailable
+        } catch {
+            try Task.checkCancellation()
+            Logger.metadata.warning("No metadata for favorite \(identifier), using its stored address")
+            return Self.stored(favorite, name: name, start: start, totalFiles: favorite.totalFiles)
+        }
+
+        let count = PlayableFileSelector.selectFiles(from: metadata.files).count
+        guard let name, let file = metadata.files.first(where: { $0.name == name }) else {
+            return Self.stored(favorite, name: name, start: start, totalFiles: max(count, 1))
+        }
+        let current = try Self.resolved(
+            identifier: ArchiveIdentifier(identifier: identifier, collection: favorite.collection),
+            metadata: metadata, file: file, totalFiles: max(count, 1), startPosition: start)
+        return ResolvedVideo(
+            video: favorite.replacing(asset: current.video.asset, startPosition: start, totalFiles: max(count, 1),
+                                      videoURL: current.video.videoURL, mp4File: file),
+            sources: current.sources, stillFrames: current.stillFrames)
+    }
+
+    private static func stored(_ favorite: CachedVideo, name: String?, start: Double, totalFiles: Int) -> ResolvedVideo {
+        // Rebuilt from the name, because older versions of the app stored addresses unescaped
+        let url = name.flatMap { ArchiveAddress.download(identifier: favorite.identifier, file: $0) } ?? favorite.videoURL
+        return ResolvedVideo(
+            video: favorite.replacing(asset: ArchiveAddress.asset(url: url), startPosition: start, totalFiles: totalFiles),
+            sources: [PlaybackSource(file: favorite.mp4File, playURL: url, downloadURL: url)],
+            stillFrames: [ArchiveAddress.itemPicture(identifier: favorite.identifier)].compactMap { $0 })
+    }
+
+    /// - Parameter file: the copy to play first. The other copies of the same video follow, best first.
+    static func resolved(identifier: ArchiveIdentifier, metadata: ArchiveMetadata, file: ArchiveFile, totalFiles: Int,
+                         startPosition: Double) throws -> ResolvedVideo {
+        let id = identifier.identifier
+        let others = PlayableFileSelector.copies(of: file.name, in: metadata.files).filter { $0.name != file.name }
+        let sources = ([file] + others).flatMap { copy -> [PlaybackSource] in
+            guard let download = ArchiveAddress.download(identifier: id, file: copy.name) else { return [] }
+            return [ArchiveAddress.direct(metadata: metadata, file: copy.name), download].compactMap { $0 }
+                .map { PlaybackSource(file: copy, playURL: $0, downloadURL: download) }
+        }
+        guard let first = sources.first else { throw PlaybackFailure.fileMissing }
+
+        let frame = StillFrameSelector.frame(of: file, near: startPosition, in: metadata.files).flatMap {
+            ArchiveAddress.direct(metadata: metadata, file: $0.name) ?? ArchiveAddress.download(identifier: id, file: $0.name)
+        }
+        let video = CachedVideo(identifier: id, collection: identifier.collection, metadata: metadata,
+                                mp4File: first.file, videoURL: first.downloadURL,
+                                asset: ArchiveAddress.asset(url: first.playURL), startPosition: startPosition,
+                                addedToFavoritesAt: nil, totalFiles: totalFiles)
+        return ResolvedVideo(video: video, sources: sources,
+                             stillFrames: [frame, ArchiveAddress.itemPicture(identifier: id)].compactMap { $0 })
+    }
+}
+
+extension CachedVideo {
+    /// The same video from another source. Everything but the address stays as it was.
+    func playing(from source: PlaybackSource) -> CachedVideo {
+        replacing(asset: ArchiveAddress.asset(url: source.playURL), startPosition: startPosition,
+                  videoURL: source.downloadURL, mp4File: source.file)
+    }
+
+    fileprivate func replacing(asset: AVURLAsset, startPosition: Double, totalFiles: Int? = nil, videoURL: URL? = nil,
+                               mp4File: ArchiveFile? = nil) -> CachedVideo {
+        CachedVideo(identifier: identifier, collection: collection, metadata: metadata,
+                    mp4File: mp4File ?? self.mp4File, videoURL: videoURL ?? self.videoURL, asset: asset,
+                    startPosition: startPosition, addedToFavoritesAt: addedToFavoritesAt,
+                    totalFiles: totalFiles ?? self.totalFiles)
+    }
+}

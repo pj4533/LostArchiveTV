@@ -1,0 +1,103 @@
+//
+//  PlayerItemObserver.swift
+//  LostArchiveTV
+//
+
+import AVFoundation
+
+/// Reports every buffering or status change of one player item on the main actor, until `invalidate()`.
+///
+/// The item is read on a background queue. Reading `loadedTimeRanges` or `currentTime()` waits for the player's
+/// own work, which takes about 40 ms just after `play()` and much longer when the player is in trouble. On the main
+/// thread that would hold up a swipe.
+@MainActor
+final class PlayerItemObserver {
+    enum Event {
+        case changed(SlotReadiness.Snapshot)
+        case failed(PlaybackFailure)
+    }
+
+    private let item: AVPlayerItem
+    private let handler: @MainActor (Event) -> Void
+    private let readQueue = DispatchQueue(label: "com.saygoodnight.LostArchiveTV.playerItem", qos: .userInitiated)
+    private var observations: [NSKeyValueObservation] = []
+    private var endFailureToken: NSObjectProtocol?
+    private var isValid = true
+    /// Where loading began, see `SlotReadiness`.
+    private var start: Double
+    private var isReading = false
+    private var needsAnotherRead = false
+    /// Snapshots from before the last jump of the playhead say nothing about where it is now.
+    private var generation = 0
+
+    init(item: AVPlayerItem, start: Double, handler: @escaping @MainActor (Event) -> Void) {
+        self.item = item
+        self.start = start
+        self.handler = handler
+        // KVO can fire on any thread and in the middle of an AVFoundation call, so always hop to a later main turn.
+        let notify: @Sendable () -> Void = { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.report() } }
+        }
+        observations = [
+            item.observe(\.status, options: [.initial, .new]) { _, _ in notify() },
+            item.observe(\.isPlaybackLikelyToKeepUp, options: [.new]) { _, _ in notify() },
+            item.observe(\.isPlaybackBufferFull, options: [.new]) { _, _ in notify() },
+            item.observe(\.loadedTimeRanges, options: [.new]) { _, _ in notify() },
+        ]
+        endFailureToken = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: nil
+        ) { [weak self] note in
+            let failure = PlaybackFailure(note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.send(.failed(failure)) } }
+        }
+    }
+
+    func invalidate() {
+        isValid = false
+        observations.forEach { $0.invalidate() }
+        observations = []
+        if let endFailureToken { NotificationCenter.default.removeObserver(endFailureToken) }
+        endFailureToken = nil
+    }
+
+    /// Call when the playhead has jumped.
+    /// - Parameter start: where loading began, when that changed.
+    func playheadMoved(start: Double? = nil) {
+        if let start { self.start = start }
+        generation += 1
+        isReading = false
+        report()
+    }
+
+    /// Reads the item now, for changes that KVO does not cover. The answer comes a moment later.
+    func report() {
+        guard isValid else { return }
+        guard !isReading else {
+            needsAnotherRead = true
+            return
+        }
+        isReading = true
+        needsAnotherRead = false
+        readQueue.async { [weak self, item, start, generation] in
+            let event: Event = item.status == .failed
+                ? .failed(PlaybackFailure(item.error)) : .changed(SlotReadiness.Snapshot(item: item, start: start))
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.generation == generation else { return }
+                    self.isReading = false
+                    self.send(event)
+                    if self.needsAnotherRead { self.report() }
+                }
+            }
+        }
+    }
+
+    private func send(_ event: Event) {
+        guard isValid else { return }
+        handler(event)
+    }
+
+    deinit {
+        if let endFailureToken { NotificationCenter.default.removeObserver(endFailureToken) }
+    }
+}
