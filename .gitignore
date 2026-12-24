@@ -80,3 +80,7 @@ APIKeys.swift
 # Exclude secrets configuration
 Secrets.xcconfig
 **/.claude/settings.local.json
+
+# Generated API keys (see SecretsTemplate.swift)
+LostArchiveTV/Secrets.swift
+*.p8

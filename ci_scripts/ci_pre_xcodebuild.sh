@@ -44,35 +44,35 @@ if [ -z "${OPENAI_API_KEY}" ]; then
     echo "❌ ERROR: OPENAI_API_KEY is not set."
     MISSING_ENV_VARS=true
 else
-    echo "✅ OPENAI_API_KEY is set. (Length: ${#OPENAI_API_KEY})"
+    echo "✅ OPENAI_API_KEY is set."
 fi
 
 if [ -z "${PINECONE_API_KEY}" ]; then
     echo "❌ ERROR: PINECONE_API_KEY is not set."
     MISSING_ENV_VARS=true
 else
-    echo "✅ PINECONE_API_KEY is set. (Length: ${#PINECONE_API_KEY})"
+    echo "✅ PINECONE_API_KEY is set."
 fi
 
 if [ -z "${PINECONE_HOST}" ]; then
     echo "❌ ERROR: PINECONE_HOST is not set."
     MISSING_ENV_VARS=true
 else
-    echo "✅ PINECONE_HOST is set. (Length: ${#PINECONE_HOST})"
+    echo "✅ PINECONE_HOST is set."
 fi
 
 if [ -z "${ARCHIVE_COOKIE}" ]; then
     echo "❌ ERROR: ARCHIVE_COOKIE is not set."
     MISSING_ENV_VARS=true
 else
-    echo "✅ ARCHIVE_COOKIE is set. (Length: ${#ARCHIVE_COOKIE})"
+    echo "✅ ARCHIVE_COOKIE is set."
 fi
 
 if [ -z "${MIXPANEL_TOKEN}" ]; then
     echo "❌ ERROR: MIXPANEL_TOKEN is not set."
     MISSING_ENV_VARS=true
 else
-    echo "✅ MIXPANEL_TOKEN is set. (Length: ${#MIXPANEL_TOKEN})"
+    echo "✅ MIXPANEL_TOKEN is set."
 fi
 
 if [ "$MISSING_ENV_VARS" = true ]; then
@@ -109,8 +109,6 @@ sed -i '' "s|\${MIXPANEL_TOKEN}|${ESCAPED_MIXPANEL_TOKEN}|g" "$OUTPUT_FILE"
 
 if [ -f "$OUTPUT_FILE" ]; then
     echo "✅ Secrets.swift generated successfully!"
-    echo "📄 First few lines of Secrets.swift:"
-    head -n 10 "$OUTPUT_FILE"
 else
     echo "❌ ERROR: Failed to create Secrets.swift!"
     exit 1
