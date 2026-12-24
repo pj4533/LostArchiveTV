@@ -29,6 +29,12 @@ enum PlayableFileSelector {
         videos(in: files).first { $0.contains { $0.name == name } } ?? []
     }
 
+    /// The copies of a video whose file is no longer there. The Archive replaces and renames the copies it makes.
+    static func copies(ofMissing name: String, in files: [ArchiveFile]) -> [ArchiveFile] {
+        let key = videoKey(for: name)
+        return videos(in: files).first { $0.contains { videoKey(for: $0.name) == key } } ?? []
+    }
+
     /// The distinct videos of an item in name order, each with its copies, best first.
     static func videos(in files: [ArchiveFile]) -> [[ArchiveFile]] {
         let byName = Dictionary(files.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })

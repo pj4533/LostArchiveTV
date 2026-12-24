@@ -149,10 +149,12 @@ final class ListFeedSource: FeedSource {
     private let loadMore: (() async -> Void)?
     /// Length of the list when a request for more brought nothing. Prevents asking again and again.
     private var exhaustedCount: Int?
+    private let retryDelay: Double
     private static let loadMoreDistance = 3
 
     init(items: @escaping () -> [ArchiveIdentifier], hasMore: @escaping () -> Bool = { false },
-         loadMore: (() async -> Void)? = nil) {
+         retryDelay: Double = 5, loadMore: (() async -> Void)? = nil) {
+        self.retryDelay = retryDelay
         self.items = items
         self.hasMore = hasMore
         self.loadMore = loadMore
@@ -227,6 +229,10 @@ final class ListFeedSource: FeedSource {
             let newCount = self.items().count
             self.exhaustedCount = newCount > count ? nil : newCount
             self.onChange?()
+            // There is more, but it did not come. Without another attempt, the rest of the list would be left out.
+            guard newCount <= count, self.hasMore() else { return }
+            try? await Task.sleep(for: .seconds(self.retryDelay))
+            if self.exhaustedCount == newCount { self.itemsDidChange() }
         }
     }
 }

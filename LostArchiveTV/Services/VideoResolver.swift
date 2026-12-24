@@ -26,6 +26,20 @@ struct ResolvedVideo {
     var stillFrames: [URL] = []
 }
 
+extension ResolvedVideo {
+    /// The same video under the title and description of the list it is in. Without them it keeps its own.
+    func described(title: String?, description: String?) -> ResolvedVideo {
+        let own = video.metadata
+        let item = ItemMetadata(identifier: own.metadata?.identifier ?? video.identifier, title: title ?? own.metadata?.title,
+                                description: description ?? own.metadata?.description)
+        var metadata = ArchiveMetadata(files: own.files, metadata: item)
+        metadata.server = own.server
+        metadata.dir = own.dir
+        return ResolvedVideo(video: video.replacing(asset: video.asset, startPosition: video.startPosition, metadata: metadata),
+                             sources: sources, stillFrames: stillFrames)
+    }
+}
+
 /// Turns a feed entry into a playable video. The single place for file choice, addresses and start position.
 ///
 /// The asset plays straight from the item's server when the metadata names one. `videoURL` is always the
@@ -69,7 +83,8 @@ struct VideoResolver: Sendable {
         }
 
         let count = PlayableFileSelector.selectFiles(from: metadata.files).count
-        guard let name, let file = metadata.files.first(where: { $0.name == name }) else {
+        guard let name, let file = metadata.files.first(where: { $0.name == name })
+                ?? PlayableFileSelector.copies(ofMissing: name, in: metadata.files).first else {
             return Self.stored(favorite, name: name, start: start, totalFiles: max(count, 1))
         }
         let current = try Self.resolved(
@@ -122,8 +137,8 @@ extension CachedVideo {
     }
 
     fileprivate func replacing(asset: AVURLAsset, startPosition: Double, totalFiles: Int? = nil, videoURL: URL? = nil,
-                               mp4File: ArchiveFile? = nil) -> CachedVideo {
-        CachedVideo(identifier: identifier, collection: collection, metadata: metadata,
+                               mp4File: ArchiveFile? = nil, metadata: ArchiveMetadata? = nil) -> CachedVideo {
+        CachedVideo(identifier: identifier, collection: collection, metadata: metadata ?? self.metadata,
                     mp4File: mp4File ?? self.mp4File, videoURL: videoURL ?? self.videoURL, asset: asset,
                     startPosition: startPosition, addedToFavoritesAt: addedToFavoritesAt,
                     totalFiles: totalFiles ?? self.totalFiles)

@@ -202,6 +202,8 @@ final class PlaybackQueue: ObservableObject {
         current = nil
         failureStreak = 0
         planHold = nil
+        // Changes to the list so far do not concern the next session. Planning again would drop the entry it starts with.
+        needsReplan = false
         publish()
     }
 
@@ -372,6 +374,14 @@ final class PlaybackQueue: ObservableObject {
         update()
     }
 
+    /// Keeps players only for the videos next to the current one, while another feed plays. A device can hold a
+    /// limited number of them. The others load again, from what they already have, when this feed goes on.
+    func rest() {
+        for slot in allSlots where slot.player != nil && slot !== current && slot !== next && slot !== previous {
+            park(slot)
+        }
+    }
+
     // MARK: - Events
 
     func networkDidChange(_ conditions: NetworkConditions) {
@@ -381,7 +391,7 @@ final class PlaybackQueue: ObservableObject {
     }
 
     private func sourceDidChange() {
-        needsReplan = !source.isUnordered
+        needsReplan = isRunning && !source.isUnordered
         update()
     }
 
