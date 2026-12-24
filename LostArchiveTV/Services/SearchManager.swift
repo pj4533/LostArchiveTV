@@ -53,21 +53,16 @@ class SearchManager {
             topK: totalToFetch
         )
         
-        // Calculate the slice to return based on the current page
-        let startIndex = page * pageSize
-        let endIndex = min(startIndex + pageSize, searchResults.count)
-        
-        // If we're beyond available results, return empty array
-        if startIndex >= searchResults.count {
-            Logger.caching.info("Page \(page) is beyond available results, returning empty array")
-            return []
-        }
-        
-        let pageResults = Array(searchResults[startIndex..<endIndex])
+        let pageResults = Self.page(page, of: searchResults, pageSize: pageSize)
         
         Logger.caching.info("Text search complete, returning page \(page) with \(pageResults.count) results")
         
         return pageResults
+    }
+    
+    /// The results on one page, or none if the page is beyond the available results
+    static func page(_ page: Int, of results: [SearchResult], pageSize: Int) -> [SearchResult] {
+        return Array(results.dropFirst(page * pageSize).prefix(pageSize))
     }
     
     // Similar search implementation using identifier

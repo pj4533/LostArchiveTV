@@ -12,7 +12,21 @@ import AVKit
 
 /// Tests for VideoPlaybackManager after consolidation from PlayerManager delegation.
 /// These tests now verify the direct implementation rather than async delegation patterns.
+@MainActor
 struct VideoPlaybackManagerTests {
+    
+    /// A manager with the 20 second test video loaded, ready to seek
+    private func managerWithVideo(startPosition: Double = 0) async throws -> VideoPlaybackManager {
+        let url = try await TestMedia.video()
+        let manager = VideoPlaybackManager()
+        manager.createNewPlayer(from: AVURLAsset(url: url), url: url, startPosition: startPosition)
+        try #require(await eventually { manager.player?.currentItem?.status == .readyToPlay })
+        return manager
+    }
+    
+    private func position(_ manager: VideoPlaybackManager) -> Double {
+        manager.player?.currentTime().seconds ?? -1
+    }
     
     @Test
     func useExistingPlayer_setsPlayerDirectly() {
@@ -78,33 +92,17 @@ struct VideoPlaybackManagerTests {
     
     @Test
     func playerItemDidReachEnd_restartsPlaybackFromBeginning() async throws {
-        // Arrange
-        let playbackManager = VideoPlaybackManager()
-        let url = URL(string: "https://example.com/test/test.mp4")!
-        let asset = AVURLAsset(url: url)
-        let player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
-        playbackManager.useExistingPlayer(player)
-        playbackManager.play()
+        // Arrange - paused in the middle
+        let manager = try await managerWithVideo(startPosition: 15)
+        #expect(await eventually { position(manager) >= 14.9 })
+        #expect(!manager.isPlaying)
         
-        // Verify initial playing state
-        #expect(playbackManager.isPlaying)
+        // Act
+        NotificationCenter.default.post(name: .AVPlayerItemDidPlayToEndTime, object: manager.player?.currentItem)
         
-        // Act - simulate end of playback notification
-        let playerItem = playbackManager.player?.currentItem
-        NotificationCenter.default.post(
-            name: .AVPlayerItemDidPlayToEndTime,
-            object: playerItem
-        )
-        
-        // Allow notification to be processed
-        await Task.yield()
-        
-        // Assert - the playback manager automatically restarts and continues playing
-        #expect(playbackManager.isPlaying)
-        // Player should have sought back to beginning
-        if let currentTime = playbackManager.player?.currentItem?.currentTime() {
-            #expect(abs(currentTime.seconds) < 0.1) // Should be at or very close to beginning
-        }
+        // Assert
+        #expect(await eventually { position(manager) < 10 })
+        #expect(await eventually { manager.isPlaying })
     }
     
     // MARK: - New Functionality Tests (Previously in PlayerManager)
@@ -124,27 +122,15 @@ struct VideoPlaybackManagerTests {
         #expect(playbackManager.currentVideoURL == url)
         
         // Verify the player has the correct asset
-        if let playerItem = playbackManager.player?.currentItem,
-           let playerAsset = playerItem.asset as? AVURLAsset {
-            #expect(playerAsset.url == url)
-        }
+        let playerAsset = try #require(playbackManager.player?.currentItem?.asset as? AVURLAsset)
+        #expect(playerAsset.url == url)
     }
     
     @Test
-    func createNewPlayer_withStartPosition_seeksToCorrectTime() throws {
-        // Arrange
-        let playbackManager = VideoPlaybackManager()
-        let url = URL(string: "https://example.com/test/test.mp4")!
-        let asset = AVURLAsset(url: url)
-        let startPosition = 10.0 // 10 seconds
+    func createNewPlayer_withStartPosition_seeksToCorrectTime() async throws {
+        let manager = try await managerWithVideo(startPosition: 10)
         
-        // Act
-        playbackManager.createNewPlayer(from: asset, url: url, startPosition: startPosition)
-        
-        // Assert
-        #expect(playbackManager.player != nil)
-        // Note: In unit tests, seeking might not work perfectly due to no actual media
-        // but we verify the player was created and the method completes without error
+        #expect(await eventually { abs(position(manager) - 10) < 0.1 })
     }
     
     @Test
@@ -170,24 +156,15 @@ struct VideoPlaybackManagerTests {
     @Test
     func seekToBeginning_resetsPositionAndPlays() async throws {
         // Arrange
-        let playbackManager = VideoPlaybackManager()
-        let url = URL(string: "https://example.com/test/test.mp4")!
-        let asset = AVURLAsset(url: url)
-        let player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
-        playbackManager.useExistingPlayer(player)
+        let manager = try await managerWithVideo(startPosition: 15)
+        #expect(await eventually { position(manager) >= 14.9 })
         
         // Act
-        playbackManager.seekToBeginning()
-        
-        // Allow seek operation to complete
-        try await Task.sleep(for: .milliseconds(100))
+        manager.seekToBeginning()
         
         // Assert
-        #expect(playbackManager.isPlaying)
-        // Player should be at or very close to the beginning
-        if let currentTime = playbackManager.player?.currentItem?.currentTime() {
-            #expect(abs(currentTime.seconds) < 0.1)
-        }
+        #expect(await eventually { position(manager) < 10 })
+        #expect(await eventually { manager.isPlaying })
     }
     
     @Test
@@ -314,36 +291,15 @@ struct VideoPlaybackManagerTests {
     @Test
     func seek_toSpecificTime_updatesPlayerPosition() async throws {
         // Arrange
-        let playbackManager = VideoPlaybackManager()
-        let url = URL(string: "https://example.com/test/test.mp4")!
-        let asset = AVURLAsset(url: url)
-        let player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
-        playbackManager.useExistingPlayer(player)
-        
-        let targetTime = CMTime(seconds: 5.0, preferredTimescale: 600)
+        let manager = try await managerWithVideo()
         
         // Act
-        await withCheckedContinuation { continuation in
-            playbackManager.seek(to: targetTime) { finished in
-                #expect(finished) // Seek should complete successfully
-                continuation.resume()
-            }
+        let finished = await withCheckedContinuation { continuation in
+            manager.seek(to: CMTime(seconds: 5, preferredTimescale: 600)) { continuation.resume(returning: $0) }
         }
         
-        // Assert - method completes without error
-        // Note: Actual time validation difficult in unit tests without real media
-    }
-    
-    @Test
-    func audioSessionSetup_configuresCorrectly() throws {
-        // Arrange
-        let playbackManager = VideoPlaybackManager()
-        
-        // Act & Assert - should not crash during initialization
-        playbackManager.setupAudioSession()
-        playbackManager.setupAudioSession(forTrimming: true)
-        playbackManager.deactivateAudioSession()
-        
-        // All audio session methods should complete without error
+        // Assert
+        #expect(finished)
+        #expect(abs(position(manager) - 5) <= 0.2) // the seek allows 0.1 s, frames are 0.2 s apart
     }
 }

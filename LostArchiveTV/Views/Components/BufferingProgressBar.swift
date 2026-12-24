@@ -97,7 +97,7 @@ struct BufferingProgressBar: View {
     
     // MARK: - Computed Properties
     
-    private var colorForState: Color {
+    var colorForState: Color {
         switch bufferState {
         case .unknown:
             return .gray

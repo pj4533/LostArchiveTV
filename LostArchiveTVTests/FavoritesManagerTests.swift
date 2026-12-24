@@ -6,7 +6,6 @@
 //
 
 import Testing
-import AVKit
 @testable import LATV
 
 struct FavoritesManagerTests {
@@ -16,45 +15,11 @@ struct FavoritesManagerTests {
         storage = try TestDefaults()
     }
     
-    // Helper function to create a test video
-    func createTestVideo(identifier: String, collection: String = "test") -> CachedVideo {
-        let url = URL(string: "https://example.com/test/\(identifier).mp4")!
-        let asset = AVURLAsset(url: url)
-        
-        let metadata = ArchiveMetadata(
-            files: [],
-            metadata: ItemMetadata(
-                identifier: identifier,
-                title: "Test Title \(identifier)",
-                description: "Test Description \(identifier)"
-            )
-        )
-        
-        let mp4File = ArchiveFile(
-            name: "\(identifier).mp4",
-            format: "MPEG4",
-            size: "1000",
-            length: "120"
-        )
-        
-        return CachedVideo(
-            identifier: identifier,
-            collection: collection,
-            metadata: metadata,
-            mp4File: mp4File,
-            videoURL: url,
-            asset: asset,
-            startPosition: 0.0,
-            addedToFavoritesAt: nil,
-            totalFiles: 1
-        )
-    }
-    
     @Test
     func addFavorite_storesVideoWithTimestamp() {
         // Arrange
         let favoritesManager = FavoritesManager(defaults: storage.defaults)
-        let video = createTestVideo(identifier: "test123")
+        let video = CachedVideo.test("test123")
         
         // Act
         favoritesManager.addFavorite(video)
@@ -74,7 +39,7 @@ struct FavoritesManagerTests {
         // Arrange
         let favoritesManager = FavoritesManager(defaults: storage.defaults)
         
-        let video = createTestVideo(identifier: "test123")
+        let video = CachedVideo.test("test123")
         favoritesManager.addFavorite(video)
         
         // Initial state verification
@@ -97,7 +62,7 @@ struct FavoritesManagerTests {
         // Arrange
         let favoritesManager = FavoritesManager(defaults: storage.defaults)
         
-        let video = createTestVideo(identifier: "test123")
+        let video = CachedVideo.test("test123")
         
         // Initial state verification
         #expect(!favoritesManager.isFavorite(video))
@@ -114,7 +79,7 @@ struct FavoritesManagerTests {
         // Arrange
         let favoritesManager = FavoritesManager(defaults: storage.defaults)
         
-        let video = createTestVideo(identifier: "test123")
+        let video = CachedVideo.test("test123")
         favoritesManager.addFavorite(video)
         
         // Initial state verification
@@ -134,7 +99,7 @@ struct FavoritesManagerTests {
         
         // Add 25 videos
         for i in 1...25 {
-            let video = createTestVideo(identifier: "test\(i)")
+            let video = CachedVideo.test("test\(i)")
             favoritesManager.addFavorite(video)
         }
         
@@ -166,7 +131,7 @@ struct FavoritesManagerTests {
         
         // Add 15 videos
         for i in 1...15 {
-            let video = createTestVideo(identifier: "test\(i)")
+            let video = CachedVideo.test("test\(i)")
             favoritesManager.addFavorite(video)
         }
         

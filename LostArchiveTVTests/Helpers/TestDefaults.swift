@@ -7,9 +7,22 @@ import Testing
 /// Tests must never use `UserDefaults.standard`: on a real phone that holds the owner's data.
 final class TestDefaults {
     let defaults: UserDefaults
-    private let suiteName = "LATVTests-\(UUID().uuidString)"
+    private let suiteName = "\(TestDefaults.prefix)\(UUID().uuidString)"
+    private static let prefix = "LATVTests-"
+
+    /// The system leaves an empty file behind for each deleted domain. Removes those of earlier runs, once.
+    private static let removeLeftovers: Void = {
+        let files = FileManager.default
+        guard let library = files.urls(for: .libraryDirectory, in: .userDomainMask).first else { return }
+        let preferences = library.appendingPathComponent("Preferences")
+        let names = (try? files.contentsOfDirectory(atPath: preferences.path)) ?? []
+        for name in names where name.hasPrefix(prefix) {
+            try? files.removeItem(at: preferences.appendingPathComponent(name))
+        }
+    }()
 
     init() throws {
+        Self.removeLeftovers
         defaults = try #require(UserDefaults(suiteName: suiteName))
     }
 
