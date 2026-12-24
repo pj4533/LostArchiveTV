@@ -7,7 +7,8 @@
   scripts/swipetest.py report OUTDIR             re-parse an earlier run (writes metrics.json)
 
 run options:
-  --feed home|search|favorites   feed to drive (default home); search needs keys in the Dev scheme
+  --feed home|search|favorites|similar   feed to drive (default home); search and similar need keys in the Dev scheme.
+                                 similar opens the list from the first home video
   --plan "n*30 p*5 n*3"          n = next (swipe up), p = previous (swipe down), * repeats
   --mode wait|pace|flick         wait:  swipe once the target is ready (or after --max-wait)
                                  pace:  swipe every --every seconds whether ready or not
@@ -128,7 +129,7 @@ def seed_defaults(feed, ids):
                 files = [f["name"] for f in json.load(r).get("files", []) if f["name"].endswith(".mp4")]
             name = files[0] if files else "none.mp4"
         items.append((ident, name))
-    if feed == "home":
+    if feed in ("home", "similar"):
         saved = [{"id": i, "identifier": i, "title": i, "collection": "avgeeks", "fileCount": 1} for i, _ in items]
         data = [{"id": "swipetest", "name": "swipetest", "enabledCollections": [], "savedIdentifiers": saved, "isSelected": True}]
         return [("FeedPresets", "-data", json.dumps(data).encode().hex()), ("UseDefaultCollections", "-bool", "NO")]
@@ -196,7 +197,8 @@ class Driver:
         return False
 
 
-FEEDS = {"home": "VideoPlayerViewModel", "search": "SearchViewModel", "favorites": "FavoritesViewModel"}
+FEEDS = {"home": "VideoPlayerViewModel", "search": "SearchViewModel", "favorites": "FavoritesViewModel",
+         "similar": "SimilarViewModel"}
 
 
 def for_feed(events, feed):
@@ -261,9 +263,13 @@ def run(args):
 
 
 def open_feed(drv, args):
-    tab = {"search": 0.5, "favorites": 0.714}[args.feed]
-    drv.axe("tap", "-x", round(drv.w * tab), "-y", round(drv.h - 50))
-    time.sleep(2)
+    if args.feed == "similar":
+        drv.axe("tap", "-x", round(drv.w * 0.904), "-y", round(drv.h * 0.751))
+        time.sleep(8)
+    else:
+        tab = {"search": 0.5, "favorites": 0.714}[args.feed]
+        drv.axe("tap", "-x", round(drv.w * tab), "-y", round(drv.h - 50))
+        time.sleep(2)
     if args.feed == "search":
         drv.axe("tap", "-x", round(drv.w * 0.4), "-y", 185)
         time.sleep(1)
@@ -273,7 +279,7 @@ def open_feed(drv, args):
     drv.shot(args.feed + "-list")
     drv.note("open player")
     before = sum(e["evt"] == "landed" for e in drv.events())
-    drv.axe("tap", "-x", round(drv.w * 0.42), "-y", round(drv.h * (0.443 if args.feed == "search" else 0.38)))  # 2nd row
+    drv.axe("tap", "-x", round(drv.w * 0.42), "-y", round(drv.h * {"search": 0.443, "favorites": 0.38, "similar": 0.32}[args.feed]))  # 2nd row
     if not drv.wait(lambda ev: sum(e["evt"] == "landed" for e in ev) > before, 30):
         drv.shot("no-player")
         sys.exit(f"{args.feed} player did not open, see {drv.out}")
@@ -405,7 +411,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("command", choices=["build", "launch", "run", "report"])
     p.add_argument("dir", nargs="?")
-    p.add_argument("--feed", choices=["home", "search", "favorites"], default="home")
+    p.add_argument("--feed", choices=["home", "search", "favorites", "similar"], default="home")
     p.add_argument("--plan", default="n*30 p*5 n*3")
     p.add_argument("--mode", choices=["wait", "pace", "flick"], default="wait")
     p.add_argument("--every", type=float)
