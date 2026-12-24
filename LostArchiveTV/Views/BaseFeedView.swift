@@ -16,7 +16,7 @@ struct BaseFeedView<Item: FeedItem, ViewModel: BaseFeedViewModel<Item>>: View {
             
             if viewModel.isLoading && viewModel.items.isEmpty {
                 loadingView
-            } else if let error = viewModel.errorMessage {
+            } else if let error = viewModel.errorMessage, viewModel.items.isEmpty {
                 errorView(message: error)
             } else if viewModel.items.isEmpty {
                 emptyStateView
@@ -71,7 +71,10 @@ struct BaseFeedView<Item: FeedItem, ViewModel: BaseFeedViewModel<Item>>: View {
                     .listRowBackground(Color.black)
             }
             
-            if viewModel.hasMoreItems {
+            if let error = viewModel.errorMessage {
+                // Keep what was loaded. This row replaces the spinner below, which would try again at once.
+                retryRow(message: error)
+            } else if viewModel.hasMoreItems {
                 HStack {
                     Spacer()
                     ProgressView()
@@ -90,5 +93,30 @@ struct BaseFeedView<Item: FeedItem, ViewModel: BaseFeedViewModel<Item>>: View {
         .refreshable {
             await viewModel.refreshItems()
         }
+    }
+    
+    private func retryRow(message: String) -> some View {
+        VStack(spacing: 12) {
+            Text(message)
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+            Button("Try Again") {
+                Task {
+                    if viewModel.hasMoreItems {
+                        await viewModel.loadMoreItems()
+                    } else {
+                        await viewModel.refreshItems()
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .foregroundColor(.white)
+            .padding()
+            .background(Color.gray.opacity(0.2))
+            .cornerRadius(8)
+        }
+        .frame(maxWidth: .infinity)
+        .listRowBackground(Color.black)
     }
 }
