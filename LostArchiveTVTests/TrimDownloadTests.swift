@@ -10,7 +10,8 @@ struct TrimDownloadTests {
     
     private var downloadedFiles: [String] {
         let files = try? FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path)
-        return (files ?? []).filter { $0.hasPrefix("trim_") }.sorted()
+        // The second one is what the system calls a download that is not finished
+        return (files ?? []).filter { $0.hasPrefix("trim_") || $0.hasPrefix("CFNetworkDownload_") }.sorted()
     }
     
     @Test
@@ -66,7 +67,7 @@ struct TrimDownloadTests {
             abandoned = await server.abandonedDownloads
         }
         #expect(abandoned == 1)
-        #expect(downloadedFiles == before)
+        #expect(await eventually(timeout: .seconds(3)) { downloadedFiles == before })
         #expect(viewModel.errorMessage == nil)
     }
     
@@ -94,5 +95,23 @@ struct TrimDownloadTests {
         // Assert
         #expect(downloadedFiles == before)
         #expect(viewModel.errorMessage == nil)
+    }
+    
+    @Test
+    func cancel_rightAfterStarting_leavesNothingBehind() async throws {
+        let server = try await LocalServer { _ in LocalServer.Response(body: Self.video) }
+        let before = downloadedFiles
+        
+        for _ in 0..<20 {
+            let viewModel = TrimDownloadViewModel()
+            viewModel.start(identifier: "id", videoURL: server.url.appendingPathComponent("a.mp4")) { _ in
+                Issue.record("Cancelled, so the trim screen must not open")
+            }
+            await Task.yield()
+            viewModel.cancel()
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        
+        #expect(await eventually(timeout: .seconds(3)) { downloadedFiles == before })
     }
 }

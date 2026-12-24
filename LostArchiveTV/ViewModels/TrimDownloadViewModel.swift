@@ -64,26 +64,24 @@ final class TrimDownloadViewModel: ObservableObject {
         }
         
         logger.debug("Downloading for trimming: \(source.lastPathComponent)")
-        let observer = ProgressObserver { [weak self] fraction in
-            Task { @MainActor in self?.progress = Float(fraction) }
-        }
-        let (downloaded, response) = try await URLSession.shared.download(for: request, delegate: observer)
-        defer { try? FileManager.default.removeItem(at: downloaded) }
-        
-        if let status = (response as? HTTPURLResponse)?.statusCode, !(200...299).contains(status) {
-            throw DownloadError.serverError(status)
-        }
-        let size = try FileManager.default.attributesOfItem(atPath: downloaded.path)[.size] as? UInt64 ?? 0
-        guard size > 0 else { throw DownloadError.emptyFile }
-        
         let destination = FileManager.default.temporaryDirectory
             .appendingPathComponent("trim_\(UUID().uuidString)")
             .appendingPathExtension("mp4")
-        try FileManager.default.moveItem(at: downloaded, to: destination)
-        return destination
+        do {
+            let transfer = try FileTransfer(to: destination) { [weak self] fraction in
+                Task { @MainActor in self?.progress = Float(fraction) }
+            }
+            try await transfer.run(request)
+            let size = try FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? UInt64 ?? 0
+            guard size > 0 else { throw DownloadError.emptyFile }
+            return destination
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
     }
     
-    private enum DownloadError: LocalizedError {
+    fileprivate enum DownloadError: LocalizedError {
         case noVideo, noPlayableFile, emptyFile, serverError(Int)
         
         var errorDescription: String? {
@@ -95,19 +93,77 @@ final class TrimDownloadViewModel: ObservableObject {
             }
         }
     }
+}
+
+/// Writes one response to a file as it arrives.
+///
+/// Not a download task: when one is cancelled, the system leaves its partial file in the temporary directory,
+/// and the app cannot tell which file that is.
+///
+/// Unchecked because the session calls the delegate methods one at a time, and the rest is set before it starts.
+private final class FileTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let file: FileHandle
+    private let onProgress: @Sendable (Double) -> Void
+    /// Has no elements. It remembers how the transfer ended, even if that was before anyone waited for it.
+    private let (end, endContinuation) = AsyncThrowingStream<Never, Error>.makeStream()
+    private var failure: Error?
+    private var reportedPercent = 0
     
-    private final class ProgressObserver: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-        private let onProgress: @Sendable (Double) -> Void
-        private var observation: NSKeyValueObservation?
-        
-        init(onProgress: @escaping @Sendable (Double) -> Void) {
-            self.onProgress = onProgress
+    init(to destination: URL, onProgress: @escaping @Sendable (Double) -> Void) throws {
+        try Data().write(to: destination)
+        file = try FileHandle(forWritingTo: destination)
+        self.onProgress = onProgress
+    }
+    
+    func run(_ request: URLRequest) async throws {
+        let task = URLSession.shared.dataTask(with: request)
+        task.delegate = self
+        try await withTaskCancellationHandler {
+            task.resume()
+            for try await _ in end {}
+        } onCancel: {
+            task.cancel()
+        }
+        try Task.checkCancellation()
+    }
+    
+    func urlSession(
+        _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse
+    ) async -> URLSession.ResponseDisposition {
+        if let status = (response as? HTTPURLResponse)?.statusCode, !(200...299).contains(status) {
+            failure = TrimDownloadViewModel.DownloadError.serverError(status)
+            return .cancel
+        }
+        return .allow
+    }
+    
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard failure == nil else { return }
+        do {
+            try file.write(contentsOf: data)
+        } catch {
+            failure = error // The disk is full, for example
+            dataTask.cancel()
+            return
         }
         
-        func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
-            observation = task.progress.observe(\.fractionCompleted) { [onProgress] progress, _ in
-                onProgress(progress.fractionCompleted)
-            }
+        guard dataTask.countOfBytesExpectedToReceive > 0 else { return }
+        let fraction = Double(dataTask.countOfBytesReceived) / Double(dataTask.countOfBytesExpectedToReceive)
+        if Int(fraction * 100) > reportedPercent {
+            reportedPercent = Int(fraction * 100)
+            onProgress(fraction)
         }
+    }
+    
+    /// A whole video must not go into the cache as well
+    func urlSession(
+        _ session: URLSession, dataTask: URLSessionDataTask, willCacheResponse proposedResponse: CachedURLResponse
+    ) async -> CachedURLResponse? {
+        nil
+    }
+    
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        try? file.close()
+        endContinuation.finish(throwing: failure ?? error)
     }
 }
