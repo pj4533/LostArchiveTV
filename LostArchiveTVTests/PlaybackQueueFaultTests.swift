@@ -263,11 +263,15 @@ struct PlaybackQueueFaultTests {
         let server = try await TestVideoServer.start(serving: good)
         defer { server.stop() }
         let library = Library(good: good, ["a": .plays([try server.url("ok"), try server.url("ok", "copy.mp4")])])
-        let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "b"]) }), library)
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.tick = 1
+        let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "b"]) }), library, configuration)
         queue.start()
         await eventually("plays") { queue.isPlayingCurrent }
         let first = try #require(queue.current?.player)
         _ = await first.seek(to: CMTime(seconds: 10, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        // Sooner than the regular reading of the playhead
+        await eventually("jump noticed", within: 0.2) { (queue.current?.lastReading?.time ?? 0) >= 10 }
         queue.currentDidFail(URLError(.networkConnectionLost))
         await eventually("plays again") { queue.isPlayingCurrent && queue.current?.player !== first }
         let position = queue.current?.player?.currentTime().seconds ?? 0

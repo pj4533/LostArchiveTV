@@ -21,7 +21,7 @@ final class PlayerItemObserver {
     private let handler: @MainActor (Event) -> Void
     private let readQueue = DispatchQueue(label: "com.saygoodnight.LostArchiveTV.playerItem", qos: .userInitiated)
     private var observations: [NSKeyValueObservation] = []
-    private var endFailureToken: NSObjectProtocol?
+    private var tokens: [NSObjectProtocol] = []
     private var isValid = true
     /// Where loading began, see `SlotReadiness`.
     private var start: Double
@@ -44,20 +44,23 @@ final class PlayerItemObserver {
             item.observe(\.isPlaybackBufferFull, options: [.new]) { _, _ in notify() },
             item.observe(\.loadedTimeRanges, options: [.new]) { _, _ in notify() },
         ]
-        endFailureToken = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: nil
-        ) { [weak self] note in
-            let failure = PlaybackFailure(note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.send(.failed(failure)) } }
-        }
+        let center = NotificationCenter.default
+        tokens = [
+            center.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: nil) { [weak self] note in
+                let failure = PlaybackFailure(note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.send(.failed(failure)) } }
+            },
+            // The place to resume from must be the new one, also when playback breaks right after a jump
+            center.addObserver(forName: AVPlayerItem.timeJumpedNotification, object: item, queue: nil) { _ in notify() },
+        ]
     }
 
     func invalidate() {
         isValid = false
         observations.forEach { $0.invalidate() }
         observations = []
-        if let endFailureToken { NotificationCenter.default.removeObserver(endFailureToken) }
-        endFailureToken = nil
+        tokens.forEach(NotificationCenter.default.removeObserver)
+        tokens = []
     }
 
     /// Call when the playhead has jumped.
@@ -98,6 +101,6 @@ final class PlayerItemObserver {
     }
 
     deinit {
-        if let endFailureToken { NotificationCenter.default.removeObserver(endFailureToken) }
+        tokens.forEach(NotificationCenter.default.removeObserver)
     }
 }

@@ -70,10 +70,10 @@ struct PlaybackQueueMovementTests {
         let queue = makeQueue(countingSource(), Library(good: try await QueueTestClips.shared.clip(seconds: 30)))
         queue.start()
         await eventually("started") { queue.current != nil }
-        var slowest = 0.0
+        var durations: [Double] = []
         func timed(_ move: () -> QueueSlot?) -> QueueSlot? {
             let start = ProcessInfo.processInfo.systemUptime
-            defer { slowest = max(slowest, ProcessInfo.processInfo.systemUptime - start) }
+            defer { durations.append(ProcessInfo.processInfo.systemUptime - start) }
             return move()
         }
         for _ in 0..<40 {
@@ -84,8 +84,9 @@ struct PlaybackQueueMovementTests {
             #expect(timed(queue.goBack) != nil)
             try await Task.sleep(for: .milliseconds(20))
         }
-        print("SLOWEST SWIPE CALL \(Int(slowest * 1000)) ms")
-        #expect(slowest < 0.1, "a swipe must not hold up the animation")
+        // On a busy Mac the whole process can stand still for a moment, so one or two outliers mean nothing
+        let slow = durations.filter { $0 > 0.016 }
+        #expect(slow.count <= 2, "a swipe must not hold up the animation: \(slow)")
         #expect(!queue.canGoBack)
         await eventually("settles and plays") { queue.isPlayingCurrent && queue.readyAhead(2) }
         #expect(queue.livePlayers <= 7)
