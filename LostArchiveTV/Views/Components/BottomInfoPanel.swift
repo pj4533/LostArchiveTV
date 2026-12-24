@@ -59,7 +59,7 @@ struct BottomInfoPanel: View {
                 // Buffering indicators with swipe hint below
                 VStack(spacing: 12) {
                     // Buffering indicators with padding to avoid button overlap
-                    if PlaybackPreferences.showBufferIndicators,
+                    if PlaybackPreferences.shared.showBufferIndicators,
                        let currentMonitor = currentBufferingMonitor {
                         BufferingIndicatorView(
                             currentVideoMonitor: currentMonitor,

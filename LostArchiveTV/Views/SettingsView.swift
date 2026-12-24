@@ -26,10 +26,10 @@ struct SettingsView: View {
                         
                         Toggle("Start Videos at Beginning", isOn: Binding(
                             get: {
-                                PlaybackPreferences.alwaysStartAtBeginning
+                                PlaybackPreferences.shared.alwaysStartAtBeginning
                             },
                             set: { newValue in
-                                PlaybackPreferences.alwaysStartAtBeginning = newValue
+                                PlaybackPreferences.shared.alwaysStartAtBeginning = newValue
                             }
                         ))
                     }
@@ -47,10 +47,10 @@ struct SettingsView: View {
                         
                         Toggle("Show Buffer Indicators", isOn: Binding(
                             get: {
-                                PlaybackPreferences.showBufferIndicators
+                                PlaybackPreferences.shared.showBufferIndicators
                             },
                             set: { newValue in
-                                PlaybackPreferences.showBufferIndicators = newValue
+                                PlaybackPreferences.shared.showBufferIndicators = newValue
                             }
                         ))
                     }

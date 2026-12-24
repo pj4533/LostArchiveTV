@@ -112,7 +112,7 @@ extension FavoritesViewModel {
         let player = AVPlayer(playerItem: freshPlayerItem)
         
         // Check if "start at beginning" setting is enabled
-        let startAtBeginning = PlaybackPreferences.alwaysStartAtBeginning
+        let startAtBeginning = PlaybackPreferences.shared.alwaysStartAtBeginning
         let startPosition = startAtBeginning ? 0.0 : video.startPosition
         let startTime = CMTime(seconds: startPosition, preferredTimescale: 600)
         

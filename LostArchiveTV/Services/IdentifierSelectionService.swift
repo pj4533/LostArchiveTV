@@ -11,10 +11,16 @@ import OSLog
 /// Service responsible for selecting identifiers based on user preferences
 class IdentifierSelectionService {
     // Singleton instance
-    static let shared = IdentifierSelectionService()
+    static let shared = IdentifierSelectionService(
+        defaults: .app,
+        preferences: .shared,
+        database: .shared
+    )
 
     private let logger = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "IdentifierSelection")
-    private let dbService = DatabaseService.shared
+    private let dbService: DatabaseService
+    private let defaults: UserDefaults
+    private let preferences: HomeFeedPreferences
 
     // UserDefaults keys for persisting the selection state
     private let availablePoolKey = "IdentifierSelectionAvailablePool"
@@ -26,8 +32,10 @@ class IdentifierSelectionService {
     private var usedSelectionPool: [String] = []
     private var lastPreferencesHash: String = ""
 
-    // Private initializer for singleton
-    private init() {
+    init(defaults: UserDefaults, preferences: HomeFeedPreferences, database: DatabaseService) {
+        self.defaults = defaults
+        self.preferences = preferences
+        self.dbService = database
         loadSelectionState()
     }
 
@@ -35,47 +43,39 @@ class IdentifierSelectionService {
 
     /// Loads the selection state from persistent storage
     private func loadSelectionState() {
-        let userDefaults = UserDefaults.standard
-
-        if let availablePool = userDefaults.stringArray(forKey: availablePoolKey) {
+        if let availablePool = defaults.stringArray(forKey: availablePoolKey) {
             availableSelectionPool = availablePool
         }
 
-        if let usedPool = userDefaults.stringArray(forKey: usedPoolKey) {
+        if let usedPool = defaults.stringArray(forKey: usedPoolKey) {
             usedSelectionPool = usedPool
         }
 
-        lastPreferencesHash = userDefaults.string(forKey: lastPreferencesHashKey) ?? ""
+        lastPreferencesHash = defaults.string(forKey: lastPreferencesHashKey) ?? ""
 
         logger.debug("Loaded selection state: \(self.availableSelectionPool.count) available, \(self.usedSelectionPool.count) used")
     }
 
     /// Saves the current selection state to persistent storage
     private func saveSelectionState() {
-        let userDefaults = UserDefaults.standard
-
-        userDefaults.set(availableSelectionPool, forKey: availablePoolKey)
-        userDefaults.set(usedSelectionPool, forKey: usedPoolKey)
-        userDefaults.set(lastPreferencesHash, forKey: lastPreferencesHashKey)
+        defaults.set(availableSelectionPool, forKey: availablePoolKey)
+        defaults.set(usedSelectionPool, forKey: usedPoolKey)
+        defaults.set(lastPreferencesHash, forKey: lastPreferencesHashKey)
 
         logger.debug("Saved selection state: \(self.availableSelectionPool.count) available, \(self.usedSelectionPool.count) used")
     }
 
     /// Generates a hash of the current user preferences to detect changes
     private func generatePreferencesHash() -> String {
-        // Check if the key exists in UserDefaults
-        let userDefaults = UserDefaults.standard
-        let keyExists = userDefaults.object(forKey: "UseDefaultCollections") != nil
-        
-        // If key doesn't exist or is true, use default preset (handle fresh installs correctly)
-        let useDefault = !keyExists || userDefaults.bool(forKey: "UseDefaultCollections")
+        // True on a fresh install, where nothing is saved yet
+        let useDefault = preferences.shouldUseDefaultCollections()
         
         // Get the relevant preset
         let preset: FeedPreset?
         if useDefault {
             preset = DefaultPreset.getPreset()
         } else {
-            preset = HomeFeedPreferences.getSelectedPreset()
+            preset = preferences.getSelectedPreset()
         }
         
         guard let activePreset = preset else {
@@ -92,21 +92,14 @@ class IdentifierSelectionService {
 
     /// Initializes or resets the selection pools based on current user preferences
     private func initializeSelectionPools() {
-        // Check if the key exists in UserDefaults
-        let userDefaults = UserDefaults.standard
-        let keyExists = userDefaults.object(forKey: "UseDefaultCollections") != nil
-        
-        // If key doesn't exist or is true, use default preset (handle fresh installs correctly)
-        let useDefault = !keyExists || userDefaults.bool(forKey: "UseDefaultCollections")
+        // True on a fresh install, where nothing is saved yet
+        let useDefault = preferences.shouldUseDefaultCollections()
         
         // Determine which preset to use
         let preset: FeedPreset
         if useDefault {
             preset = DefaultPreset.getPreset()
-            if (!keyExists) {
-                logger.info("Fresh install detected, using default preset for pool initialization")
-            }
-        } else if let selectedPreset = HomeFeedPreferences.getSelectedPreset() {
+        } else if let selectedPreset = preferences.getSelectedPreset() {
             preset = selectedPreset
         } else {
             logger.warning("No preset selected, using empty pools")
@@ -156,29 +149,21 @@ class IdentifierSelectionService {
     /// - Parameter collections: The available collections for selection
     /// - Returns: A randomly selected identifier based on user preferences
     func selectRandomIdentifier(from allIdentifiers: [ArchiveIdentifier], collections: [ArchiveCollection]) -> ArchiveIdentifier? {
-        // Check if the key exists in UserDefaults
-        let userDefaults = UserDefaults.standard
-        let keyExists = userDefaults.object(forKey: "UseDefaultCollections") != nil
-        
-        // If key doesn't exist or is true, use default preset (handle fresh installs correctly)
-        let useDefault = !keyExists || userDefaults.bool(forKey: "UseDefaultCollections")
+        // True on a fresh install, where nothing is saved yet
+        let useDefault = preferences.shouldUseDefaultCollections()
         
         // Get the appropriate preset
         let preset: FeedPreset
         if !useDefault { // If "Use Default" is explicitly OFF - use user's preset
-            logger.info("UserDefaults 'UseDefaultCollections' is explicitly false, using user's selected preset")
-            if let selectedPreset = HomeFeedPreferences.getSelectedPreset() {
+            logger.info("Using user's selected preset")
+            if let selectedPreset = preferences.getSelectedPreset() {
                 preset = selectedPreset
             } else {
                 logger.warning("No user preset selected, falling back to random selection")
                 return allIdentifiers.randomElement()
             }
         } else { // If "Use Default" is ON or not set (fresh install) - use the default preset
-            if (!keyExists) {
-                logger.info("UserDefaults 'UseDefaultCollections' not set (fresh install), defaulting to default preset")
-            } else {
-                logger.info("UserDefaults 'UseDefaultCollections' is true, using default preset")
-            }
+            logger.info("Using default preset")
             preset = DefaultPreset.getPreset()
         }
         

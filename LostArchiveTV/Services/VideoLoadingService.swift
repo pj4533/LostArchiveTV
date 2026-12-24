@@ -56,7 +56,7 @@ actor VideoLoadingService {
     
     func loadIdentifiersWithUserPreferences() async throws -> [ArchiveIdentifier] {
         // Check if user has custom home feed settings using the utility class
-        let enabledCollections = HomeFeedPreferences.getEnabledCollections()
+        let enabledCollections = HomeFeedPreferences.shared.getEnabledCollections()
 
         if let enabledCollections = enabledCollections, !enabledCollections.isEmpty {
             // User has custom collections enabled
@@ -177,7 +177,7 @@ actor VideoLoadingService {
         let safeMaxStartTime = max(0, min(maxStartTime, estimatedDuration - 40))
         
         // Check if "start at beginning" setting is enabled
-        let startAtBeginning = PlaybackPreferences.alwaysStartAtBeginning
+        let startAtBeginning = PlaybackPreferences.shared.alwaysStartAtBeginning
         let startPosition = startAtBeginning ? 0.0 : (safeMaxStartTime > 10 ? Double.random(in: 0..<safeMaxStartTime) : 0)
         
         // Count unique video files for this item using the static method
@@ -360,7 +360,7 @@ actor VideoLoadingService {
         let safeMaxStartTime = max(0, min(maxStartTime, estimatedDuration - 40))
         
         // Check if "start at beginning" setting is enabled
-        let startAtBeginning = PlaybackPreferences.alwaysStartAtBeginning
+        let startAtBeginning = PlaybackPreferences.shared.alwaysStartAtBeginning
         // If setting is enabled or video is very short, start from beginning
         let startPosition = startAtBeginning ? 0.0 : (safeMaxStartTime > 10 ? Double.random(in: 0..<safeMaxStartTime) : 0)
         

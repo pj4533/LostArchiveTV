@@ -10,6 +10,11 @@ import AVKit
 @testable import LATV
 
 struct FavoritesManagerTests {
+    private let storage: TestDefaults
+    
+    init() throws {
+        storage = try TestDefaults()
+    }
     
     // Helper function to create a test video
     func createTestVideo(identifier: String, collection: String = "test") -> CachedVideo {
@@ -48,39 +53,26 @@ struct FavoritesManagerTests {
     @Test
     func addFavorite_storesVideoWithTimestamp() {
         // Arrange
-        // Clear any existing favorites BEFORE creating the manager
-        UserDefaults.standard.removeObject(forKey: "com.lostarchivetv.favorites")
-        UserDefaults.standard.synchronize()
-        
-        let favoritesManager = FavoritesManager()
-        let initialCount = favoritesManager.totalFavorites
-        
+        let favoritesManager = FavoritesManager(defaults: storage.defaults)
         let video = createTestVideo(identifier: "test123")
         
         // Act
         favoritesManager.addFavorite(video)
         
         // Assert
-        #expect(favoritesManager.totalFavorites == initialCount + 1)
+        #expect(favoritesManager.totalFavorites == 1)
         #expect(favoritesManager.isFavorite(video))
         #expect(favoritesManager.isFavoriteIdentifier("test123"))
         
-        let retrievedFavorites = favoritesManager.getFavorites()
-        #expect(retrievedFavorites.count >= 1)
-        // Find our added video in the list (might not be at index 0 due to persisted data)
-        let addedVideo = retrievedFavorites.first { $0.identifier == "test123" }
-        #expect(addedVideo != nil)
+        let addedVideo = favoritesManager.getFavorites().first
+        #expect(addedVideo?.identifier == "test123")
         #expect(addedVideo?.addedToFavoritesAt != nil)
     }
     
     @Test
     func removeFavorite_removesVideoFromFavorites() {
         // Arrange
-        // Clear any existing favorites BEFORE creating the manager
-        UserDefaults.standard.removeObject(forKey: "com.lostarchivetv.favorites")
-        UserDefaults.standard.synchronize()
-        
-        let favoritesManager = FavoritesManager()
+        let favoritesManager = FavoritesManager(defaults: storage.defaults)
         
         let video = createTestVideo(identifier: "test123")
         favoritesManager.addFavorite(video)
@@ -103,11 +95,7 @@ struct FavoritesManagerTests {
     @Test
     func toggleFavorite_addsWhenNotPresent() {
         // Arrange
-        // Clear any existing favorites BEFORE creating the manager
-        UserDefaults.standard.removeObject(forKey: "com.lostarchivetv.favorites")
-        UserDefaults.standard.synchronize()
-        
-        let favoritesManager = FavoritesManager()
+        let favoritesManager = FavoritesManager(defaults: storage.defaults)
         
         let video = createTestVideo(identifier: "test123")
         
@@ -124,11 +112,7 @@ struct FavoritesManagerTests {
     @Test
     func toggleFavorite_removesWhenPresent() {
         // Arrange
-        // Clear any existing favorites BEFORE creating the manager
-        UserDefaults.standard.removeObject(forKey: "com.lostarchivetv.favorites")
-        UserDefaults.standard.synchronize()
-        
-        let favoritesManager = FavoritesManager()
+        let favoritesManager = FavoritesManager(defaults: storage.defaults)
         
         let video = createTestVideo(identifier: "test123")
         favoritesManager.addFavorite(video)
@@ -146,11 +130,7 @@ struct FavoritesManagerTests {
     @Test
     func getFavorites_withPagination_returnsCorrectResults() {
         // Arrange
-        // Clear any existing favorites BEFORE creating the manager
-        UserDefaults.standard.removeObject(forKey: "com.lostarchivetv.favorites")
-        UserDefaults.standard.synchronize()
-        
-        let favoritesManager = FavoritesManager()
+        let favoritesManager = FavoritesManager(defaults: storage.defaults)
         
         // Add 25 videos
         for i in 1...25 {
@@ -182,11 +162,7 @@ struct FavoritesManagerTests {
     @Test
     func hasMoreFavorites_returnsCorrectResult() {
         // Arrange
-        // Clear any existing favorites BEFORE creating the manager
-        UserDefaults.standard.removeObject(forKey: "com.lostarchivetv.favorites")
-        UserDefaults.standard.synchronize()
-        
-        let favoritesManager = FavoritesManager()
+        let favoritesManager = FavoritesManager(defaults: storage.defaults)
         
         // Add 15 videos
         for i in 1...15 {

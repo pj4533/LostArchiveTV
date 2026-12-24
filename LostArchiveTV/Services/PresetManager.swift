@@ -20,7 +20,9 @@ enum PresetEvent: Equatable {
 /// Manager for presets and their identifiers, providing a single interface for all preset operations
 @MainActor
 class PresetManager: ObservableObject {
-    static let shared = PresetManager()
+    static let shared = PresetManager(preferences: .shared)
+    
+    let preferences: HomeFeedPreferences
     
     private let logger = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "PresetManager")
     
@@ -28,9 +30,10 @@ class PresetManager: ObservableObject {
     @Published private(set) var identifiers: [UserSelectedIdentifier] = []
     let presetEvents = PassthroughSubject<PresetEvent, Never>()
     
-    private init() {
+    init(preferences: HomeFeedPreferences) {
+        self.preferences = preferences
         // Initialize current preset from selected preset
-        self.currentPreset = HomeFeedPreferences.getSelectedPreset()
+        self.currentPreset = preferences.getSelectedPreset()
         // Load identifiers for current preset
         self.identifiers = loadIdentifiers()
     }
@@ -48,7 +51,7 @@ class PresetManager: ObservableObject {
     /// - Parameter preset: The preset to select
     func setSelectedPreset(_ preset: FeedPreset) {
         // Store the preset in UserDefaults
-        HomeFeedPreferences.selectPreset(withId: preset.id)
+        preferences.selectPreset(withId: preset.id)
         
         // Update currentPreset
         currentPreset = preset
@@ -65,7 +68,7 @@ class PresetManager: ObservableObject {
     /// Gets the currently selected preset
     /// - Returns: The currently selected preset, or nil if none is selected
     func getSelectedPreset() -> FeedPreset? {
-        let preset = HomeFeedPreferences.getSelectedPreset()
+        let preset = preferences.getSelectedPreset()
         // Update currentPreset if it's different
         if preset?.id != currentPreset?.id {
             currentPreset = preset
@@ -125,7 +128,7 @@ class PresetManager: ObservableObject {
         }
         
         updatedPreset.savedIdentifiers.append(newIdentifier)
-        HomeFeedPreferences.updatePreset(updatedPreset)
+        preferences.updatePreset(updatedPreset)
         
         // Update current preset if this is the selected one
         if updatedPreset.isSelected {
@@ -157,7 +160,7 @@ class PresetManager: ObservableObject {
         }
         
         updatedPreset.savedIdentifiers.removeAll(where: { $0.id == id })
-        HomeFeedPreferences.updatePreset(updatedPreset)
+        preferences.updatePreset(updatedPreset)
         
         // Update current preset if this is the selected one
         if updatedPreset.isSelected {
@@ -178,7 +181,7 @@ class PresetManager: ObservableObject {
     /// - Returns: True if removed successfully, false otherwise
     @discardableResult
     func removeIdentifier(withId id: String, fromPresetWithId presetId: String) -> Bool {
-        let allPresets = HomeFeedPreferences.getAllPresets()
+        let allPresets = preferences.getAllPresets()
         guard let presetIndex = allPresets.firstIndex(where: { $0.id == presetId }) else {
             logger.error("Cannot remove identifier - preset with ID \(presetId) not found")
             return false
@@ -192,7 +195,7 @@ class PresetManager: ObservableObject {
         }
         
         updatedPreset.savedIdentifiers.removeAll(where: { $0.id == id })
-        HomeFeedPreferences.updatePreset(updatedPreset)
+        preferences.updatePreset(updatedPreset)
         
         // Update current preset if we're removing from the selected preset
         if let selected = currentPreset, selected.id == presetId {
@@ -215,7 +218,7 @@ class PresetManager: ObservableObject {
     /// - Returns: True if added successfully, false otherwise
     @discardableResult
     func addIdentifier(_ identifier: UserSelectedIdentifier, toPresetWithId presetId: String) -> Bool {
-        let allPresets = HomeFeedPreferences.getAllPresets()
+        let allPresets = preferences.getAllPresets()
         guard let presetIndex = allPresets.firstIndex(where: { $0.id == presetId }) else {
             logger.error("Cannot add identifier - preset with ID \(presetId) not found")
             return false
@@ -229,7 +232,7 @@ class PresetManager: ObservableObject {
         }
         
         updatedPreset.savedIdentifiers.append(identifier)
-        HomeFeedPreferences.updatePreset(updatedPreset)
+        preferences.updatePreset(updatedPreset)
         
         // Update current preset if we're adding to the selected preset
         if let selected = currentPreset, selected.id == presetId {
@@ -247,7 +250,7 @@ class PresetManager: ObservableObject {
     /// - Parameter presetId: The ID of the preset to get identifiers from
     /// - Returns: Array of UserSelectedIdentifiers from the preset, or empty array if preset not found
     func getIdentifiers(fromPresetWithId presetId: String) -> [UserSelectedIdentifier] {
-        let allPresets = HomeFeedPreferences.getAllPresets()
+        let allPresets = preferences.getAllPresets()
         guard let preset = allPresets.first(where: { $0.id == presetId }) else {
             return []
         }
@@ -261,7 +264,7 @@ class PresetManager: ObservableObject {
     ///   - presetId: The ID of the preset to check
     /// - Returns: True if the identifier exists in the preset
     func presetContains(identifier: String, inPresetWithId presetId: String) -> Bool {
-        let allPresets = HomeFeedPreferences.getAllPresets()
+        let allPresets = preferences.getAllPresets()
         guard let preset = allPresets.first(where: { $0.id == presetId }) else {
             return false
         }
@@ -273,7 +276,7 @@ class PresetManager: ObservableObject {
     /// - Parameter identifier: The identifier string to check
     /// - Returns: Array of presets that contain the identifier
     func getPresetsThatContain(identifier: String) -> [FeedPreset] {
-        let allPresets = HomeFeedPreferences.getAllPresets()
+        let allPresets = preferences.getAllPresets()
         return allPresets.filter { preset in
             preset.savedIdentifiers.contains(where: { $0.identifier == identifier })
         }
@@ -285,7 +288,7 @@ class PresetManager: ObservableObject {
     /// This should only be called during migration or when we need to force consistency
     func refreshSelectedPreset() {
         if let selectedPreset = getSelectedPreset() {
-            HomeFeedPreferences.updatePreset(selectedPreset)
+            preferences.updatePreset(selectedPreset)
             currentPreset = selectedPreset
             identifiers = loadIdentifiers()
         }
