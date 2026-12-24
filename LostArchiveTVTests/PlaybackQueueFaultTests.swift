@@ -44,7 +44,7 @@ struct PlaybackQueueFaultTests {
         let next = queue.next
         await always("unchanged", for: 0.3) { queue.next === next }
         queue.setInteracting(false)
-        #expect(queue.next?.isReady == true)
+        await eventually("a ready one goes first after that") { queue.next?.isReady == true }
         queue.endSession()
     }
 

@@ -29,7 +29,11 @@ enum SlotReadiness {
 
     static func isReady(_ snapshot: Snapshot) -> Bool {
         guard snapshot.status == .readyToPlay else { return false }
-        if snapshot.isLikelyToKeepUp || snapshot.isBufferFull { return true }
+        return snapshot.isLikelyToKeepUp || snapshot.isBufferFull || isBuffered(snapshot)
+    }
+
+    /// Enough is loaded, whatever the player says about it.
+    static func isBuffered(_ snapshot: Snapshot) -> Bool {
         // The last fraction of a second is often not reported as loaded, hence the half-second slack.
         let needed = snapshot.remaining.map { min(neededSeconds, $0 - 0.5) } ?? neededSeconds
         return snapshot.bufferedAhead >= needed
@@ -57,6 +61,12 @@ extension SlotReadiness {
 }
 
 extension SlotReadiness.Snapshot {
+    /// For the log: what readiness was based on.
+    var summary: String {
+        String(format: "keepUp:%d,full:%d,silent:%d,ahead:%.1f,left:%.1f,at:%.1f", isLikelyToKeepUp ? 1 : 0,
+               isBufferFull ? 1 : 0, isDoubtful ? 1 : 0, bufferedAhead, remaining ?? -1, time)
+    }
+
     /// - Parameter start: where loading began. Needed only for videos without sound.
     init(item: AVPlayerItem, start: Double = 0) {
         let now = item.currentTime().seconds

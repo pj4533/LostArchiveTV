@@ -84,6 +84,18 @@ class VideoPlaybackManager: ObservableObject {
         _currentVideoURL = nil
     }
 
+    /// Follows a player that a `PlaybackQueue` owns, positions, starts and repairs. The one before stays intact.
+    /// - Parameter url: the permanent address of the video, which differs from the one it plays from.
+    func follow(_ player: AVPlayer, url: URL?) {
+        guard player !== self.player else { return }
+        detach()
+        normalPlaybackRate = 1
+        self.player = player
+        _currentVideoURL = url ?? (player.currentItem?.asset as? AVURLAsset)?.url
+        setupTimeObserver()
+        if let item = player.currentItem { setupPlaybackEndNotification(for: item) }
+    }
+
     private func removeObservers() {
         // Remove time observer
         if let timeObserverToken = timeObserverToken, let player = player {

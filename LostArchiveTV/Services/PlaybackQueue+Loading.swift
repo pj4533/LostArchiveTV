@@ -192,18 +192,23 @@ extension PlaybackQueue {
     private func seek(_ slot: QueueSlot, _ item: AVPlayerItem) {
         slot.isSeeking = true
         slot.seekAttempts += 1
-        // When returning to a video, repeating up to a second is better than skipping one
-        let after = CMTime(seconds: slot.resumeTime == nil ? 1 : 0, preferredTimescale: 600)
+        // A picture can only be decoded from the keyframe before it, and archive films have one every 3 to 8 seconds.
+        // The first start is a random place, so it may as well be a keyframe: less to load and to decode before the
+        // first picture. When returning to a video, repeating up to a second is better than skipping one.
+        let isFirst = slot.resumeTime == nil
         item.seek(to: CMTime(seconds: slot.startTime, preferredTimescale: 600),
-                  toleranceBefore: CMTime(seconds: 1, preferredTimescale: 600), toleranceAfter: after
+                  toleranceBefore: CMTime(seconds: isFirst ? 10 : 1, preferredTimescale: 600),
+                  toleranceAfter: CMTime(seconds: isFirst ? 2 : 0, preferredTimescale: 600)
         ) { [weak slot, number = slot.loadNumber] finished in
+            let reached = item.currentTime().seconds
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let slot, slot.loadNumber == number else { return }
                     slot.isSeeking = false
                     if finished { slot.isPositioned = true }
+                    if finished, isFirst, reached.isFinite, reached < slot.startTime { slot.startTime = reached }
                     slot.lastReading = nil
-                    slot.observer?.playheadMoved()
+                    slot.observer?.playheadMoved(start: slot.startTime)
                 }
             }
         }
@@ -225,7 +230,7 @@ extension PlaybackQueue {
             if abs(slot.bufferedAhead - snapshot.bufferedAhead) >= 0.25 || (snapshot.bufferedAhead == 0) != (slot.bufferedAhead == 0) { slot.bufferedAhead = snapshot.bufferedAhead }
             guard slot.state == .buffering, snapshot.status == .readyToPlay, position(slot, item) else { return }
             if slot === current { playCurrentIfPossible() }
-            if SlotReadiness.isReady(snapshot) { becomeReady(slot) }
+            if SlotReadiness.isReady(snapshot) { preroll(slot) }
         }
     }
 
@@ -249,18 +254,42 @@ extension PlaybackQueue {
         return true
     }
 
+    /// Decodes the first pictures. A player that has only the data starts up to a second late, even though it
+    /// claims to play, so a neighbour counts as ready after this and not before.
+    private func preroll(_ slot: QueueSlot) {
+        guard slot !== current, let player = slot.player, player.status == .readyToPlay, player.rate == 0 else {
+            return becomeReady(slot)
+        }
+        if let started = slot.prerollStarted {
+            // Sound and picture can be far apart in the file, so a preroll can need more data than is loaded. Only
+            // when that data is there and still nothing happens, the player is not going to tell.
+            if now - started > Self.prerollPatience, slot.lastReading.map(SlotReadiness.isBuffered) == true { becomeReady(slot) }
+            return
+        }
+        slot.prerollStarted = now
+        player.preroll(atRate: 1) { [weak self, weak slot, number = slot.loadNumber] _ in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    // Unfinished means that the user got here first and it plays already
+                    guard let self, let slot, slot.loadNumber == number, slot.state == .buffering else { return }
+                    self.becomeReady(slot)
+                }
+            }
+        }
+    }
+
+    private static let prerollPatience = 2.0
+
     private func becomeReady(_ slot: QueueSlot) {
-        SwipeMetrics.event("slot_ready", ["feed": configuration.feedName, "id": slot.identifier,
+        SwipeMetrics.event("slot_ready", ["feed": configuration.feedName, "id": slot.identifier, "slot": "\(slot.number)",
                                           "ms": "\(Int((now - slot.loadStarted) * 1000))", "attempts": "\(slot.attempts)",
+                                          "why": slot.lastReading?.summary ?? "",
                                           "host": slot.source?.playURL.host ?? ""])
         slot.state = .ready
         slot.isSlow = false
         failureStreak = 0
         planHold = nil
-        if slot !== current, let player = slot.player, player.status == .readyToPlay, player.rate == 0 {
-            // Decodes the first frames, so that playback starts without a delay
-            player.preroll(atRate: 1)
-        }
+        if slot === current { playCurrentIfPossible() }
         publish()
         scheduleUpdate()
     }

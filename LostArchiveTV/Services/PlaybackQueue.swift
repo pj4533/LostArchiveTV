@@ -70,8 +70,26 @@ final class PlaybackQueue: ObservableObject {
         var neighbourBuffer = 10.0
     }
 
+    /// The current slot with its nearest neighbours, in feed order, and where they are on an endless strip of pages.
+    struct Deck: Equatable {
+        struct Page: Equatable, Identifiable {
+            let slot: QueueSlot
+            /// Position on the strip. A slot keeps it while the user moves past, so a page never jumps on screen.
+            let place: Int
+            var id: UUID { slot.id }
+
+            static func == (lhs: Page, rhs: Page) -> Bool { lhs.slot === rhs.slot && lhs.place == rhs.place }
+        }
+
+        var pages: [Page] = []
+        /// The place of the current slot.
+        var place = 0
+    }
+
     // MARK: - What views see
 
+    /// What to put on screen. Changes in one step with every move.
+    @Published private(set) var deck = Deck()
     @Published private(set) var current: QueueSlot?
     @Published private(set) var next: QueueSlot?
     @Published private(set) var previous: QueueSlot?
@@ -107,6 +125,7 @@ final class PlaybackQueue: ObservableObject {
     /// dozens of players a second can lock up AVFoundation.
     var flickHold: Double?
     private var lastMove = 0.0
+    private var place = 0
 
     /// Identifiers planned in an unordered feed, oldest first.
     var recent: [String] = []
@@ -231,6 +250,7 @@ final class PlaybackQueue: ObservableObject {
             if isGone { discard(left) } else if isForward { behind.append(left) } else { ahead.insert(left, at: 0) }
         }
         if isForward { ahead.removeFirst() } else { behind.removeLast() }
+        place += isForward ? 1 : -1
         self.direction = direction
         if now - lastMove < 0.25 { flickHold = now + 0.15 }
         lastMove = now
@@ -255,6 +275,9 @@ final class PlaybackQueue: ObservableObject {
         if slot.isReady, let remaining = slot.lastReading?.remaining, remaining < 0.5 {
             slot.player?.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
         }
+        SwipeMetrics.landed(slot, how: how, feed: configuration.feedName) { [weak self, weak slot] in
+            self?.current === slot
+        }
         if !slot.isReady {
             SwipeMetrics.event("landed_unready", ["dir": how, "feed": configuration.feedName, "id": slot.identifier,
                                                   "state": "\(slot.state)".components(separatedBy: "(")[0],
@@ -278,7 +301,14 @@ final class PlaybackQueue: ObservableObject {
     func playCurrentIfPossible() {
         guard let slot = current, let player = slot.player, slot.isPositioned, wantsPlayback, !isPaused else { return }
         player.isMuted = false
-        if player.rate == 0 { player.play() }
+        guard player.rate == 0 || player.timeControlStatus == .waitingToPlayAtSpecifiedRate else { return }
+        if slot.isReady {
+            // `play()` would wait until the player expects to get through the whole video without a pause. On a slow
+            // server that takes seconds, with seconds of video already loaded.
+            player.playImmediately(atRate: 1)
+        } else if player.rate == 0 {
+            player.play()
+        }
     }
 
     // MARK: - Control
@@ -295,6 +325,7 @@ final class PlaybackQueue: ObservableObject {
         if paused { pauseReasons.insert(reason) } else { pauseReasons.remove(reason) }
         guard isPaused != wasPaused else { return }
         if isPaused {
+            noticeUserPause()
             current?.player?.pause()
         } else {
             shiftDeadlines(by: .infinity)
@@ -303,11 +334,19 @@ final class PlaybackQueue: ObservableObject {
         }
     }
 
+    /// The player's own controls pause it without telling the queue. Call this before anything else can pause it, so
+    /// that a video the user paused stays paused.
+    func noticeUserPause() {
+        guard !isPaused, let slot = current, slot.isReady, let player = slot.player else { return }
+        if player.timeControlStatus == .paused { wantsPlayback = false }
+    }
+
     /// While a finger is on the video, the next and previous videos stay what they are.
     func setInteracting(_ interacting: Bool) {
         guard isInteracting != interacting else { return }
         isInteracting = interacting
-        if !interacting { update() }
+        // Later, so that loading work does not delay the start of the page animation
+        if !interacting { scheduleUpdate() }
     }
 
     /// The player on screen reported an error that the queue did not see itself.
@@ -390,6 +429,8 @@ final class PlaybackQueue: ObservableObject {
         let next = ahead.first, previous = behind.last
         if self.next !== next { self.next = next }
         if self.previous !== previous { self.previous = previous }
+        let deck = Deck(pages: pages(), place: place)
+        if self.deck != deck { self.deck = deck }
         if canAdvance != (next != nil) { canAdvance = next != nil }
         if canGoBack != (previous != nil) { canGoBack = previous != nil }
         let health: Health = !network.isSatisfied ? .offline
@@ -398,6 +439,17 @@ final class PlaybackQueue: ObservableObject {
         if self.health != health { self.health = health }
         log(next, .forward)
         log(previous, .backward)
+    }
+
+    /// As many pages on each side as videos are kept loaded. A player decodes its first picture only once it is part
+    /// of a page. With fewer pages the sound started on time, but the picture of every tenth video came up to two
+    /// seconds later.
+    private func pages() -> [Deck.Page] {
+        guard let current else { return [] }
+        let before = behind.suffix(configuration.lookahead)
+        return (before + [current] + ahead.prefix(configuration.lookahead)).enumerated().map { index, slot in
+            Deck.Page(slot: slot, place: place - before.count + index)
+        }
     }
 
     /// The test harness follows the neighbours through these lines.

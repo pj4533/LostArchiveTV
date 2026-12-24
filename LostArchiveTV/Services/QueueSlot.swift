@@ -68,6 +68,8 @@ final class QueueSlot: ObservableObject, Identifiable {
     var lastProgress = 0.0
     var totalLoaded = 0.0
     var stalledSince: Double?
+    /// When the player began to decode the first pictures.
+    var prerollStarted: Double?
     /// The player knows the video's length and tracks.
     var isOpened = false
     /// The last reading of the player. Asking the player itself could hold up the main thread.
@@ -110,6 +112,7 @@ final class QueueSlot: ObservableObject, Identifiable {
         bufferedAhead = 0
         totalLoaded = 0
         stalledSince = nil
+        prerollStarted = nil
         lastReading = nil
         isOpened = false
     }
