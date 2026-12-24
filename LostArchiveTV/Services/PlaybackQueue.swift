@@ -59,6 +59,9 @@ final class PlaybackQueue: ObservableObject {
         var slowAfter = 6.0
         /// No new data for this long means trying another source. Grows with each round.
         var stallDeadline = 8.0
+        /// The same for an item's own server, once the video has opened. Some servers answer and then send next to
+        /// nothing, while the permanent address leads to another server that works.
+        var directStallDeadline = 4.0
         var lookupDeadline = 12.0
         /// Waits between rounds of attempts. The last one repeats.
         var backoff = [1.0, 2, 4, 8, 15]

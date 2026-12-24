@@ -215,6 +215,11 @@ extension PlaybackQueue {
             playbackFailed(slot, failure)
         case .changed(let snapshot):
             if snapshot.totalLoaded > slot.totalLoaded + 0.01 { slot.lastProgress = now }
+            // Opening the video is progress too: long ones begin with a large index
+            if snapshot.status == .readyToPlay, !slot.isOpened {
+                slot.isOpened = true
+                slot.lastProgress = now
+            }
             slot.totalLoaded = snapshot.totalLoaded
             slot.lastReading = snapshot
             if abs(slot.bufferedAhead - snapshot.bufferedAhead) >= 0.25 || (snapshot.bufferedAhead == 0) != (slot.bufferedAhead == 0) { slot.bufferedAhead = snapshot.bufferedAhead }
@@ -299,7 +304,9 @@ extension PlaybackQueue {
             case .buffering:
                 // Not every kind of progress is announced
                 slot.observer?.report()
-                let patience = configuration.stallDeadline * Double(min(slot.round + 1, 4))
+                let isDirect = slot.source.map { $0.playURL != $0.downloadURL } ?? false
+                let patience = isDirect && slot.isOpened && slot.round == 0 ? configuration.directStallDeadline
+                    : configuration.stallDeadline * Double(min(slot.round + 1, 4))
                 if now - slot.lastProgress > patience { playbackFailed(slot, .timedOut) }
             case .waiting:
                 if now >= slot.retryAt { isChanged = true }

@@ -68,6 +68,8 @@ final class QueueSlot: ObservableObject, Identifiable {
     var lastProgress = 0.0
     var totalLoaded = 0.0
     var stalledSince: Double?
+    /// The player knows the video's length and tracks.
+    var isOpened = false
     /// The last reading of the player. Asking the player itself could hold up the main thread.
     var lastReading: SlotReadiness.Snapshot?
     var retryAt = 0.0
@@ -109,5 +111,6 @@ final class QueueSlot: ObservableObject, Identifiable {
         totalLoaded = 0
         stalledSince = nil
         lastReading = nil
+        isOpened = false
     }
 }

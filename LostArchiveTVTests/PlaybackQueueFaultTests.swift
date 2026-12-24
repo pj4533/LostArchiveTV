@@ -101,6 +101,24 @@ struct PlaybackQueueFaultTests {
         #expect(watch.stop() < 1, "the main thread was never held up")
     }
 
+    /// Seen with real items: their server opens the video and then sends next to nothing.
+    @Test
+    func serverThatStopsSending_isLeftSoonForThePermanentAddress() async throws {
+        let good = try await QueueTestClips.shared.clip(seconds: 30)
+        let size = try Data(contentsOf: good).count
+        let server = try await TestVideoServer.start(serving: good)
+        defer { server.stop() }
+        let library = Library(good: good, ["half": .direct(try server.url("stop-\(size / 30)"), fallback: try server.url("ok"))])
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.stallDeadline = 60
+        configuration.directStallDeadline = 0.5
+        let queue = makeQueue(ListFeedSource(items: { identifiers(["half"] + (0..<9).map { "b\($0)" }) }), library, configuration)
+        queue.start()
+        await eventually("plays from the permanent address", within: 10) { queue.current?.isReady == true && queue.isPlayingCurrent }
+        #expect(server.behavioursSeen.last == "ok")
+        queue.endSession()
+    }
+
     /// AVPlayer claims a silent video is loaded in full as soon as it knows its length.
     @Test
     func silentVideoThatHasNotArrived_isNotReady() async throws {

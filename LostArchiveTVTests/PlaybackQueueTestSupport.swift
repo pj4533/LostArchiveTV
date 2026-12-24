@@ -44,6 +44,8 @@ actor Library {
         case plays([URL])
         /// The first lookup gives one address, and later ones another.
         case moves(from: URL, to: URL)
+        /// Played from the item's own server first, with the permanent address as the fallback.
+        case direct(URL, fallback: URL)
         case fails(PlaybackFailure)
         case never
     }
@@ -69,6 +71,13 @@ actor Library {
         case .moves(let old, let new):
             let isFirst = lookupCount(descriptor.identifier.identifier) == 1
             return Self.video(descriptor.identifier, [isFirst ? old : new], startPosition: startPosition)
+        case .direct(let own, let fallback):
+            let sources = [own, fallback].map { url in
+                PlaybackSource(file: ArchiveFile(name: "a.mp4", format: "h.264", size: nil, length: nil),
+                               playURL: url, downloadURL: fallback)
+            }
+            let video = Self.video(descriptor.identifier, [own], startPosition: startPosition).video
+            return ResolvedVideo(video: video, sources: sources, stillFrames: [])
         case .fails(let failure): throw failure
         case .never:
             // Ignores cancellation, like a request that hangs
