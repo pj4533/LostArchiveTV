@@ -34,6 +34,7 @@ struct SearchFilterView: View {
                                 draft.endYear = year(from: newValue)
                             }
                     }
+                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                     
                     Toggle("Include Videos With No Year", isOn: $draft.includesUndated)
                 } header: {
