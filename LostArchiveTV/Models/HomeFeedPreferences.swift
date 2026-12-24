@@ -57,20 +57,10 @@ class HomeFeedPreferences {
     
     // Load all presets from UserDefaults
     private func loadPresets() {
-        guard let data = defaults.data(forKey: Self.presetsKey) else {
-            presets = []
-            return
-        }
+        presets = SavedList.load(FeedPreset.self, forKey: Self.presetsKey, from: defaults)
         
-        do {
-            presets = try JSONDecoder().decode([FeedPreset].self, from: data)
-            
-            // Ensure there's always at least one selected preset
-            ensurePresetSelected()
-        } catch {
-            logger.error("Failed to decode presets: \(error.localizedDescription)")
-            presets = []
-        }
+        // Ensure there's always at least one selected preset
+        ensurePresetSelected()
     }
     
     // Ensures that at least one preset is selected, defaulting to ALF or the first preset
@@ -187,15 +177,8 @@ class HomeFeedPreferences {
         // Get legacy enabled collections
         let legacyCollections = legacyEnabledCollections ?? []
         
-        // Get saved identifiers from UserDefaults directly
-        var savedIdentifiers: [UserSelectedIdentifier] = []
-        if let data = defaults.data(forKey: Self.legacyIdentifiersKey) {
-            do {
-                savedIdentifiers = try JSONDecoder().decode([UserSelectedIdentifier].self, from: data)
-            } catch {
-                logger.error("Failed to decode legacy user-selected identifiers during migration: \(error.localizedDescription)")
-            }
-        }
+        // Get the identifiers saved before presets existed
+        let savedIdentifiers = SavedList.load(UserSelectedIdentifier.self, forKey: Self.legacyIdentifiersKey, from: defaults)
         
         // Create a preset from legacy settings
         let currentPreset = FeedPreset(

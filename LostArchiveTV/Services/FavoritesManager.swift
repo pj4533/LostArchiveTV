@@ -16,9 +16,8 @@ class FavoritesManager: ObservableObject {
     static let favoritesKey = "com.lostarchivetv.favorites"
     private let defaults: UserDefaults
     private let encoder = JSONEncoder()
-    private let decoder = JSONDecoder()
     
-    struct StoredFavorite: Codable {
+    struct StoredFavorite: Codable, SalvageDecodable {
         let identifier: String
         let collection: String
         let title: String
@@ -36,11 +35,7 @@ class FavoritesManager: ObservableObject {
     func loadFavorites() {
         favorites = []
         Logger.metadata.debug("Loading favorites from UserDefaults")
-        guard let data = defaults.data(forKey: Self.favoritesKey),
-              let storedFavorites = try? decoder.decode([StoredFavorite].self, from: data) else {
-            Logger.metadata.debug("No favorites found in UserDefaults")
-            return
-        }
+        let storedFavorites = SavedList.load(StoredFavorite.self, forKey: Self.favoritesKey, from: defaults)
         
         var loadedFavorites: [CachedVideo] = []
         
@@ -92,6 +87,12 @@ class FavoritesManager: ObservableObject {
             }
         }
         
+        // Favorites without a usable URL can't be shown, so the next save would drop them
+        if loadedFavorites.count < storedFavorites.count {
+            Logger.metadata.error("\(storedFavorites.count - loadedFavorites.count) favorites have no usable URL")
+            SavedList.backUp(key: Self.favoritesKey, in: defaults)
+        }
+        
         // Sort favorites by timestamp (newest first)
         favorites = loadedFavorites.sorted { 
             // If first item has a date but second doesn't, first should come first
@@ -124,14 +125,17 @@ class FavoritesManager: ObservableObject {
                 title: video.title,
                 description: video.description,
                 videoURLString: video.videoURL.absoluteString,
-                startPosition: video.startPosition,
+                // JSON can't hold NaN or infinity, and one bad number would stop every favorite from being saved
+                startPosition: video.startPosition.isFinite ? video.startPosition : 0,
                 timestamp: video.addedToFavoritesAt
             )
         }
         
-        if let data = try? encoder.encode(storedFavorites) {
-            defaults.set(data, forKey: Self.favoritesKey)
+        do {
+            defaults.set(try encoder.encode(storedFavorites), forKey: Self.favoritesKey)
             Logger.metadata.debug("Saved \(storedFavorites.count) favorites to UserDefaults")
+        } catch {
+            Logger.metadata.error("Failed to save favorites: \(error)")
         }
     }
     
