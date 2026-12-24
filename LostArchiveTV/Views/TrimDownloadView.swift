@@ -10,7 +10,6 @@ struct TrimDownloadView<Provider: VideoProvider & ObservableObject>: View {
     @State private var isDownloading = true
     @State private var downloadProgress: Float = 0
     @State private var error: String? = nil
-    @Environment(\.dismiss) private var dismiss
 
     // Get the current identifier directly from provider
     private var currentIdentifier: String? {
@@ -19,9 +18,6 @@ struct TrimDownloadView<Provider: VideoProvider & ObservableObject>: View {
 
     // Logger for debugging
     private let logger = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "trimming")
-
-    // Service for handling downloads
-    private let downloadService = VideoDownloadService()
     
     var body: some View {
         // Simple transparent modal overlay with progress indicator
@@ -98,233 +94,81 @@ struct TrimDownloadView<Provider: VideoProvider & ObservableObject>: View {
             .cornerRadius(16)
             .shadow(radius: 10)
         }
-        .onAppear {
-            // Start downloading when view appears
-            downloadVideoForTrimming()
-        }
+        // Ends with the view. A download that went on after Cancel used to open the trim view later, by itself.
+        .task { await downloadVideoForTrimming() }
     }
     
-    private func downloadVideoForTrimming() {
-        Task {
-            guard let identifier = currentIdentifier else {
-                self.error = "No video selected for trimming"
-                self.isDownloading = false
-                return
-            }
-
-            // Create temporary file location for trim operation
-            let tempURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("trim_\(UUID().uuidString)")
-                .appendingPathExtension("mp4")
-
-            // Use the provided direct URL if available
-            if let directURL = videoURL {
-                logger.debug("Starting download using direct URL for trimming to \(tempURL.path)")
-
-                // Use direct download method
-                do {
-                    try await downloadDirectURL(videoURL: directURL, destinationURL: tempURL)
-
-                    // Success - return the downloaded file URL
-                    self.onDownloadComplete(tempURL)
-                } catch {
-                    logger.error("Direct video download for trimming failed: \(error.localizedDescription)")
-                    self.error = error.localizedDescription
-                    self.isDownloading = false
-                }
-            } else {
-                // Fallback to using the identifier to find a file (old behavior)
-                logger.debug("Starting download using identifier for trimming: \(identifier) to \(tempURL.path)")
-
-                // Use custom download method for trim operation
-                do {
-                    try await downloadVideoToFile(identifier: identifier, destinationURL: tempURL)
-
-                    // Success - return the downloaded file URL
-                    self.onDownloadComplete(tempURL)
-                } catch {
-                    logger.error("Video download for trimming failed: \(error.localizedDescription)")
-                    self.error = error.localizedDescription
-                    self.isDownloading = false
-                }
-            }
+    private func downloadVideoForTrimming() async {
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("trim_\(UUID().uuidString)")
+            .appendingPathExtension("mp4")
+        do {
+            let source = try await sourceURL()
+            logger.debug("Downloading for trimming: \(source.lastPathComponent)")
+            try await download(source, to: file)
+            guard !Task.isCancelled else { return try FileManager.default.removeItem(at: file) }
+            onDownloadComplete(file)
+        } catch {
+            guard !Task.isCancelled else { return }
+            logger.error("Download for trimming failed: \(error.localizedDescription)")
+            self.error = error.localizedDescription
+            isDownloading = false
         }
     }
 
-    // Direct download method that uses the exact URL we are playing
-    private func downloadDirectURL(videoURL: URL, destinationURL: URL) async throws {
-        return try await withCheckedThrowingContinuation { continuation in
-            // Start the process
-            Task {
-                // Now download to our specific location with cookie header
-                var request = URLRequest(url: videoURL)
-                if EnvironmentService.shared.hasArchiveCookie {
-                    let headers: [String: String] = [
-                        "Cookie": EnvironmentService.shared.archiveCookie
-                    ]
-                    request.allHTTPHeaderFields = headers
-                }
-
-                logger.debug("Downloading from direct URL: \(videoURL.lastPathComponent)")
-
-                let downloadTask = URLSession.shared.downloadTask(with: request) { tempFileURL, response, error in
-                    // Handle download errors
-                    if let error = error {
-                        continuation.resume(throwing: error)
-                        return
-                    }
-
-                    guard let tempFileURL = tempFileURL else {
-                        continuation.resume(throwing: NSError(domain: "TrimDownload", code: 3, userInfo: [
-                            NSLocalizedDescriptionKey: "Download failed with no file created"
-                        ]))
-                        return
-                    }
-
-                    // Check response
-                    if let httpResponse = response as? HTTPURLResponse, !(200...299).contains(httpResponse.statusCode) {
-                        continuation.resume(throwing: NSError(domain: "TrimDownload", code: 4, userInfo: [
-                            NSLocalizedDescriptionKey: "Download failed with HTTP status: \(httpResponse.statusCode)"
-                        ]))
-                        return
-                    }
-
-                    // Move the downloaded file to our destination
-                    do {
-                        if FileManager.default.fileExists(atPath: destinationURL.path) {
-                            try FileManager.default.removeItem(at: destinationURL)
-                        }
-                        try FileManager.default.moveItem(at: tempFileURL, to: destinationURL)
-
-                        // Verify the file exists and has content
-                        let attributes = try FileManager.default.attributesOfItem(atPath: destinationURL.path)
-                        let fileSize = attributes[.size] as? UInt64 ?? 0
-
-                        if fileSize == 0 {
-                            continuation.resume(throwing: NSError(domain: "TrimDownload", code: 5, userInfo: [
-                                NSLocalizedDescriptionKey: "Downloaded file is empty"
-                            ]))
-                            return
-                        }
-
-                        // Success
-                        continuation.resume(returning: ())
-                    } catch {
-                        continuation.resume(throwing: error)
-                    }
-                }
-
-                // Set up progress tracking
-                downloadTask.resume()
-
-                // Track download progress
-                let observation = downloadTask.progress.observe(\.fractionCompleted) { progress, _ in
-                    Task { @MainActor in
-                        self.downloadProgress = Float(progress.fractionCompleted)
-                    }
-                }
-
-                // Store the observation reference to keep it alive
-                objc_setAssociatedObject(downloadTask, "progressObservation", observation, .OBJC_ASSOCIATION_RETAIN)
-            }
+    /// The file that is playing, or else the first playable one of the item.
+    private func sourceURL() async throws -> URL {
+        if let videoURL { return videoURL }
+        guard let identifier = currentIdentifier else { throw TrimDownloadError.noVideo }
+        let archiveService = ArchiveService()
+        let metadata = try await archiveService.fetchMetadata(for: identifier)
+        guard let file = await archiveService.findPlayableFiles(in: metadata).first,
+              let url = await archiveService.getFileDownloadURL(for: file, identifier: identifier) else {
+            throw TrimDownloadError.noVideo
         }
+        return url
     }
 
-    // Custom download method that uses our service but saves to a specific location
-    private func downloadVideoToFile(identifier: String, destinationURL: URL) async throws {
-        return try await withCheckedThrowingContinuation { continuation in
-            // Create service instances
-            let archiveService = ArchiveService()
+    private func download(_ url: URL, to destination: URL) async throws {
+        var request = URLRequest(url: url)
+        if EnvironmentService.shared.hasArchiveCookie {
+            request.setValue(EnvironmentService.shared.archiveCookie, forHTTPHeaderField: "Cookie")
+        }
+        let observer = DownloadProgressObserver { fraction in
+            Task { @MainActor in downloadProgress = Float(fraction) }
+        }
+        let (file, response) = try await URLSession.shared.download(for: request, delegate: observer)
+        if let status = (response as? HTTPURLResponse)?.statusCode, !(200...299).contains(status) {
+            throw TrimDownloadError.badStatus(status)
+        }
+        try FileManager.default.moveItem(at: file, to: destination)
+        let size = try FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? UInt64 ?? 0
+        if size == 0 { throw TrimDownloadError.emptyFile }
+    }
+}
 
-            // Start the process
-            Task {
-                do {
-                    // Get metadata
-                    let metadata = try await archiveService.fetchMetadata(for: identifier)
+private enum TrimDownloadError: LocalizedError {
+    case noVideo, badStatus(Int), emptyFile
 
-                    // Find MP4 file
-                    let playableFiles = await archiveService.findPlayableFiles(in: metadata)
+    var errorDescription: String? {
+        switch self {
+        case .noVideo: "No video selected for trimming"
+        case .badStatus(let status): "Download failed with HTTP status: \(status)"
+        case .emptyFile: "Downloaded file is empty"
+        }
+    }
+}
 
-                    guard let mp4File = playableFiles.first,
-                          let videoURL = await archiveService.getFileDownloadURL(for: mp4File, identifier: identifier) else {
-                        throw NSError(domain: "TrimDownload", code: 2, userInfo: [
-                            NSLocalizedDescriptionKey: "Could not find playable file"
-                        ])
-                    }
-                    
-                    // Now download to our specific location with cookie header
-                    var request = URLRequest(url: videoURL)
-                    if EnvironmentService.shared.hasArchiveCookie {
-                        let headers: [String: String] = [
-                            "Cookie": EnvironmentService.shared.archiveCookie
-                        ]
-                        request.allHTTPHeaderFields = headers
-                    }
-                    
-                    let downloadTask = URLSession.shared.downloadTask(with: request) { tempFileURL, response, error in
-                        // Handle download errors
-                        if let error = error {
-                            continuation.resume(throwing: error)
-                            return
-                        }
-                        
-                        guard let tempFileURL = tempFileURL else {
-                            continuation.resume(throwing: NSError(domain: "TrimDownload", code: 3, userInfo: [
-                                NSLocalizedDescriptionKey: "Download failed with no file created"
-                            ]))
-                            return
-                        }
-                        
-                        // Check response
-                        if let httpResponse = response as? HTTPURLResponse, !(200...299).contains(httpResponse.statusCode) {
-                            continuation.resume(throwing: NSError(domain: "TrimDownload", code: 4, userInfo: [
-                                NSLocalizedDescriptionKey: "Download failed with HTTP status: \(httpResponse.statusCode)"
-                            ]))
-                            return
-                        }
-                        
-                        // Move the downloaded file to our destination
-                        do {
-                            if FileManager.default.fileExists(atPath: destinationURL.path) {
-                                try FileManager.default.removeItem(at: destinationURL)
-                            }
-                            try FileManager.default.moveItem(at: tempFileURL, to: destinationURL)
-                            
-                            // Verify the file exists and has content
-                            let attributes = try FileManager.default.attributesOfItem(atPath: destinationURL.path)
-                            let fileSize = attributes[.size] as? UInt64 ?? 0
-                            
-                            if fileSize == 0 {
-                                continuation.resume(throwing: NSError(domain: "TrimDownload", code: 5, userInfo: [
-                                    NSLocalizedDescriptionKey: "Downloaded file is empty"
-                                ]))
-                                return
-                            }
-                            
-                            // Success
-                            continuation.resume(returning: ())
-                        } catch {
-                            continuation.resume(throwing: error)
-                        }
-                    }
-                    
-                    // Set up progress tracking
-                    downloadTask.resume()
-                    
-                    // Track download progress
-                    let observation = downloadTask.progress.observe(\.fractionCompleted) { progress, _ in
-                        Task { @MainActor in
-                            self.downloadProgress = Float(progress.fractionCompleted)
-                        }
-                    }
-                    
-                    // Store the observation reference to keep it alive
-                    objc_setAssociatedObject(downloadTask, "progressObservation", observation, .OBJC_ASSOCIATION_RETAIN)
-                    
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+/// Reports how far a download is, from 0 to 1.
+private final class DownloadProgressObserver: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let onProgress: @Sendable (Double) -> Void
+    private var observation: NSKeyValueObservation?
+
+    init(onProgress: @escaping @Sendable (Double) -> Void) { self.onProgress = onProgress }
+
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        observation = task.progress.observe(\.fractionCompleted) { [onProgress] progress, _ in
+            onProgress(progress.fractionCompleted)
         }
     }
 }
