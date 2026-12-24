@@ -21,17 +21,6 @@ extension VideoTrimViewModel {
         // Set global trim mode flag to optimize performance
         EnvironmentService.isInTrimMode = true
 
-        // Pause background processes that could affect performance
-        Task {
-            let cacheService = VideoCacheService()
-            await cacheService.pauseCaching()
-            logger.debug("🧹 TRIM: Paused VideoCacheService")
-        }
-
-        // Disable transition manager to prevent background operations
-        VideoTransitionManager().disableForTrimming()
-        logger.debug("🧹 TRIM: Disabled VideoTransitionManager")
-
         do {
             // Verify the file exists and has content
             logger.debug("Checking file at path: \(self.assetURL.path)")
@@ -207,19 +196,7 @@ extension VideoTrimViewModel {
 
         // Audio session is managed by VideoPlaybackManager, not needed here
 
-        // Re-enable background services
         if Task.isCancelled == false {
-            // Resume preloading service
-            Task {
-                let cacheService = VideoCacheService()
-                await cacheService.resumeCaching()
-                logger.debug("🧹 TRIM_DISMISS: Resumed VideoCacheService")
-            }
-
-            // Re-enable transition manager
-            VideoTransitionManager().enableAfterTrimming()
-            logger.debug("🧹 TRIM_DISMISS: Re-enabled VideoTransitionManager")
-
             // Reset global trim mode flag
             EnvironmentService.isInTrimMode = false
             logger.debug("🧹 TRIM_DISMISS: Reset isInTrimMode flag")

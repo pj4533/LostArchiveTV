@@ -52,7 +52,7 @@ struct TrimOverlayView<Provider: VideoProvider & ObservableObject>: View {
                             videoURL: downloadedURL,
                             currentTime: currentTime,
                             duration: duration,
-                            playbackManager: (baseViewModel as? VideoPlayerViewModel)?.playbackManager ?? VideoPlaybackManager()
+                            playbackManager: baseViewModel.playbackManager
                         )
                         .onAppear {
                             handleTrimViewAppear(baseViewModel: baseViewModel)
@@ -70,8 +70,10 @@ struct TrimOverlayView<Provider: VideoProvider & ObservableObject>: View {
     }
     
     private func handleTrimViewAppear(baseViewModel: BaseVideoViewModel) {
-        // IMPORTANT: Give the trim view a longer delay to initialize
         Task {
+            // At once: a pause that comes later could follow the resume when the view is closed quickly
+            await provider.pauseBackgroundOperations()
+
             // First explicitly pause the current player to avoid conflicts
             if let player = baseViewModel.player {
                 let playerID = String(describing: ObjectIdentifier(player))
@@ -96,22 +98,6 @@ struct TrimOverlayView<Provider: VideoProvider & ObservableObject>: View {
             } catch {
                 Logger.caching.error("📊 TRIM_AUDIO_ERROR: Failed to deactivate session: \(error.localizedDescription)")
             }
-
-            // Longer delay to ensure trim view has time to fully initialize
-            Logger.caching.info("⏰ TRIM_DELAY: Waiting to allow trim view to fully initialize")
-            // Use a longer delay to ensure complete initialization and avoid resource contention
-            try? await Task.sleep(for: .milliseconds(2500))
-
-            // Log audio session state after delay
-            let afterAudioSession = AVAudioSession.sharedInstance()
-            let afterCategory = afterAudioSession.category.rawValue
-            let afterMode = afterAudioSession.mode.rawValue
-            let afterIsOtherPlaying = afterAudioSession.isOtherAudioPlaying
-
-            Logger.caching.info("📊 TRIM_AUDIO_STATE: After delay: category=\(afterCategory), mode=\(afterMode), otherPlaying=\(afterIsOtherPlaying)")
-
-            Logger.caching.info("🛑 PAUSE_OPERATIONS: Pausing background operations for trim view")
-            await provider.pauseBackgroundOperations()
 
             // Log successful pause and final audio state
             Logger.caching.info("✅ BACKGROUND_OPERATIONS: Successfully paused")

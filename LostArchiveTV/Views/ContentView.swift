@@ -20,6 +20,7 @@ struct ContentView: View {
     
     // Track the currently selected tab
     @State private var selectedTab = 0
+    @Environment(\.scenePhase) private var scenePhase
     
     init() {
         // Create the view model with the same favorites manager that will be used throughout the app
@@ -95,6 +96,13 @@ struct ContentView: View {
                 .onChange(of: selectedTab) { oldValue, newValue in
                     handleTabChange(oldTab: oldValue, newTab: newValue)
                 }
+                // Behind another tab or screen, the home feed neither plays nor uses the connection
+                .onChange(of: selectedTab != 0 || showingSimilarVideos) { _, isHidden in
+                    videoPlayerViewModel.setHidden(isHidden)
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    videoPlayerViewModel.scenePhaseDidChange(phase)
+                }
                 .navigationDestination(isPresented: $showingSimilarVideos) {
                     // Pass the shared SearchViewModel instead of creating a new one
                     SimilarView(referenceIdentifier: similarVideoIdentifier, searchViewModel: searchViewModel)
@@ -130,7 +138,7 @@ struct ContentView: View {
             Color.black.ignoresSafeArea()
             
             // Main content
-            if videoPlayerViewModel.isInitializing {
+            if videoPlayerViewModel.isInitializing, videoPlayerViewModel.errorMessage == nil {
                 // Show the simplified loading screen during initialization
                 LoadingView()
             } else {
@@ -148,11 +156,6 @@ struct ContentView: View {
         // Using Task to handle async calls
         Task {
             switch (oldTab, newTab) {
-            case (0, _):
-                // Leaving home tab - pause main player if it's playing
-                if videoPlayerViewModel.isPlaying {
-                    await videoPlayerViewModel.pausePlayback()
-                }
             case (1, _):
                 // Leaving search tab - pause search player if it's playing
                 if searchFeedViewModel.searchViewModel.isPlaying {
@@ -165,11 +168,6 @@ struct ContentView: View {
                 }
             default:
                 break
-            }
-            
-            // Resume the player on the tab we're switching to if needed
-            if newTab == 0 && videoPlayerViewModel.player != nil {
-                await videoPlayerViewModel.resumePlayback()
             }
         }
     }

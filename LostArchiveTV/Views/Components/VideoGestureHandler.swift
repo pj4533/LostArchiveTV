@@ -7,7 +7,6 @@
 
 import SwiftUI
 import OSLog
-import CoreHaptics
 
 struct VideoGestureHandler: ViewModifier {
     let transitionManager: VideoTransitionManager
@@ -21,10 +20,6 @@ struct VideoGestureHandler: ViewModifier {
     // Constants for animation
     let swipeThreshold: CGFloat
     let animationDuration: Double
-    
-    // State for double-speed playback
-    @State private var isLongPressing: Bool = false
-    @State private var showIndicator: Bool = false
     
     // Initialize with all dependencies
     init(
@@ -43,34 +38,9 @@ struct VideoGestureHandler: ViewModifier {
         self._isDragging = isDragging
         self.swipeThreshold = swipeThreshold
         self.animationDuration = animationDuration
-        
-        // Listen for notifications that might require resetting playback rate
-        setupNotificationObservers()
-    }
-    
-    // Set up notification observers for trim mode and other state changes
-    private func setupNotificationObservers() {
-        // Listen for trim mode activation notification
-        NotificationCenter.default.addObserver(
-            forName: .startVideoTrimming,
-            object: nil,
-            queue: .main
-        ) { [self] _ in
-            // Reset double-speed state when entering trim mode
-            if isLongPressing {
-                isLongPressing = false
-                showIndicator = false
-                
-                if let controlProvider = provider as? VideoControlProvider {
-                    Logger.videoPlayback.debug("⏩ Resetting speed due to trim mode activation")
-                    controlProvider.resetPlaybackRate()
-                }
-            }
-        }
     }
     
     func body(content: Content) -> some View {
-        // Create a gesture group that can handle both drag and long press gestures
         let dragGesture = DragGesture()
             .onChanged { value in
                 guard !transitionManager.isTransitioning else { return }
@@ -132,15 +102,8 @@ struct VideoGestureHandler: ViewModifier {
                     let shouldComplete = -dragOffset > swipeThreshold || -velocity > 500
                     
                     if shouldComplete && transitionManager.nextVideoReady {
-                        // If we're in 2x speed mode, reset it before transitioning
-                        if isLongPressing {
-                            if let controlProvider = provider as? VideoControlProvider {
-                                Logger.videoPlayback.debug("⏩ Transitioning while in 2x mode - resetting speed")
-                                controlProvider.resetPlaybackRate()
-                                isLongPressing = false
-                                showIndicator = false
-                            }
-                        }
+                        // Ends double speed before the player changes
+                        (provider as? any VideoControlProvider)?.resetPlaybackRate()
                         
                         // Complete the swipe animation upward (to next video)
                         transitionManager.completeTransition(
@@ -163,15 +126,8 @@ struct VideoGestureHandler: ViewModifier {
                     let shouldComplete = dragOffset > swipeThreshold || velocity > 500
                     
                     if shouldComplete && transitionManager.prevVideoReady {
-                        // If we're in 2x speed mode, reset it before transitioning
-                        if isLongPressing {
-                            if let controlProvider = provider as? VideoControlProvider {
-                                Logger.videoPlayback.debug("⏩ Transitioning while in 2x mode - resetting speed")
-                                controlProvider.resetPlaybackRate()
-                                isLongPressing = false
-                                showIndicator = false
-                            }
-                        }
+                        // Ends double speed before the player changes
+                        (provider as? any VideoControlProvider)?.resetPlaybackRate()
                         
                         // Complete the swipe animation downward (to previous video)
                         transitionManager.completeTransition(
@@ -198,88 +154,10 @@ struct VideoGestureHandler: ViewModifier {
                 }
             }
         
-        // Create a long press gesture that activates after 1 second
-        // and handles both start and end of the gesture properly
-        let longPressGesture = LongPressGesture(minimumDuration: 1.0)
-            .onEnded { _ in
-                // Set the playback rate to 2x when the long press activates (after 1 second)
-                Logger.videoPlayback.debug("⏩ LONG PRESS ACTIVATED AFTER 1s - SETTING 2X SPEED ⏩")
-                isLongPressing = true
-                showIndicator = true
-                
-                // Provide haptic feedback
-                let impactGenerator = UIImpactFeedbackGenerator(style: .medium)
-                impactGenerator.impactOccurred()
-                
-                // Cast to VideoControlProvider to access the rate control methods
-                if let controlProvider = provider as? VideoControlProvider {
-                    controlProvider.setTemporaryPlaybackRate(rate: 2.0)
-                    Logger.videoPlayback.debug("🎬 Set playback rate to 2.0 on \(type(of: controlProvider))")
-                    
-                    // Announce speed change to VoiceOver users
-                    #if os(iOS)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                        if UIAccessibility.isVoiceOverRunning {
-                            UIAccessibility.post(notification: .announcement, argument: "Double speed playback activated")
-                        }
-                    }
-                    #endif
-                } else {
-                    Logger.videoPlayback.error("❌ Provider \(type(of: provider)) does not conform to VideoControlProvider")
-                }
-            }
-        
-        // Combine the long press with a drag gesture to handle the end state
-        let combinedGesture = longPressGesture.sequenced(before: DragGesture(minimumDistance: 0))
-            .onEnded { _ in
-                // Reset the playback rate when the finger is lifted
-                if isLongPressing {
-                    Logger.videoPlayback.debug("⏩ FINGER LIFTED - RESETTING PLAYBACK SPEED ⏩")
-                    isLongPressing = false
-                    showIndicator = false
-                    
-                    // Cast to VideoControlProvider to access the rate control methods
-                    if let controlProvider = provider as? VideoControlProvider {
-                        controlProvider.resetPlaybackRate()
-                        Logger.videoPlayback.debug("🎬 Reset playback rate on \(type(of: controlProvider))")
-                        
-                        // Announce speed change to VoiceOver users
-                        #if os(iOS)
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                            if UIAccessibility.isVoiceOverRunning {
-                                UIAccessibility.post(notification: .announcement, argument: "Normal playback speed resumed")
-                            }
-                        }
-                        #endif
-                    } else {
-                        Logger.videoPlayback.error("❌ Provider \(type(of: provider)) does not conform to VideoControlProvider")
-                    }
-                }
-            }
-        
-        // Apply gestures to the content using simultaneousGesture which is safer
-        // than chaining multiple .gesture() calls
-        return ZStack {
-            content
-                .simultaneousGesture(combinedGesture)
-                .simultaneousGesture(provider.player == nil ? nil : dragGesture)
-            
-            // Fast-forward indicator overlay at the top
-            if showIndicator {
-                VStack {
-                    HStack {
-                        Spacer()
-                        FastForwardIndicator()
-                        Spacer()
-                    }
-                    .padding(.top, 50) // Position below status bar and any top controls
-                    
-                    Spacer() // Push the indicator to the top
-                }
-                // Use rendered effect instead of View animation for better performance
-                .transition(.opacity)
-            }
-        }
+        // A simultaneous gesture leaves the player's own controls working
+        return content
+            .simultaneousGesture(provider.player == nil ? nil : dragGesture)
+            .modifier(DoubleSpeedGesture(provider: provider, video: provider.currentIdentifier))
     }
 }
 

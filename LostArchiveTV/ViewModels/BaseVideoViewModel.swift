@@ -75,7 +75,8 @@ class BaseVideoViewModel: ObservableObject, VideoDownloadable, VideoControlProvi
     
     func setupDurationObserver() {
         Task {
-            for await _ in playbackManager.$videoDuration.values {
+            // Twice a second, but views must hear only about real changes
+            for await _ in playbackManager.$videoDuration.values where self.videoDuration != playbackManager.videoDuration {
                 self.videoDuration = playbackManager.videoDuration
             }
         }
@@ -444,8 +445,6 @@ class BaseVideoViewModel: ObservableObject, VideoDownloadable, VideoControlProvi
         // Get the feed type by checking the concrete type of self
         let feedType: String
         switch self {
-        case is VideoPlayerViewModel:
-            feedType = "main"
         case is SearchViewModel:
             feedType = "search"
         case is FavoritesViewModel:

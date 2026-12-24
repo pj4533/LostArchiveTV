@@ -3,6 +3,9 @@ import AVFoundation
 import OSLog
 
 protocol VideoProvider: AnyObject {
+    /// The feed's videos. A feed that has a queue uses nothing below but the current video properties.
+    var queue: PlaybackQueue? { get }
+
     // Video transition manager for swipe handling and preloading
     var transitionManager: VideoTransitionManager? { get }
 
@@ -50,16 +53,18 @@ protocol VideoProvider: AnyObject {
 
 // Default implementations for VideoProvider methods
 extension VideoProvider {
-    // Default implementations for navigation
-    func updateToNextVideo() {
-        // Default implementation is empty - providers should override as needed
-        Logger.caching.info("Default updateToNextVideo called - provider should override this")
-    }
+    var queue: PlaybackQueue? { nil }
 
-    func updateToPreviousVideo() {
-        // Default implementation is empty - providers should override as needed
-        Logger.caching.info("Default updateToPreviousVideo called - provider should override this")
-    }
+    // Feeds with a queue need none of these. They go away with the old preloading code.
+    var transitionManager: VideoTransitionManager? { nil }
+    func getNextVideo() async -> CachedVideo? { nil }
+    func getPreviousVideo() async -> CachedVideo? { nil }
+    func peekNextVideo() async -> CachedVideo? { nil }
+    func peekPreviousVideo() async -> CachedVideo? { nil }
+    func isAtEndOfHistory() -> Bool { false }
+    func loadMoreItemsIfNeeded() async -> Bool { false }
+    func createCachedVideoFromCurrentState() async -> CachedVideo? { nil }
+    func addVideoToHistory(_ video: CachedVideo) {}
 
     // Default implementations for background operation control
     func pauseBackgroundOperations() async {

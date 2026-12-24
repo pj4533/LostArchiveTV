@@ -7,6 +7,8 @@ struct PlayerButtonPanel<Provider: VideoControlProvider>: View {
     var backAction: (() -> Void)? = nil
     var trimAction: (() -> Void)
     var identifier: String?
+    /// For a page that shows another video than the provider's current one.
+    var isFavorite: Bool?
     
     var body: some View {
         HStack {
@@ -34,7 +36,7 @@ struct PlayerButtonPanel<Provider: VideoControlProvider>: View {
                 
                 // Favorite button
                 FavoriteButton(
-                    isFavorite: provider.isFavorite,
+                    isFavorite: isFavorite ?? provider.isFavorite,
                     action: { provider.toggleFavorite() },
                     disabled: provider.currentIdentifier == nil
                 )

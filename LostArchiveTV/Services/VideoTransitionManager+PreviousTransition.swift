@@ -55,18 +55,7 @@ extension VideoTransitionManager {
             
             // Different handling based on provider type
             Task {
-                if let viewModel = provider as? VideoPlayerViewModel {
-                    // For VideoPlayerViewModel we need to call getPreviousVideo()
-                    // 1. We already called it during preloadPreviousVideo()
-                    // 2. But then we called getNextVideo() to reset position
-                    // 3. So now we need to move the index back once more 
-                    let prevVideo = await provider.getPreviousVideo()
-                    
-                    // Update the current cached video reference
-                    if let prevVideo = prevVideo {
-                        viewModel.updateCurrentCachedVideo(prevVideo)
-                    }
-                } else if let favoritesViewModel = provider as? FavoritesViewModel {
+                if let favoritesViewModel = provider as? FavoritesViewModel {
                     // For FavoritesViewModel, we update the index without changing the UI yet
                     // (UI will be updated by the transition manager)
                     await MainActor.run {

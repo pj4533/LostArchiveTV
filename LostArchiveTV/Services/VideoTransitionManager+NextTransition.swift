@@ -61,16 +61,7 @@ extension VideoTransitionManager {
                     Logger.caching.info("📊 TRANSITION: Found existing next video in history: \(existingNextVideo.identifier)")
 
                     // Handle index updating and cached video tracking
-                    if let viewModel = provider as? VideoPlayerViewModel {
-                        // For VideoPlayerViewModel, history navigation updates the index
-                        let nextVideo = await provider.getNextVideo()
-
-                        // Update the current cached video reference
-                        if let nextVideo = nextVideo {
-                            viewModel.updateCurrentCachedVideo(nextVideo)
-                            Logger.caching.info("📊 TRANSITION: Updated to existing video from history: \(nextVideo.identifier)")
-                        }
-                    } else if let favoritesViewModel = provider as? FavoritesViewModel {
+                    if let favoritesViewModel = provider as? FavoritesViewModel {
                         // For FavoritesViewModel, we update the index without changing the UI yet
                         // (UI will be updated by the transition manager)
                         await MainActor.run {
@@ -128,11 +119,6 @@ extension VideoTransitionManager {
                         // Add the new video to history
                         provider.addVideoToHistory(nextVideo)
 
-                        // Update the current cached video if provider is VideoPlayerViewModel
-                        if let viewModel = provider as? VideoPlayerViewModel {
-                            viewModel.updateCurrentCachedVideo(nextVideo)
-                            Logger.caching.info("📊 TRANSITION: Added brand new video to history: \(nextVideo.identifier)")
-                        }
                     }
                 } else {
                     // This is a fallback case that shouldn't normally happen

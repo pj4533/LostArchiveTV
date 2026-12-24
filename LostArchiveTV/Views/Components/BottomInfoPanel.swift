@@ -13,12 +13,14 @@ struct BottomInfoPanel: View {
     let currentBufferingMonitor: BufferingMonitor?
     let nextBufferingMonitor: BufferingMonitor?
     let nextVideoTitle: String?
+    /// The feed's videos. Feeds without a queue pass monitors instead.
+    let queue: PlaybackQueue?
     
     // Animation state
     @State private var animationTriggered = false
     @State private var showShimmerEffect = false
 
-    init(title: String?, collection: String?, description: String?, identifier: String?, filename: String? = nil, currentTime: Double?, duration: Double, totalFiles: Int? = nil, currentBufferingMonitor: BufferingMonitor? = nil, nextBufferingMonitor: BufferingMonitor? = nil, nextVideoTitle: String? = nil) {
+    init(title: String?, collection: String?, description: String?, identifier: String?, filename: String? = nil, currentTime: Double?, duration: Double, totalFiles: Int? = nil, currentBufferingMonitor: BufferingMonitor? = nil, nextBufferingMonitor: BufferingMonitor? = nil, nextVideoTitle: String? = nil, queue: PlaybackQueue? = nil) {
         self.title = title
         self.collection = collection
         self.description = description
@@ -29,6 +31,7 @@ struct BottomInfoPanel: View {
         self.currentBufferingMonitor = currentBufferingMonitor
         self.nextBufferingMonitor = nextBufferingMonitor
         self.nextVideoTitle = nextVideoTitle
+        self.queue = queue
         // Ensure duration is valid (not NaN or infinity)
         if duration.isNaN || duration.isInfinite {
             self.duration = 0
@@ -59,7 +62,11 @@ struct BottomInfoPanel: View {
                 // Buffering indicators with swipe hint below
                 VStack(spacing: 12) {
                     // Buffering indicators with padding to avoid button overlap
-                    if PlaybackPreferences.showBufferIndicators,
+                    if PlaybackPreferences.showBufferIndicators, let queue {
+                        QueueBufferIndicator(queue: queue)
+                            .padding(.leading, 20)
+                            .padding(.trailing, 80)
+                    } else if PlaybackPreferences.showBufferIndicators,
                        let currentMonitor = currentBufferingMonitor {
                         BufferingIndicatorView(
                             currentVideoMonitor: currentMonitor,

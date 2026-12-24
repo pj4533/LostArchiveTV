@@ -84,23 +84,4 @@ class VideoTransitionManager: ObservableObject {
                                  isDragging: isDragging, animationDuration: animationDuration)
         }
     }
-    
-    // Backward compatibility method for existing code
-    func completeTransition(
-        geometry: GeometryProxy,
-        viewModel: VideoPlayerViewModel,
-        dragOffset: Binding<CGFloat>,
-        isDragging: Binding<Bool>,
-        animationDuration: Double,
-        direction: SwipeDirection = .up
-    ) {
-        completeTransition(
-            geometry: geometry,
-            provider: viewModel,
-            dragOffset: dragOffset,
-            isDragging: isDragging,
-            animationDuration: animationDuration,
-            direction: direction
-        )
-    }
 }

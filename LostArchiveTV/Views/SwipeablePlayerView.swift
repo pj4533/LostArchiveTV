@@ -36,17 +36,7 @@ struct SwipeablePlayerView<Provider: VideoProvider & ObservableObject>: View {
     
     var body: some View {
         GeometryReader { geometry in
-            // Use the VideoLayersView to manage the complex layering
-            VideoLayersView(
-                geometry: geometry,
-                provider: provider,
-                transitionManager: transitionManager,
-                dragOffset: $dragOffset,
-                isPresented: isPresented,
-                showBackButton: showBackButton
-            )
-            .frame(width: geometry.size.width, height: geometry.size.height)
-            .contentShape(Rectangle())
+            videos(in: geometry)
             // Sheet for trim workflow (only when a trim step is active)
             .overlay {
                 ZStack {
@@ -61,14 +51,6 @@ struct SwipeablePlayerView<Provider: VideoProvider & ObservableObject>: View {
                     NotificationOverlayView(viewState: viewState)
                 }
             }
-            // Add gesture recognizer as a modifier
-            .addVideoGestures(
-                transitionManager: transitionManager,
-                provider: provider,
-                geometry: geometry,
-                dragOffset: $dragOffset,
-                isDragging: $isDragging
-            )
             // Present preset selection sheet when the provider's isShowingPresetSelection is true
             .sheet(isPresented: checkIfBaseViewModel() ?? .constant(false)) {
                 if let baseViewModel = provider as? BaseVideoViewModel,
@@ -126,28 +108,53 @@ struct SwipeablePlayerView<Provider: VideoProvider & ObservableObject>: View {
         }
     }
     
+    @ViewBuilder
+    private func videos(in geometry: GeometryProxy) -> some View {
+        if let queue = provider.queue {
+            QueuePagerView(queue: queue, willMove: endDoubleSpeed) { slot, isCurrent in
+                if let home = provider as? VideoPlayerViewModel {
+                    ZStack {
+                        QueueVideoView(slot: slot, isCurrent: isCurrent, isOffline: queue.health == .offline)
+                        VideoInfoOverlay(slot: slot, isCurrent: isCurrent, viewModel: home,
+                                         playbackManager: home.playbackManager)
+                    }
+                }
+            }
+            .modifier(DoubleSpeedGesture(provider: provider, video: queue.current?.id))
+        } else {
+            // Feeds that do not have a queue yet
+            VideoLayersView(
+                geometry: geometry,
+                provider: provider,
+                transitionManager: transitionManager,
+                dragOffset: $dragOffset,
+                isPresented: isPresented,
+                showBackButton: showBackButton
+            )
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .contentShape(Rectangle())
+            .addVideoGestures(
+                transitionManager: transitionManager,
+                provider: provider,
+                geometry: geometry,
+                dragOffset: $dragOffset,
+                isDragging: $isDragging
+            )
+        }
+    }
+
+    private func endDoubleSpeed() {
+        (provider as? any VideoControlProvider)?.resetPlaybackRate()
+    }
+
     // Configure any additional provider setup if needed
     private func configureProvider(_ provider: Provider) {
+        guard provider.queue == nil else { return }
         // Log the transition manager we're using
         Logger.caching.info("Using provider's transition manager: \(String(describing: ObjectIdentifier(transitionManager)))")
 
         // Use the callback if provided (for custom provider types)
         onPreloadReady?(transitionManager)
-    }
-    
-    // Helper function to preload videos for swiping
-    private func preloadVideos() {
-        Task {
-            Logger.caching.info("SwipeablePlayerView: Preloading videos for bidirectional swiping")
-            
-            // Load both directions concurrently
-            async let nextTask = transitionManager.preloadNextVideo(provider: provider)
-            async let prevTask = transitionManager.preloadPreviousVideo(provider: provider)
-            _ = await (nextTask, prevTask)
-            
-            // Log ready state after preloading
-            Logger.caching.info("Preloading complete - nextVideoReady: \(transitionManager.nextVideoReady), prevVideoReady: \(transitionManager.prevVideoReady)")
-        }
     }
     
     // Function to start the trim flow for any video provider

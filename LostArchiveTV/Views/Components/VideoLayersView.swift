@@ -26,27 +26,7 @@ struct VideoLayersView<Provider: VideoProvider & ObservableObject>: View {
             
             // Previous video positioned above current video
             if let prevPlayer = transitionManager.prevPlayer, transitionManager.prevVideoReady {
-                ZStack {
-                    if let videoPlayerViewModel = provider as? VideoPlayerViewModel {
-                        VideoPlayerContent(
-                            player: prevPlayer,
-                            viewModel: videoPlayerViewModel
-                        )
-                    } else {
-                        VideoPlayer(player: prevPlayer)
-                    }
-                    
-                    // Previous video info
-                    if let videoPlayerViewModel = provider as? VideoPlayerViewModel {
-                        VideoInfoOverlay(
-                            title: transitionManager.prevTitle,
-                            collection: transitionManager.prevCollection,
-                            description: transitionManager.prevDescription,
-                            identifier: transitionManager.prevIdentifier,
-                            viewModel: videoPlayerViewModel
-                        )
-                    }
-                }
+                VideoPlayer(player: prevPlayer)
                 .frame(width: geometry.size.width, height: geometry.size.height)
                 // Position above current view, moves down as current view moves down
                 .offset(y: -geometry.size.height + dragOffset)
@@ -54,28 +34,7 @@ struct VideoLayersView<Provider: VideoProvider & ObservableObject>: View {
             
             // Next video positioned below current video
             if let nextPlayer = transitionManager.nextPlayer, transitionManager.nextVideoReady {
-                ZStack {
-                    // Next video content
-                    if let videoPlayerViewModel = provider as? VideoPlayerViewModel {
-                        VideoPlayerContent(
-                            player: nextPlayer,
-                            viewModel: videoPlayerViewModel
-                        )
-                    } else {
-                        VideoPlayer(player: nextPlayer)
-                    }
-                    
-                    // Next video info
-                    if let videoPlayerViewModel = provider as? VideoPlayerViewModel {
-                        VideoInfoOverlay(
-                            title: transitionManager.nextTitle,
-                            collection: transitionManager.nextCollection,
-                            description: transitionManager.nextDescription,
-                            identifier: transitionManager.nextIdentifier,
-                            viewModel: videoPlayerViewModel
-                        )
-                    }
-                }
+                VideoPlayer(player: nextPlayer)
                 .frame(width: geometry.size.width, height: geometry.size.height)
                 // Position below current view, moves up as current view moves up
                 .offset(y: geometry.size.height + dragOffset)
@@ -120,24 +79,7 @@ struct VideoLayersView<Provider: VideoProvider & ObservableObject>: View {
             if let player = provider.player {
                 // Show the current video when available
                 ZStack {
-                    if let videoPlayerViewModel = provider as? VideoPlayerViewModel {
-                        // For main player
-                        VideoPlayerContent(
-                            player: player,
-                            viewModel: videoPlayerViewModel
-                        )
-                        .offset(y: dragOffset)  // Move based on drag
-                        
-                        // Bottom video info - moves with video
-                        VideoInfoOverlay(
-                            title: provider.currentTitle,
-                            collection: provider.currentCollection,
-                            description: provider.currentDescription,
-                            identifier: provider.currentIdentifier,
-                            viewModel: videoPlayerViewModel
-                        )
-                        .offset(y: dragOffset)
-                    } else if let favoritesViewModel = provider as? FavoritesViewModel {
+                    if let favoritesViewModel = provider as? FavoritesViewModel {
                         FavoritesVideoLayerContent(
                             player: player,
                             viewModel: favoritesViewModel,

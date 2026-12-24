@@ -3,10 +3,9 @@ import Photos
 import OSLog
 
 struct VideoInfoOverlay: View {
-    let title: String?
-    let collection: String?
-    let description: String?
-    let identifier: String?
+    /// The video this belongs to. It can be a neighbour of the one on screen.
+    @ObservedObject var slot: QueueSlot
+    let isCurrent: Bool
     
     @State private var downloadedVideoURL: URL? = nil
     @State private var showSettings = false
@@ -16,6 +15,8 @@ struct VideoInfoOverlay: View {
     
     // Reference to the view model - passed from parent
     @ObservedObject var viewModel: VideoPlayerViewModel
+    /// Publishes the playback time.
+    @ObservedObject var playbackManager: VideoPlaybackManager
     
     // Track the current step in the trim workflow
     @State private var trimStep: TrimWorkflowStep = .none
@@ -26,31 +27,45 @@ struct VideoInfoOverlay: View {
         case trimming    // Showing trim interface
     }
     
+    private var time: Double? {
+        if isCurrent, playbackManager.player != nil, playbackManager.currentTime > 0 { return playbackManager.currentTime }
+        return slot.lastReading?.time ?? slot.resumeTime ?? slot.video?.startPosition
+    }
+    
+    private var duration: Double {
+        if isCurrent, playbackManager.videoDuration > 0 { return playbackManager.videoDuration }
+        if let reading = slot.lastReading, let remaining = reading.remaining { return reading.time + remaining }
+        return slot.video?.mp4File.duration ?? 0
+    }
+    
     var body: some View {
         ZStack {
             // Bottom info panel with gradient background
             BottomInfoPanel(
-                title: title,
-                collection: collection,
-                description: description,
-                identifier: identifier,
-                filename: viewModel.currentFilename,
-                currentTime: viewModel.player?.currentTime().seconds,
-                duration: viewModel.videoDuration,
-                totalFiles: viewModel.totalFiles,
-                currentBufferingMonitor: viewModel.currentBufferingMonitor,
-                nextBufferingMonitor: viewModel.nextBufferingMonitor,
-                nextVideoTitle: getNextVideoTitle()
+                title: slot.video?.title,
+                collection: slot.descriptor.identifier.collection,
+                description: slot.video?.description,
+                identifier: slot.identifier,
+                filename: slot.video?.mp4File.name,
+                currentTime: time,
+                duration: duration,
+                totalFiles: slot.video?.totalFiles,
+                queue: viewModel.feedQueue
             )
-            .id("\(viewModel.totalFiles)-\(Date())") // Force refresh periodically and when totalFiles changes
             
             // Right-side buttons
             ButtonPanel(
                 viewModel: viewModel,
                 showSettings: $showSettings,
-                identifier: identifier,
+                identifier: slot.identifier,
+                isFavorite: viewModel.isFavorite(slot),
                 startTrimFlow: startTrimFlow
             )
+        }
+        // Nothing else may use the player or the connection while a video is being trimmed. The two changes always
+        // come in this order, however quickly the sheet is closed.
+        .onChange(of: trimStep) { _, step in
+            viewModel.feedQueue.setPaused(step != .none, reason: .trim)
         }
         // Single sheet with conditional content based on current step
         .sheet(isPresented: Binding<Bool>(
@@ -97,43 +112,12 @@ struct VideoInfoOverlay: View {
                         playbackManager: viewModel.playbackManager
                     )
                 }
-                .onAppear {
-                    // IMPORTANT: Give the trim view time to initialize its player BEFORE pausing background operations
-                    Task {
-                        // Brief delay to allow trim view initialization to happen first
-                        try? await Task.sleep(for: .milliseconds(300))
-
-                        Logger.caching.info("🛑 PAUSE_OPERATIONS: Pausing background operations for trim view")
-                        await viewModel.pauseBackgroundOperations()
-
-                        // Log successful pause
-                        Logger.caching.info("✅ BACKGROUND_OPERATIONS: Successfully paused")
-                    }
-                }
-                .onDisappear {
-                    // Resume all background operations when trim view is dismissed
-                    Task {
-                        Logger.caching.info("▶️ RESUME_OPERATIONS: Resuming background operations after trim view")
-                        await viewModel.resumeBackgroundOperations()
-                    }
-                }
             } else {
                 // Fallback view (should never be seen)
                 Text("Preparing...")
                     .foregroundColor(.white)
             }
         }
-    }
-    
-    // MARK: - Helper Functions
-    
-    private func getNextVideoTitle() -> String? {
-        // Try to get next video title from transition manager
-        if let transitionManager = viewModel.transitionManager,
-           !transitionManager.nextTitle.isEmpty {
-            return transitionManager.nextTitle
-        }
-        return nil
     }
     
     // MARK: - Actions
@@ -153,15 +137,4 @@ struct VideoInfoOverlay: View {
         }
     }
     
-}
-
-#Preview {
-    VideoInfoOverlay(
-        title: "Sample Video Title",
-        collection: "avgeeks",
-        description: "This is a sample description for the video that might span multiple lines when displayed in the app.",
-        identifier: "sample_id",
-        viewModel: VideoPlayerViewModel(favoritesManager: FavoritesManager())
-    )
-    .background(Color.black)
 }

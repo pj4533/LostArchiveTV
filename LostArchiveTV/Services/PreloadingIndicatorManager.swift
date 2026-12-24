@@ -16,6 +16,9 @@ class PreloadingIndicatorManager: ObservableObject {
     // Buffer state subscription
     private var bufferStateSubscription: AnyCancellable?
     
+    /// Follows the next video of a feed that has a queue.
+    private var queueSubscription: AnyCancellable?
+    
     // Current active provider being monitored
     private weak var currentProvider: BaseVideoViewModel?
     
@@ -30,6 +33,8 @@ class PreloadingIndicatorManager: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] status in
                 Logger.preloading.notice("📨 NOTIFICATION RECEIVED: PreloadingIndicatorManager received \(status == .started ? "started" : "completed") signal")
+                // Another feed's loading says nothing about the queue on screen
+                guard self?.queueSubscription == nil else { return }
                 switch status {
                 case .started:
                     Logger.preloading.info("📍 PRELOAD: VideoCacheService signaled preloading started")
@@ -237,6 +242,9 @@ class PreloadingIndicatorManager: ObservableObject {
         // Set the new provider
         currentProvider = provider
         
+        if let queue = (provider as? VideoProvider)?.queue { return follow(queue) }
+        queueSubscription = nil
+        
         // Reset state and setup new subscription
         reset()
         setupBufferStateSubscription()
@@ -256,6 +264,24 @@ class PreloadingIndicatorManager: ObservableObject {
         // Reset state
         state = .notPreloading
         currentBufferState = .unknown
+        
+        // Back to the home feed
+        if let queue = SharedViewModelProvider.shared.videoPlayerViewModel?.queue { follow(queue) }
+    }
+    
+    /// Green while a swipe to the next video would play at once.
+    private func follow(_ queue: PlaybackQueue) {
+        bufferStateSubscription = nil
+        queueSubscription = queue.$next
+            .map { slot -> AnyPublisher<Bool, Never> in
+                slot?.$state.map { $0 == .ready }.eraseToAnyPublisher() ?? Just(false).eraseToAnyPublisher()
+            }
+            .switchToLatest()
+            .removeDuplicates()
+            .sink { [weak self] isReady in
+                self?.state = isReady ? .preloaded : .preloading
+                self?.currentBufferState = isReady ? .sufficient : .unknown
+            }
     }
 }
 
@@ -266,6 +292,7 @@ extension PreloadingIndicatorManager {
         cancellables.removeAll()
         bufferStateSubscription?.cancel()
         bufferStateSubscription = nil
+        queueSubscription = nil
         state = .notPreloading
         currentBufferState = .unknown
         setupPreloadObservers()

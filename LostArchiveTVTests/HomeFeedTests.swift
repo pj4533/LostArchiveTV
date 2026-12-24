@@ -1,0 +1,258 @@
+//
+//  HomeFeedTests.swift
+//  LostArchiveTVTests
+//
+//  The home feed on top of its queue: what is on screen, who may play, and what a changed setting does.
+//
+
+import AVFoundation
+import Combine
+import Foundation
+import SwiftUI
+import Testing
+@testable import LATV
+
+struct HomeFeedPoolTests {
+    private let pool = HomeFeedPool(presetID: "a", collections: ["avgeeks"], identifiers: ["x", "y"])
+
+    @Test
+    func sameSettings_changeNothing() {
+        #expect(pool.change(from: pool) == .none)
+    }
+
+    @Test
+    func savingOneMoreVideo_changesNothing() {
+        var new = pool
+        new.identifiers.insert("z")
+        #expect(new.change(from: pool) == .none)
+    }
+
+    @Test
+    func removedVideo_isNamed() {
+        var new = pool
+        new.identifiers.remove("x")
+        #expect(new.change(from: pool) == .removed(["x"]))
+    }
+
+    @Test
+    func otherPreset_otherCollections_otherStart_replaceTheFeed() {
+        var preset = pool, collections = pool, start = pool
+        preset.presetID = "b"
+        collections.collections.insert("prelinger")
+        start.startsAtBeginning = true
+        for new in [preset, collections, start] { #expect(new.change(from: pool) == .replaced) }
+    }
+
+    @Test
+    func firstVideoOfAnEmptyPreset_replacesTheFeed() {
+        let empty = HomeFeedPool(presetID: "a")
+        var new = empty
+        new.identifiers = ["x"]
+        #expect(new.change(from: empty) == .replaced)
+        #expect(empty.change(from: new) == .replaced)
+    }
+
+    @Test
+    func savingASetting_isNoticed() throws {
+        let name = "HomeFeedPoolTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        var count = 0
+        let subscription = HomeFeedPool.settingsChanges(in: defaults).sink { count += 1 }
+        let before = count
+        defaults.set(Data([1]), forKey: "FeedPresets")
+        defaults.set(false, forKey: "UseDefaultCollections")
+        defaults.set(["avgeeks"], forKey: "EnabledCollections")
+        defaults.set(true, forKey: "AlwaysStartVideosAtBeginning")
+        #expect(count >= before + 4)
+        subscription.cancel()
+    }
+}
+
+struct PagerPhysicsTests {
+    @Test(arguments: [
+        (-300.0, 0.0, PlaybackQueue.Direction.forward as PlaybackQueue.Direction?),  // slow, far
+        (300, 0, .backward),
+        (-20, -900, .forward),  // short flick
+        (20, 900, .backward),
+        (-60, 0, nil),  // slow, short
+        (-300, 900, nil),  // dragged up, flicked back down
+        (300, -900, nil),
+    ])
+    func finger_decidesWhereToGo(distance: Double, speed: Double, expected: PlaybackQueue.Direction?) {
+        #expect(PagerPhysics.direction(distance: distance, speed: speed, height: 850) == expected)
+    }
+
+    @Test
+    func pageFollowsTheFinger_andGivesOnlyALittleAtTheEnds() {
+        #expect(PagerPhysics.limited(4.6, lowest: 4, highest: 6) == 4.6)
+        #expect(PagerPhysics.limited(3.9, lowest: 4, highest: 6) == 3.975)
+        #expect(PagerPhysics.limited(9, lowest: 4, highest: 6) == 6.08)
+    }
+}
+
+extension QueueSuites {
+@MainActor
+@Suite(.serialized)
+struct HomeFeedTests {
+    private func makeModel(_ entries: [String: Library.Entry] = [:], first: [String] = []) async throws -> VideoPlayerViewModel {
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), entries)
+        return VideoPlayerViewModel(favoritesManager: FavoritesManager(), queue: makeQueue(countingSource(first: first), library))
+    }
+
+    @Test
+    func firstVideo_endsTheLoadingScreen_andPlays() async throws {
+        let model = try await makeModel()
+        #expect(model.isInitializing)
+        await eventually("playing") { !model.isInitializing && model.player != nil && model.feedQueue.isPlayingCurrent }
+        #expect(model.currentIdentifier == model.feedQueue.current?.identifier)
+        #expect(model.currentVideoURL == model.feedQueue.current?.video?.videoURL)
+        model.feedQueue.endSession()
+    }
+
+    @Test
+    func swipe_changesTheVideo_andLeavesTheOldPlayerIntact() async throws {
+        let model = try await makeModel()
+        let queue = model.feedQueue
+        await eventually("both ready") { queue.current?.isReady == true && queue.next?.isReady == true }
+        let old = try #require(queue.current?.player)
+        queue.advance()
+        #expect(model.currentIdentifier == queue.current?.identifier)
+        #expect(model.player === queue.current?.player && model.player !== old)
+        #expect(old.currentItem != nil && old.rate == 0 && old.isMuted)
+        queue.goBack()
+        #expect(model.player === old && old.isMuted == false)
+        queue.endSession()
+    }
+
+    @Test
+    func videoThatIsNotLoaded_showsItsOwnTitle_andNeverTheOldPicture() async throws {
+        let model = try await makeModel(["v1": .never, "v2": .never, "v3": .never, "v4": .never, "v5": .never, "v6": .never])
+        let queue = model.feedQueue
+        await eventually("started") { queue.current?.isReady == true && queue.next != nil }
+        queue.advance()
+        #expect(queue.current?.isReady == false)
+        #expect(model.player == nil && model.currentVideoURL == nil)
+        #expect(model.currentIdentifier == queue.current?.identifier && model.currentTitle == queue.current?.identifier)
+        // Neither may start or crash anything
+        model.setTemporaryPlaybackRate(rate: 2)
+        model.restartVideo()
+        model.toggleFavorite()
+        #expect(!model.isFavorite)
+        queue.endSession()
+    }
+
+    @Test
+    func trimming_pausesTheFeed_untilItEnds_whateverElseHappens() async throws {
+        let model = try await makeModel()
+        await eventually("playing") { model.feedQueue.isPlayingCurrent }
+        await model.pauseBackgroundOperations()
+        #expect(!model.feedQueue.isPlayingCurrent)
+        model.setHidden(true)
+        await model.resumeBackgroundOperations()
+        #expect(!model.feedQueue.isPlayingCurrent, "still behind another tab")
+        model.setHidden(false)
+        #expect(model.feedQueue.isPlayingCurrent)
+        model.feedQueue.endSession()
+    }
+
+    @Test
+    func videoPausedByTheUser_staysPaused_afterTheAppWasAway() async throws {
+        let model = try await makeModel()
+        await eventually("playing") { model.feedQueue.current?.player?.timeControlStatus == .playing }
+        // Like the system controls, which do not tell the app
+        model.player?.pause()
+        model.scenePhaseDidChange(.inactive)
+        model.scenePhaseDidChange(.background)
+        model.scenePhaseDidChange(.active)
+        await always("paused", for: 0.4) { !model.feedQueue.isPlayingCurrent }
+        model.feedQueue.advance()
+        await eventually("the next one plays") { model.feedQueue.isPlayingCurrent }
+        model.feedQueue.endSession()
+    }
+
+    @Test
+    func videoThatPlayed_plays_afterTheAppWasAway() async throws {
+        let model = try await makeModel()
+        await eventually("playing") { model.feedQueue.current?.player?.timeControlStatus == .playing }
+        model.scenePhaseDidChange(.inactive)
+        model.scenePhaseDidChange(.background)
+        #expect(!model.feedQueue.isPlayingCurrent)
+        model.scenePhaseDidChange(.active)
+        await eventually("playing again") { model.feedQueue.isPlayingCurrent }
+        model.feedQueue.endSession()
+    }
+
+    @Test
+    func otherPreset_keepsTheCurrentVideo_andReplacesTheNextOnes() async throws {
+        let model = try await makeModel()
+        let queue = model.feedQueue
+        await eventually("ready") { queue.current != nil && queue.readyAhead(2) }
+        let current = queue.current
+        let coming = Set(queue.ahead.map(\.id))
+        var pool = HomeFeedPool.current()
+        pool.presetID = "another"
+        model.applySettings(pool)
+        await eventually("others are coming") { queue.current === current && queue.readyAhead(1) }
+        #expect(coming.isDisjoint(with: queue.ahead.map(\.id)))
+        queue.endSession()
+    }
+
+    @Test
+    func pages_keepTheirPlace_whileTheUserMovesOn() async throws {
+        let model = try await makeModel()
+        let queue = model.feedQueue
+        await eventually("ready") { queue.current != nil && queue.readyAhead(3) }
+        func places() -> [UUID: Int] { Dictionary(uniqueKeysWithValues: queue.deck.pages.map { ($0.id, $0.place) }) }
+        var before = places()
+        #expect(queue.deck.place == 0 && before.count == 4)
+        for direction in [1, 1, 1, -1, -1, 1] {
+            let place = queue.deck.place
+            if direction > 0 { queue.advance() } else { queue.goBack() }
+            #expect(queue.deck.place == place + direction)
+            #expect(queue.deck.pages.first { $0.place == queue.deck.place }?.slot === queue.current)
+            let now = places()
+            for (id, place) in now { if let old = before[id] { #expect(old == place) } }
+            before = now
+        }
+        queue.endSession()
+    }
+
+    /// Every asset holds what was downloaded. A long session used to grow by about 20 MB with each video.
+    @Test
+    func longRun_keepsTheDataOfTheNearestVideosOnly_andStillGoesBack() async throws {
+        let model = try await makeModel()
+        let queue = model.feedQueue
+        for _ in 0..<12 {
+            await eventually("ready") { queue.current != nil && queue.next?.isReady == true }
+            queue.advance()
+        }
+        await eventually("released") { queue.behind.filter(\.holdsData).count <= queue.configuration.keepData }
+        let first = try #require(queue.behind.first)
+        #expect(!first.holdsData && first.video != nil && first.player == nil)
+        for _ in 0..<12 {
+            queue.goBack()
+            await eventually("ready again") { queue.current?.isReady == true }
+        }
+        #expect(queue.current === first && queue.isPlayingCurrent)
+        #expect(queue.ahead.filter(\.holdsData).count <= queue.configuration.keepData)
+        queue.endSession()
+    }
+
+    @Test
+    func edgeOfTheScreen_agreesWithTheNextVideo() async throws {
+        let model = try await makeModel(["v1": .never, "v2": .never, "v3": .never, "v4": .never, "v5": .never, "v6": .never])
+        let indicator = PreloadingIndicatorManager.shared
+        indicator.registerActiveProvider(model)
+        await eventually("started") { model.feedQueue.current != nil }
+        #expect(model.feedQueue.next?.isReady == false && indicator.state == .preloading)
+        model.feedQueue.endSession()
+
+        let healthy = try await makeModel()
+        indicator.registerActiveProvider(healthy)
+        await eventually("green") { healthy.feedQueue.next?.isReady == true && indicator.state == .preloaded }
+        healthy.feedQueue.endSession()
+        indicator.resetForTesting()
+    }
+}
+}

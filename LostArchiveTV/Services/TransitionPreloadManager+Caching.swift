@@ -209,22 +209,12 @@ extension TransitionPreloadManager {
             // Otherwise, proceed with filling the cache
             Logger.caching.info("🔄 CACHING: Need to add \(maxCacheSize - currentCacheCount) videos to reach full cache")
 
-            if provider is VideoPlayerViewModel {
-                // For the main player, use VideoCacheService
-                Logger.caching.info("🔄 CACHING: Starting general cache filling via VideoCacheService")
-                await cacheableProvider.cacheService.ensureVideosAreCached(
-                    cacheManager: cacheableProvider.cacheManager,
-                    archiveService: cacheableProvider.archiveService,
-                    identifiers: identifiers
-                )
-            } else {
-                // For other providers (Favorites, Search), use VideoCacheManager directly
-                Logger.caching.info("🔄 CACHING: Using VideoCacheManager directly for \(String(describing: type(of: provider)))")
-                await cacheableProvider.cacheManager.ensureVideosAreCached(
-                    identifiers: identifiers,
-                    using: cacheableProvider.archiveService
-                )
-            }
+            // For other providers (Favorites, Search), use VideoCacheManager directly
+            Logger.caching.info("🔄 CACHING: Using VideoCacheManager directly for \(String(describing: type(of: provider)))")
+            await cacheableProvider.cacheManager.ensureVideosAreCached(
+                identifiers: identifiers,
+                using: cacheableProvider.archiveService
+            )
         }
 
         Logger.caching.info("✅ CACHING: ensureAllVideosCached complete - cache filling will start in background after preloading is done")

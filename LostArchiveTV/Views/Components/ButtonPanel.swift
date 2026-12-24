@@ -6,6 +6,7 @@ struct ButtonPanel: View {
     @ObservedObject var viewModel: VideoPlayerViewModel
     @Binding var showSettings: Bool
     let identifier: String?
+    let isFavorite: Bool
     let startTrimFlow: () -> Void
     
     var body: some View {
@@ -18,7 +19,8 @@ struct ButtonPanel: View {
                 showSettings = true 
             },
             trimAction: startTrimFlow,
-            identifier: identifier
+            identifier: identifier,
+            isFavorite: isFavorite
         )
         .sheet(isPresented: $showSettings) {
             // Resume playback when the sheet is dismissed
