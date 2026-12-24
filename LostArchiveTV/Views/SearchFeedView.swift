@@ -10,6 +10,8 @@ struct SearchFeedView: View {
             VStack(spacing: 16) {
                 searchBar
                 
+                ActiveFilterBar(filter: $viewModel.searchFilter)
+                
                 BaseFeedView(
                     viewModel: viewModel,
                     emptyStateView: AnyView(emptyStateView)
