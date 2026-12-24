@@ -41,6 +41,7 @@ class TransitionPreloadManager: ObservableObject {
         didSet {
             // Log when the next video ready state changes
             if oldValue != self.nextVideoReady {
+                SwipeMetrics.event("ready", ["dir": "next", "feed": SwipeMetrics.feed(self.provider), "value": "\(self.nextVideoReady)", "id": self.nextIdentifier, "player": SwipeMetrics.identifier(of: self.nextPlayer), "buffered": String(format: "%.1f", SwipeMetrics.bufferedSeconds(of: self.nextPlayer))])
                 Logger.caching.info("🚦 TRANSITION STATUS: Next video ready changed to \(self.nextVideoReady ? "true" : "false") on manager \(String(describing: ObjectIdentifier(self)))")
 
                 // Debug - log the stack trace to see where this is being set
@@ -57,7 +58,9 @@ class TransitionPreloadManager: ObservableObject {
             }
         }
     }
-    @Published var nextPlayer: AVPlayer?
+    @Published var nextPlayer: AVPlayer? {
+        didSet { SwipeMetrics.event("player_set", ["dir": "next", "feed": SwipeMetrics.feed(provider), "id": SwipeMetrics.identifier(of: nextPlayer)]) }
+    }
     @Published var nextTitle: String = ""
     @Published var nextCollection: String = ""
     @Published var nextDescription: String = ""
@@ -70,6 +73,7 @@ class TransitionPreloadManager: ObservableObject {
         didSet {
             // Log when the previous video ready state changes
             if oldValue != self.prevVideoReady {
+                SwipeMetrics.event("ready", ["dir": "prev", "feed": SwipeMetrics.feed(self.provider), "value": "\(self.prevVideoReady)", "id": self.prevIdentifier, "player": SwipeMetrics.identifier(of: self.prevPlayer), "buffered": String(format: "%.1f", SwipeMetrics.bufferedSeconds(of: self.prevPlayer))])
                 Logger.caching.info("🚦 TRANSITION STATUS: Previous video ready changed to \(self.prevVideoReady ? "true" : "false") on manager \(String(describing: ObjectIdentifier(self)))")
 
                 // Always post notification when prevVideoReady changes to ensure UI updates
@@ -82,7 +86,9 @@ class TransitionPreloadManager: ObservableObject {
             }
         }
     }
-    @Published var prevPlayer: AVPlayer?
+    @Published var prevPlayer: AVPlayer? {
+        didSet { SwipeMetrics.event("player_set", ["dir": "prev", "feed": SwipeMetrics.feed(provider), "id": SwipeMetrics.identifier(of: prevPlayer)]) }
+    }
     @Published var prevTitle: String = ""
     @Published var prevCollection: String = ""
     @Published var prevDescription: String = ""

@@ -106,6 +106,13 @@ struct VideoGestureHandler: ViewModifier {
                 }
             }
             .onEnded { (value: DragGesture.Value) in
+                SwipeMetrics.event("swipe", [
+                    "dir": value.translation.height < 0 ? "next" : "prev",
+                    "feed": "\(type(of: provider))",
+                    "transitioning": "\(transitionManager.isTransitioning)",
+                    "nextReady": "\(transitionManager.nextVideoReady)",
+                    "prevReady": "\(transitionManager.prevVideoReady)"
+                ])
                 guard !transitionManager.isTransitioning else { return }
                 
                 let translation = value.translation.height

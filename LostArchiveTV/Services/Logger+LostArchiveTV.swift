@@ -18,4 +18,6 @@ extension Logger {
     static let ui = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "ui")
     static let preloading = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "preloading")
     static let bufferingMonitor = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "BufferingMonitor")
+    /// Structured `EVT` lines parsed by scripts/swipetest.py. See SwipeMetrics.swift.
+    static let metrics = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "metrics")
 }

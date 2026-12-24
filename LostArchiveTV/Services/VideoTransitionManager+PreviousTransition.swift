@@ -29,6 +29,7 @@ extension VideoTransitionManager {
             let bufferStateDesc = MainActor.assumeIsolated {
                 self.preloadManager.currentPrevBufferState.description
             }
+            SwipeMetrics.event("refused", ["dir": "prev", "buffer": bufferStateDesc])
             Logger.caching.info("⚠️ TRANSITION: Cannot complete previous transition - buffer not ready (\(bufferStateDesc)) or player nil")
             return
         }

@@ -44,6 +44,7 @@ extension VideoPlaybackManager {
 
         // Set playback rate to 1 (normal speed)
         self.player?.rate = 1.0
+        SwipeMetrics.landed(player)
 
         // Add time observer
         setupTimeObserver()
