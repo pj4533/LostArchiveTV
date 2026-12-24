@@ -28,31 +28,42 @@ struct SearchResult: Identifiable, Equatable {
     }
 }
 
-struct SearchFilter {
+struct SearchFilter: Equatable {
     var startYear: Int? = nil
     var endYear: Int? = nil
+    /// More than a fifth of the videos have no year. A year filter hides them unless this is set.
+    var includesUndated = false
+    
+    /// False when the filter lets everything through
+    var isActive: Bool { startYear != nil || endYear != nil }
+    
+    /// The active year range in words, or nil without one
+    var yearsDescription: String? {
+        switch (startYear, endYear) {
+        case (nil, nil): return nil
+        case (let start?, nil): return "From \(start)"
+        case (nil, let end?): return "Up to \(end)"
+        case (let start?, let end?): return start == end ? "\(start)" : "\(start) to \(end)"
+        }
+    }
     
     // Convert filter to Pinecone query format
-    func toPineconeFilter() -> [String: Any]? {
-        var filter: [String: Any] = [:]
+    func toPineconeFilter(excludedCollections: [String] = []) -> [String: Any]? {
         var filterComponents: [[String: Any]] = []
         
-        // Add year range filter if specified
-        if let startYear = startYear, let endYear = endYear {
-            filterComponents.append(["year": ["$gte": startYear, "$lte": endYear]])
-        } else if let startYear = startYear {
-            filterComponents.append(["year": ["$gte": startYear]])
-        } else if let endYear = endYear {
-            filterComponents.append(["year": ["$lte": endYear]])
+        if !excludedCollections.isEmpty {
+            filterComponents.append(["collection": ["$nin": excludedCollections]])
         }
         
-        // If no filters, return nil
-        if filterComponents.isEmpty {
-            return nil
+        if isActive {
+            var range: [String: Int] = [:]
+            range["$gte"] = startYear
+            range["$lte"] = endYear
+            let isInRange = ["year": range]
+            filterComponents.append(includesUndated ? ["$or": [isInRange, ["year": ["$exists": false]]]] : isInRange)
         }
         
         // Combine filters with $and operator
-        filter["$and"] = filterComponents
-        return filter
+        return filterComponents.isEmpty ? nil : ["$and": filterComponents]
     }
 }

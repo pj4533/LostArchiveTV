@@ -4,30 +4,21 @@ import OSLog
 class OpenAIService {
     private let apiKey: String
     private let embeddingModel = "text-embedding-3-large"
-    private let baseURL = URL(string: "https://api.openai.com/v1/embeddings")!
+    private let baseURL: URL
     private let session: URLSession
     
-    init(apiKey: String? = nil) {
+    init(apiKey: String? = nil, baseURL: URL = URL(string: "https://api.openai.com/v1/embeddings")!) {
+        self.baseURL = baseURL
         self.apiKey = apiKey ?? EnvironmentService.shared.openAIKey
         
-        // Create a non-persisted, ephemeral session configuration
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 60.0
-        config.timeoutIntervalForResource = 120.0
-        config.waitsForConnectivity = true
-        self.session = URLSession(configuration: config)
+        self.session = .forSearch()
         
         Logger.network.debug("OpenAIService initialized with API key length: \(self.apiKey.count) characters and ephemeral URLSession")
     }
     
     func generateEmbedding(for text: String) async throws -> [Float] {
-        // Use dedicated ephemeral session
-        Logger.network.debug("OpenAI using dedicated ephemeral URLSession")
-        
-        // Configure request with more robust settings
         var request = URLRequest(url: baseURL)
         request.httpMethod = "POST"
-        request.timeoutInterval = 60.0 // Set timeout on the request itself
         request.addValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         request.addValue("application/json", forHTTPHeaderField: "Content-Type")
         
@@ -48,39 +39,7 @@ class OpenAIService {
             let truncatedText = text.count > 50 ? text.prefix(50) + "..." : text
             Logger.network.debug("Generating embedding for text: \"\(truncatedText)\" with model: \(self.embeddingModel)")
             
-            // Execute request with error handling
-            Logger.network.debug("Starting OpenAI API request...")
-            let (data, response) = try await session.data(for: request)
-            Logger.network.debug("Received OpenAI API response")
-            
-            // Validate response type
-            guard let httpResponse = response as? HTTPURLResponse else {
-                Logger.network.error("Invalid response type from OpenAI API")
-                throw NetworkError.invalidResponse
-            }
-            
-            // Log response status
-            Logger.network.info("OpenAI Response Status: \(httpResponse.statusCode)")
-            
-            // Handle error status
-            guard httpResponse.statusCode == 200 else {
-                let errorString = String(data: data, encoding: .utf8) ?? "Unknown error"
-                
-                Logger.network.error("""
-                OPENAI ERROR (\(httpResponse.statusCode)):
-                URL: \(self.baseURL.absoluteString)
-                Body: \(errorString)
-                
-                Original Request:
-                Method: \(request.httpMethod ?? "")
-                Body: {"input": "\(truncatedText)...", "model": "\(self.embeddingModel)"}
-                """)
-                
-                throw NetworkError.serverError(statusCode: httpResponse.statusCode, message: errorString)
-            }
-            
-            // Log successful status
-            Logger.network.debug("OpenAI API returned success status 200")
+            let data = try await session.searchData(for: request, service: "OpenAI")
             
             // Parse the response
             struct EmbeddingResponse: Decodable {
@@ -122,22 +81,6 @@ class OpenAIService {
             }
             
             throw NetworkError.parsingError(message: "Failed to decode: \(decodingError.localizedDescription)")
-        } catch let urlError as URLError {
-            // Handle network-specific errors
-            let errorCode = urlError.errorCode
-            let errorDescription = urlError.localizedDescription
-            
-            Logger.network.error("""
-            OPENAI NETWORK ERROR:
-            Code: \(errorCode)
-            Description: \(errorDescription)
-            URL: \(urlError.failureURLString ?? "unknown")
-            """)
-            
-            throw NetworkError.serverError(
-                statusCode: urlError.errorCode,
-                message: "Network error: \(errorDescription)"
-            )
         } catch {
             // Handle any other errors
             Logger.network.error("OpenAI unexpected error: \(error.localizedDescription)")

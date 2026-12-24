@@ -4,13 +4,26 @@ import OSLog
 class SearchManager {
     private let openAIService: OpenAIService
     private let pineconeService: PineconeService
+    private let databaseService: DatabaseService
     
     init(
         openAIService: OpenAIService = OpenAIService(),
-        pineconeService: PineconeService = PineconeService()
+        pineconeService: PineconeService = PineconeService(),
+        databaseService: DatabaseService = .shared
     ) {
         self.openAIService = openAIService
         self.pineconeService = pineconeService
+        self.databaseService = databaseService
+    }
+    
+    /// Every query leaves out the collections marked as excluded in the database, like the default feed does.
+    ///
+    /// A video is excluded when the collection stored for it in the index is excluded. The index stores one
+    /// collection per video, so a video that is also in an allowed collection may be found or not, depending on
+    /// which one was stored. The index itself does the filtering, so that every page is full.
+    private func pineconeFilter(_ filter: SearchFilter?) throws -> [String: Any]? {
+        let excluded = try databaseService.loadCollections().filter(\.excluded).map(\.name).sorted()
+        return (filter ?? SearchFilter()).toPineconeFilter(excludedCollections: excluded)
     }
     
     func search(queryContext: SearchQueryContext, page: Int = 0, pageSize: Int = 20) async throws -> [SearchResult] {
@@ -41,14 +54,14 @@ class SearchManager {
         let embedding = try await openAIService.generateEmbedding(for: query)
         
         // Convert filter to Pinecone format
-        let pineconeFilter = filter?.toPineconeFilter()
+        let pineconeFilter = try pineconeFilter(filter)
         
         // Calculate how many results to fetch based on page and pageSize
         let totalToFetch = (page + 1) * pageSize
         
         // Query Pinecone for the total number of results we need
         let searchResults = try await pineconeService.query(
-            vector: embedding,
+            .vector(embedding),
             filter: pineconeFilter,
             topK: totalToFetch
         )
@@ -69,15 +82,15 @@ class SearchManager {
     private func searchSimilar(identifier: String, page: Int = 0, pageSize: Int = 20) async throws -> [SearchResult] {
         Logger.caching.info("Starting similar search for identifier: \(identifier), page: \(page), pageSize: \(pageSize)")
         
-        // Calculate offset based on page and page size
-        let offset = page * pageSize
-        
-        // Use the updated findSimilarByIdentifier with pagination support
-        let results = try await pineconeService.findSimilarByIdentifier(
-            identifier,
-            topK: pageSize,
-            offset: offset
+        // The video itself is among the closest matches, but not always first. Ask for one more and drop it
+        // before slicing, so that pages have no gaps or repeats.
+        let matches = try await pineconeService.query(
+            .identifier(identifier),
+            filter: try pineconeFilter(nil),
+            topK: (page + 1) * pageSize + 1
         )
+        let others = matches.filter { $0.identifier.identifier != identifier }
+        let results = Self.page(page, of: others, pageSize: pageSize)
         
         Logger.caching.info("Similar search complete, returning \(results.count) results for page \(page)")
         

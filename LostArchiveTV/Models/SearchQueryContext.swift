@@ -1,6 +1,6 @@
 import Foundation
 
-struct SearchQueryContext {
+struct SearchQueryContext: Equatable {
     let query: String?
     let filter: SearchFilter?
     let similarToIdentifier: String?
