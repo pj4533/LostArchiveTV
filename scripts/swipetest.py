@@ -238,8 +238,10 @@ def open_feed(drv, args):
     time.sleep(2)
     if args.feed == "search":
         drv.axe("tap", "-x", round(drv.w * 0.4), "-y", 185)
-        time.sleep(1)
-        drv.axe("type", args.query)
+        time.sleep(3)  # typing before the keyboard is up loses letters
+        for letter in args.query:
+            drv.axe("type", letter)
+            time.sleep(0.15)
         drv.axe("key", 40)  # return
         time.sleep(8)
     drv.shot(args.feed + "-list")
