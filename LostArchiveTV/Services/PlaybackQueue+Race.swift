@@ -86,6 +86,7 @@ extension PlaybackQueue {
     /// The slot goes on with the player of the rival, and with everything that has loaded.
     func use(_ rival: RivalLoad, for slot: QueueSlot) {
         guard let item = rival.player.currentItem else { return }
+        if slot === current { noticeUserPause() }
         slot.rival = nil
         logEnd(slot, rival, winner: "second")
         slot.releasePlayer()

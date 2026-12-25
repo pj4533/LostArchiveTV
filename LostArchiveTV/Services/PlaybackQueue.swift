@@ -384,6 +384,7 @@ final class PlaybackQueue: ObservableObject {
     /// Hands the player of the current slot over, and starts it when it is at the right place.
     func announceCurrentPlayer() {
         guard let slot = current, let player = slot.player else { return }
+        stopReason = nil
         player.currentItem?.preferredForwardBufferDuration = 0
         onCurrentPlayer?(slot, player)
         playCurrentIfPossible()
@@ -456,10 +457,11 @@ final class PlaybackQueue: ObservableObject {
         }
     }
 
-    /// The player's own controls pause it without telling the queue. Call this before anything else can pause it, so
-    /// that a video the user paused stays paused.
+    /// The player's own controls pause it without telling the queue. Call this before anything else can pause it or take
+    /// it away, so that a video the user paused stays paused.
     func noticeUserPause() {
-        guard !isPaused, let slot = current, slot.isReady, let player = slot.player else { return }
+        // Before that, nobody has started it
+        guard !isPaused, let slot = current, slot.isPositioned, let player = slot.player else { return }
         if player.timeControlStatus == .paused, stopReason == .setRateCalled { wantsPlayback = false }
     }
 

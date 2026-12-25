@@ -349,6 +349,32 @@ struct RecoveryTests {
         queue.endSession()
     }
 
+    enum Loss: CaseIterable { case brokenSource, mediaServicesReset }
+
+    /// A new player must not start a video that the user has paused, nor show another picture of it (#198).
+    @Test(arguments: Loss.allCases)
+    func videoPausedWithTheSystemControls_staysPaused_whenItsPlayerIsRebuilt(_ loss: Loss) async throws {
+        let (queue, player) = try await playing()
+        let slot = try #require(queue.current)
+        player.pause()
+        // The player announces it a moment later
+        try await Task.sleep(for: .milliseconds(400))
+        let place = player.currentTime().seconds
+        #expect(place > 15)
+        switch loss {
+        case .brokenSource: queue.playbackFailed(slot, .timedOut)
+        case .mediaServicesReset: NotificationCenter.default.post(name: AVAudioSession.mediaServicesWereResetNotification, object: nil)
+        }
+        await eventually("rebuilt") { slot.isReady && slot.player.map { $0 !== player } == true }
+        let rebuilt = try #require(slot.player)
+        await always("paused", for: 1) { rebuilt.rate == 0 && queue.current === slot }
+        #expect(abs(rebuilt.currentTime().seconds - place) < 0.1, "\(rebuilt.currentTime().seconds) instead of \(place)")
+
+        rebuilt.play()
+        await eventually("plays on") { rebuilt.currentTime().seconds > place + 0.3 }
+        queue.endSession()
+    }
+
     // MARK: - Restart
 
     /// Plays a video from its fifteenth second.

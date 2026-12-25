@@ -42,6 +42,7 @@ extension PlaybackQueue {
 
     /// Stops loading but keeps the slot's place, its video and its position.
     func park(_ slot: QueueSlot) {
+        if slot === current { noticeUserPause() }
         rememberPosition(slot)
         // Less than a video is primed with, but loading it again would take longer than the little it may have to wait
         if slot.isReady, let reading = slot.lastReading, reading.isBufferFull || SlotReadiness.isBuffered(reading) {
@@ -244,11 +245,11 @@ extension PlaybackQueue {
         slot.seekAttempts += 1
         // A picture can only be decoded from the keyframe before it, and archive films have one every 3 to 8 seconds.
         // When returning to a video, repeating up to a second is better than skipping one. A primed one has its data at
-        // one exact place.
-        let isPrimed = slot.isPrimed && slot.startTime == slot.primedTime
-        let isFirst = slot.resumeTime == nil && !isPrimed
+        // one exact place, and so does one that the user has paused: nobody expects its picture to change.
+        let isExact = slot.isPrimed && slot.startTime == slot.primedTime || slot === current && !wantsPlayback
+        let isFirst = slot.resumeTime == nil && !isExact
         slot.observer?.seek(to: slot.startTime,
-                            toleranceBefore: isFirst ? Self.firstTolerance.before : CMTime(seconds: isPrimed ? 0 : 1, preferredTimescale: 600),
+                            toleranceBefore: isFirst ? Self.firstTolerance.before : CMTime(seconds: isExact ? 0 : 1, preferredTimescale: 600),
                             toleranceAfter: isFirst ? Self.firstTolerance.after : .zero
         ) { [weak slot, number = slot.loadNumber] finished in
             guard let slot, slot.loadNumber == number else { return }
@@ -385,6 +386,7 @@ extension PlaybackQueue {
     /// The current source of a slot does not work, or has stopped sending data.
     func playbackFailed(_ slot: QueueSlot, _ failure: PlaybackFailure) {
         guard slot.player != nil else { return }
+        if slot === current { noticeUserPause() }
         if failure == .noPictureHere { return pictureIsMissing(slot) }
         // As bad as one that never answers, although it may have failed quickly
         if network.isSatisfied, failure == .timedOut || failure.isServerTrouble { noteTime(of: slot, atLeast: configuration.stallDeadline) }
