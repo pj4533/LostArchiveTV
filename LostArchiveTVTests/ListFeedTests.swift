@@ -129,7 +129,7 @@ struct ListFeedTests {
     func leavingAPlayingVideo_silencesItAtOnce_andTheNextOneCanPlay() async throws {
         let model = try search(["a", "b", "c"], await library())
         model.play(at: 0)
-        await eventually("playing") { model.feedQueue.isPlayingCurrent }
+        await playsSteadily(model.feedQueue)
         let player = try #require(model.player)
         model.leave()
         #expect(player.rate == 0)

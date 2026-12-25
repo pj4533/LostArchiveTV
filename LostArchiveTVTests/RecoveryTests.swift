@@ -357,6 +357,7 @@ struct RecoveryTests {
         let queue = makeQueue(countingSource(), library)
         queue.start()
         await eventually("plays") { queue.current?.isReady == true && queue.isPlayingCurrent && queue.next?.isReady == true }
+        await playsSteadily(queue)
         return (queue, try #require(queue.current?.player))
     }
 
@@ -390,6 +391,7 @@ struct RecoveryTests {
         await always("paused with the system controls", for: 1) { player.rate == 0 }
         queue.restart()
         queue.advance()
+        await playsSteadily(queue)
         queue.current?.player?.pause()
         await always("neither starts", for: 1) { player.rate == 0 && !queue.isPlayingCurrent }
         queue.endSession()
@@ -425,6 +427,7 @@ struct RecoveryTests {
         let queue = makeQueue(countingSource(), Library(good: try await QueueTestClips.shared.clip(seconds: 30)), connectivity: stream)
         queue.start()
         await eventually("plays") { queue.isPlayingCurrent && queue.readyAhead(1) }
+        await playsSteadily(queue)
         queue.setPaused(true, reason: .trim)
         queue.setInBackground(true)
         queue.setInBackground(false)

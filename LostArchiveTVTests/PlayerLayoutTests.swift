@@ -5,6 +5,7 @@
 
 import SwiftUI
 import Testing
+import UIKit
 @testable import LATV
 
 /// Issue #167: on its side, a phone showed the video 116 points high.
@@ -58,9 +59,22 @@ struct PlayerLayoutTests {
     @MainActor
     private static func topOfDetails(page: CGSize, letters: DynamicTypeSize) throws -> CGFloat? {
         let queue = PlaybackQueue(source: ListFeedSource(items: { [] }), resolve: { _ in throw CancellationError() })
-        let renderer = ImageRenderer(content: Panel(queue: queue).frame(width: page.width, height: page.height)
-            .environment(\.dynamicTypeSize, letters).environment(\.verticalSizeClass, .regular))
-        let image = try #require(renderer.cgImage)
+        // In a window, because on iOS 26 `ImageRenderer` leaves out the title, which can have the focus of VoiceOver
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: page)
+        let host = UIHostingController(rootView: Panel(queue: queue).environment(\.dynamicTypeSize, letters)
+            .environment(\.verticalSizeClass, .regular).ignoresSafeArea())
+        host.view.backgroundColor = .clear
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let picture = UIGraphicsImageRenderer(size: page, format: format).image { host.view.layer.render(in: $0.cgContext) }
+        let image = try #require(picture.cgImage)
         #expect(image.width == Int(page.width) && image.height == Int(page.height))
         var alpha = [UInt8](repeating: 0, count: image.width * image.height)
         let context = try #require(CGContext(data: &alpha, width: image.width, height: image.height, bitsPerComponent: 8,

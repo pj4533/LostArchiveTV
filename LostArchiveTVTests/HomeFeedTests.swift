@@ -167,7 +167,7 @@ struct HomeFeedTests {
     @Test
     func trimming_pausesTheFeed_untilItEnds_whateverElseHappens() async throws {
         let model = try await makeModel()
-        await eventually("playing") { model.feedQueue.isPlayingCurrent }
+        await playsSteadily(model.feedQueue)
         model.feedQueue.setPaused(true, reason: .trim)
         #expect(!model.feedQueue.isPlayingCurrent)
         model.setHidden(true)
@@ -181,7 +181,7 @@ struct HomeFeedTests {
     @Test
     func videoPausedByTheUser_staysPaused_afterTheAppWasAway() async throws {
         let model = try await makeModel()
-        await eventually("playing") { model.feedQueue.current?.player?.timeControlStatus == .playing }
+        await playsSteadily(model.feedQueue)
         // Like the system controls, which do not tell the app
         model.player?.pause()
         model.scenePhaseDidChange(.inactive)
@@ -238,7 +238,7 @@ struct HomeFeedTests {
     @Test
     func savingToAPreset_pausesTheVideo_andGoesOnWithTheSameOne() async throws {
         let model = try await makeModel()
-        await eventually("playing") { model.feedQueue.isPlayingCurrent }
+        await playsSteadily(model.feedQueue)
         let current = model.feedQueue.current
         await model.saveIdentifier()
         #expect(model.isShowingPresetSelection && model.presetSelectionData?.identifier == current?.identifier)
