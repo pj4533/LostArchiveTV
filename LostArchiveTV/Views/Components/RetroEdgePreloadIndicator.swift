@@ -142,8 +142,9 @@ struct AnimatedBorderView: View {
     let isTransitioning: Bool
     
     @State private var pulsing = false
-    @State private var turn = 0.0
     
+    /// Steps round the colour wheel. A full turn in one step would show nothing, because it ends where it starts.
+    private static let hues = Array(stride(from: 0.0, to: 360, by: 30))
     private let color = Color(hue: 0, saturation: 0.7, brightness: 0.9)
     
     var body: some View {
@@ -160,7 +161,9 @@ struct AnimatedBorderView: View {
                 .blur(radius: pulsing ? 4.0 : 2.0)
                 .opacity(pulsing ? 0.8 : 0.5)
         }
-        .hueRotation(.degrees(turn))
+        .phaseAnimator(Self.hues) { border, hue in
+            border.hueRotation(.degrees(hue))
+        } animation: { _ in .linear(duration: 13.5 / Double(Self.hues.count)) }
         .onAppear { startAnimations() }
         .onChange(of: isTransitioning) { _, isTransitioning in
             // If we just finished transitioning, restart the animations
@@ -170,11 +173,9 @@ struct AnimatedBorderView: View {
     
     private func startAnimations() {
         pulsing = false
-        turn = 0
         
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) {
             withAnimation(.easeInOut(duration: 0.5).repeatForever(autoreverses: true)) { pulsing = true }
-            withAnimation(.linear(duration: 13.5).repeatForever(autoreverses: false)) { turn = 360 }
         }
     }
 }
