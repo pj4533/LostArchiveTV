@@ -23,7 +23,6 @@ class SearchFeedViewModel: BaseFeedViewModel<SearchFeedItem> {
     
     // Task management
     private var searchTask: Task<Void, Never>?
-    private var fileCountTask: Task<Void, Never>?
     
     /// The source video, if this is a similar search
     private var similarIdentifier: String?
@@ -121,7 +120,6 @@ class SearchFeedViewModel: BaseFeedViewModel<SearchFeedItem> {
             
             show(results, page: page)
             hasMoreItems = results.count == pageSize // If we got a full page, there might be more
-            prefetchFileCounts(for: page == 0 ? Array(results.prefix(10)) : results)
         } catch {
             guard generation == self.generation else { return }
             
@@ -135,7 +133,7 @@ class SearchFeedViewModel: BaseFeedViewModel<SearchFeedItem> {
     
     /// Updates the list, and the results that the player swipes through
     private func show(_ results: [SearchResult], page: Int) {
-        let newItems = results.map { SearchFeedItem(searchResult: $0, searchViewModel: searchViewModel) }
+        let newItems = results.map { SearchFeedItem(searchResult: $0) }
         if page == 0 {
             items = newItems
             searchViewModel.searchResults = results
@@ -144,20 +142,6 @@ class SearchFeedViewModel: BaseFeedViewModel<SearchFeedItem> {
             searchViewModel.searchResults.append(contentsOf: results)
         }
         currentPage = page + 1
-    }
-    
-    /// Fetches file counts ahead of time, so that opening a result is faster
-    private func prefetchFileCounts(for results: [SearchResult]) {
-        guard !AppRuntime.isRunningTests else { return }
-        
-        fileCountTask?.cancel()
-        fileCountTask = Task(priority: .background) { [searchViewModel] in
-            for result in results where !Task.isCancelled {
-                let _ = await searchViewModel.fetchFileCount(for: result.identifier.identifier)
-                // Small delay to avoid overwhelming the server
-                try? await Task.sleep(for: .milliseconds(100))
-            }
-        }
     }
     
     // MARK: - Playing

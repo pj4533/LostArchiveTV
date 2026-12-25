@@ -256,7 +256,7 @@ struct ListFeedTests {
     func similarScreen_leavesTheSearchAlone() async throws {
         let manager = try makeFavorites()
         let searching = SearchFeedViewModel(searchManager: SearchManager(), searchViewModel: try search(["a", "b", "c"], await library(), manager))
-        searching.items = searching.searchViewModel.searchResults.map { SearchFeedItem(searchResult: $0, searchViewModel: searching.searchViewModel) }
+        searching.items = searching.searchViewModel.searchResults.map { SearchFeedItem(searchResult: $0) }
         let similar = SimilarView.makeViewModel("a", manager)
         #expect(similar.searchViewModel !== searching.searchViewModel)
         similar.searchViewModel.searchResults = results(["x", "y"])
