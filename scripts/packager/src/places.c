@@ -180,7 +180,7 @@ static void remember(struct places *places, int64_t byte, double time) {
 /// Ends at a keyframe at or before `time`. - Parameter is_rough: any keyframe near it will do.
 static packager_result search(packager_session *s, double time, double tolerance, bool is_rough) {
     struct places *places = &s->places;
-    double margin = places->keyframe_distance > 0 ? places->keyframe_distance : 1;
+    double margin = places->keyframe_distance > 0 ? places->keyframe_distance + 0.5 : 1.5;
     for (int round = 0; round < 12; round++) {
         struct mark low = {0, 0}, high = {s->source.outside.size, s->seconds};
         for (int i = 0; i < places->mark_count; i++) {
@@ -203,10 +203,7 @@ static packager_result search(packager_session *s, double time, double tolerance
             remember(places, byte, found);
             double early = time - found;
             if (is_rough || byte == 0) return PACKAGER_OK;
-            if (early >= -tolerance && (early < fmax(4, 2 * margin) || round > 4 || byte == low.byte)) {
-                places->keyframe_distance = FFMAX(places->keyframe_distance, FFMIN(early, 12));
-                return PACKAGER_OK;
-            }
+            if (early >= -tolerance && (early < fmax(4, 2 * margin) || round > 4 || byte == low.byte)) return PACKAGER_OK;
         }
         if (result == PACKAGER_END || found > time + tolerance) margin = FFMIN(margin * 2, 60);
     }

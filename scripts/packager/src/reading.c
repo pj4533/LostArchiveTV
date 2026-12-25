@@ -67,6 +67,10 @@ static packager_result queue_picture(packager_session *s, AVPacket *packet) {
     }
     run->last_decoding = packet->dts;
     if (packet->flags & AV_PKT_FLAG_KEY) {
+        if (run->keyframe != NONE) {        // a search then knows how far before a place it must look
+            double distance = seconds_of(packet->pts - run->keyframe, s->picture.out);
+            if (distance > s->places.keyframe_distance) s->places.keyframe_distance = FFMIN(distance, 12);
+        }
         run->delay = packet->pts - packet->dts;
         run->keyframe = packet->pts;
     }
