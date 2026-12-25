@@ -328,7 +328,7 @@ static packager_result make_piece(packager_session *s, int piece, bool alone, pa
     if (!is_new && alone && s->run.next != s->places.first) {
         while (result == PACKAGER_OK && !s->pictures.count) result = run_read(s);
         if (result < 0) return result;
-        is_new = s->pictures.count && !is_key(queue_at(&s->pictures, 0));
+        is_new = !s->pictures.count || !is_key(queue_at(&s->pictures, 0));
     }
     if (is_new && (result = places_go(s, piece)) != PACKAGER_OK) return result;
     result = read_piece(s, piece);
@@ -355,6 +355,14 @@ static packager_result make_piece(packager_session *s, int piece, bool alone, pa
             if (end > 0 && end < s->seconds) s->seconds = end;
             s->has_exact_end = true;
             s->run.is_open = false;
+            // A player that jumps behind the end waits there for ever, unless it gets something to play
+            if (alone && is_new && pictures) {
+                result = squeeze(s, piece, pictures);
+                if (result == PACKAGER_OK) result = fill_piece(s, piece, start + 1, &pictures, &sounds);
+                if (result == PACKAGER_OK) result = write_piece(s, piece, start + 1, pictures, sounds, facts);
+                facts->is_last = true;
+                if (result != PACKAGER_OK) return result;
+            }
             return PACKAGER_END;
         }
         s->run.next = piece + 1;        // a hole in the film
@@ -381,13 +389,14 @@ packager_result packager_piece(packager_session *s, int piece, bool alone, packa
     *facts = (packager_piece_facts){0};
     if (piece < 0) return fail(s, PACKAGER_NOT_THIS_WAY, "there is no piece %d", piece);
     if (piece >= s->places.count) return PACKAGER_END;
+    s->written_count = 0;
     packager_result result = make_piece(s, piece, alone, facts);
     if (result < 0) {
         s->run.is_open = false;
         // The reader may have stopped in the middle of anything
         s->is_stale = s->is_stale || result != PACKAGER_BROKEN || s->source.failure != PACKAGER_OK;
     }
-    if (result != PACKAGER_OK) return result;
+    if (result < 0 || !s->written_count) return result;
 
     size_t start = box_at(s, MKBETAG('m','o','o','f'));
     if (start + 16 > s->written_count) return fail(s, PACKAGER_BROKEN, "the writer gave nothing");
@@ -395,5 +404,5 @@ packager_result packager_piece(packager_session *s, int piece, bool alone, packa
     *bytes = (packager_bytes){s->written, s->written_count - start};
     s->written = NULL;
     s->written_count = s->written_room = 0;
-    return PACKAGER_OK;
+    return result;
 }

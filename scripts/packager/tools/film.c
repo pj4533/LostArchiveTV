@@ -59,13 +59,13 @@ int main(int argc, char **argv) {
     if (!list) { perror(path); return 1; }
     double longest = 0;
     for (int i = 0; i < d.pieces; i++) longest = fmax(longest, packager_piece_start(s, i + 1) - packager_piece_start(s, i));
-    fprintf(list, "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:%d\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MAP:URI=\"init.mp4\"\n", (int)ceil(longest));
+    fprintf(list, "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-TARGETDURATION:%d\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MAP:URI=\"init.mp4\"\n", (int)ceil(longest));
     if (folder && getenv("ALONE")) {        // every piece as after a jump, too
         for (int i = d.pieces - 1; i >= 0; i--) {
             packager_piece_facts facts;
             char name[40];
             snprintf(name, sizeof name, "alone%d.m4s", i);
-            if (packager_piece(s, i, true, &bytes, &facts) == PACKAGER_OK) save(folder, name, bytes.data, bytes.count);
+            if (packager_piece(s, i, true, &bytes, &facts) >= PACKAGER_OK) save(folder, name, bytes.data, bytes.count);
             free(bytes.data);
         }
     }
@@ -82,9 +82,10 @@ int main(int argc, char **argv) {
                    (now() - at) * 1000, (f.bytes - before) / 1000, f.jumps - jumps, result < 0 ? packager_message(s) : "");
         char name[40];
         snprintf(name, sizeof name, step < 0 ? "alone%d.m4s" : "%d.m4s", i);
-        if (folder && result == PACKAGER_OK) save(folder, name, bytes.data, bytes.count);
-        if (step >= 0 && result == PACKAGER_OK)
-            fprintf(list, "#EXTINF:%.6f,\n%d.m4s\n", packager_piece_start(s, i + 1) - packager_piece_start(s, i), i);
+        if (folder && result >= PACKAGER_OK) save(folder, name, bytes.data, bytes.count);
+        // Behind the end the pieces are empty, as a list has them that was written before the end was known
+        if (step >= 0 && result >= PACKAGER_OK)
+            fprintf(list, "#EXTINF:%.6f,\n%d.m4s\n", fmax(1, packager_piece_start(s, i + 1) - packager_piece_start(s, i)), i);
         free(bytes.data);
     }
     fprintf(list, "#EXT-X-ENDLIST\n");

@@ -132,7 +132,7 @@ static void one_round(struct film whole, uint64_t seed, int64_t counts[8]) {
             if (any() % 5 == 0) { pipe.reads = 0; pipe.fails_at = 1 + below(20); }
             result = packager_piece(session, piece, any() % 2, &bytes, &facts);
             wants(result != PACKAGER_OK || (bytes.data && bytes.count > 16 && facts.pictures + facts.sounds > 0), "OK without a piece", seed);
-            wants(result == PACKAGER_OK || !bytes.data, "a piece without OK", seed);
+            wants(result >= PACKAGER_OK || !bytes.data, "a piece without OK", seed);
             wants(isfinite(facts.from) && isfinite(facts.to), "times make no sense", seed);
             counts[result == PACKAGER_OK ? 6 : 7]++;
             free(bytes.data);

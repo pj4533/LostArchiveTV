@@ -103,7 +103,8 @@ packager_result packager_open(const packager_source *source, const packager_opti
 void packager_close(packager_session *session);
 
 packager_description packager_describe(const packager_session *session);
-/// The time at which a piece begins. The number of pieces gives the end of the film.
+/// The time at which a piece begins. The number of pieces gives the end of the film, which can come to lie before the
+/// last pieces when it is found.
 double packager_piece_start(const packager_session *session, int piece);
 
 /// `ftyp` and `moov`. Always the same bytes for a session.
@@ -113,6 +114,7 @@ packager_result packager_header(packager_session *session, packager_bytes *heade
 /// - Parameter alone: the piece must be playable without the one before it. Where a piece begins between two
 ///   keyframes, it then also has the pictures from the keyframe on, for decoding, in the moment before its beginning.
 ///   Give these to a player that jumps, and only then: they are larger.
+/// - Returns: PACKAGER_END behind the end of the film. With `alone` there can be bytes then: the last picture, silent.
 packager_result packager_piece(packager_session *session, int piece, bool alone, packager_bytes *bytes,
                                packager_piece_facts *facts);
 
