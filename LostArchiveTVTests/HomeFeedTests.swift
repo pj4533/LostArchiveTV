@@ -84,6 +84,12 @@ struct PagerPhysicsTests {
     }
 
     @Test
+    func onlyADragThatMovesThePage_holdsTheOrderOfTheVideos() {
+        #expect(PagerDrag.holdsPage(.moving(start: 0, origin: 8)))
+        #expect(!PagerDrag.holdsPage(.ignored) && !PagerDrag.holdsPage(nil))
+    }
+
+    @Test
     func pageFollowsTheFinger_andGivesOnlyALittleAtTheEnds() {
         #expect(PagerPhysics.limited(4.6, lowest: 4, highest: 6) == 4.6)
         #expect(PagerPhysics.limited(3.9, lowest: 4, highest: 6) == 3.975)
