@@ -60,6 +60,17 @@ extension SlotReadiness {
     }
 }
 
+extension SlotReadiness {
+    /// Whether an opened item can show a picture. AVPlayer reports no error when it cannot: the item becomes ready
+    /// and its clock runs, over a black screen. Nil while the tracks are unknown.
+    static func hasPicture(_ item: AVPlayerItem) -> Bool? {
+        guard item.status == .readyToPlay else { return nil }
+        let tracks = item.tracks.compactMap(\.assetTrack)
+        guard !tracks.isEmpty else { return nil }
+        return tracks.contains { $0.mediaType == .video && $0.isDecodable }
+    }
+}
+
 extension SlotReadiness.Snapshot {
     /// For the log: what readiness was based on.
     var summary: String {

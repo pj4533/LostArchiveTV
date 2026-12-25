@@ -24,7 +24,19 @@ actor QueueTestClips {
         return try await task.value
     }
 
-    private static func write(seconds: Double, hasSound: Bool) async throws -> URL {
+    /// Opens and runs like any other video, but nothing can decode its picture. Archive.org has such files, for
+    /// example HEVC marked as `hev1`.
+    func clipWithUnknownPicture(seconds: Double) async throws -> URL {
+        var file = try Data(contentsOf: try await clip(seconds: seconds))
+        while let name = file.range(of: Data("avc1".utf8), options: .backwards) { file.replaceSubrange(name, with: Data("zzz1".utf8)) }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("unknown-\(UUID().uuidString).mp4")
+        try file.write(to: url)
+        return url
+    }
+
+    func soundOnly(seconds: Double) async throws -> URL { try await Self.write(seconds: seconds, hasSound: true, hasPicture: false) }
+
+    private static func write(seconds: Double, hasSound: Bool, hasPicture: Bool = true) async throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("clip-\(seconds)-\(UUID().uuidString).mp4")
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         writer.shouldOptimizeForNetworkUse = true
@@ -36,7 +48,7 @@ actor QueueTestClips {
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
             kCVPixelBufferWidthKey as String: 160, kCVPixelBufferHeightKey as String: 120,
         ])
-        writer.add(input)
+        if hasPicture { writer.add(input) }
         let sound = AVAssetWriterInput(mediaType: .audio, outputSettings: [
             AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 22050, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 32000,
         ])
@@ -44,6 +56,11 @@ actor QueueTestClips {
         guard writer.startWriting() else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
         writer.startSession(atSourceTime: .zero)
         for frame in 0..<Int(seconds * 10) {
+            if !hasPicture {
+                while !sound.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
+                sound.append(try silence(from: frame * 2205))
+                continue
+            }
             while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
             var buffer: CVPixelBuffer?
             guard let pool = adaptor.pixelBufferPool else { throw CocoaError(.fileWriteUnknown) }
@@ -64,7 +81,7 @@ actor QueueTestClips {
                 sound.append(try silence(from: frame * 2205))
             }
         }
-        input.markAsFinished()
+        if hasPicture { input.markAsFinished() }
         if hasSound { sound.markAsFinished() }
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? CocoaError(.fileWriteUnknown) }

@@ -27,6 +27,8 @@ final class PlayerItemObserver {
     private var start: Double
     private var isReading = false
     private var needsAnotherRead = false
+    /// The tracks do not change, so one look is enough.
+    private var hasPicture: Bool?
     /// Snapshots from before the last jump of the playhead say nothing about where it is now.
     private var generation = 0
 
@@ -81,13 +83,15 @@ final class PlayerItemObserver {
         }
         isReading = true
         needsAnotherRead = false
-        readQueue.async { [weak self, item, start, generation] in
-            let event: Event = item.status == .failed
-                ? .failed(PlaybackFailure(item.error)) : .changed(SlotReadiness.Snapshot(item: item, start: start))
+        readQueue.async { [weak self, item, start, generation, known = hasPicture] in
+            let hasPicture = known ?? SlotReadiness.hasPicture(item)
+            let event: Event = item.status == .failed ? .failed(PlaybackFailure(item.error))
+                : hasPicture == false ? .failed(.noPicture) : .changed(SlotReadiness.Snapshot(item: item, start: start))
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, self.generation == generation else { return }
                     self.isReading = false
+                    self.hasPicture = hasPicture
                     self.send(event)
                     if self.needsAnotherRead { self.report() }
                 }

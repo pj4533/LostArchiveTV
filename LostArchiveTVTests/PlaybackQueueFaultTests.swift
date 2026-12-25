@@ -223,6 +223,36 @@ struct PlaybackQueueFaultTests {
         queue.endSession()
     }
 
+    /// AVPlayer calls such a video ready and runs its clock over a black screen.
+    @Test(arguments: [true, false])
+    func videoWithoutAPicture_isNeverReady_andItsFileIsOpenedOnce(hasUnknownPicture: Bool) async throws {
+        let bad = hasUnknownPicture ? try await QueueTestClips.shared.clipWithUnknownPicture(seconds: 30)
+            : try await QueueTestClips.shared.soundOnly(seconds: 30)
+        let server = try await TestVideoServer.start(serving: bad)
+        defer { server.stop() }
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30),
+                              ["black": .direct(try server.url("ok"), fallback: try server.url("other"))])
+        let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "black"] + (0..<9).map { "b\($0)" }) }), library)
+        queue.start()
+        await eventually("noticed") { queue.next?.isUnavailable == true }
+        #expect(queue.next?.state == .unavailable(.noPicture))
+        #expect(server.behavioursSeen == ["ok"], "the same file from another address is no better")
+        #expect(await library.lookupCount("black") == 1)
+        queue.endSession()
+    }
+
+    @Test
+    func videoWithoutAPicture_playsFromAnotherCopy() async throws {
+        let good = try await QueueTestClips.shared.clip(seconds: 30)
+        let bad = try await QueueTestClips.shared.clipWithUnknownPicture(seconds: 30)
+        let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "black"] + (0..<9).map { "b\($0)" }) }),
+                              Library(good: good, ["black": .plays([bad, good])]))
+        queue.start()
+        await eventually("ready") { queue.next?.isReady == true }
+        #expect(queue.next?.video?.videoURL == good)
+        queue.endSession()
+    }
+
     @Test
     func unplayableVideoOnScreen_isReplacedAtHome() async throws {
         let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), ["v1": .fails(.itemUnavailable), "v2": .never])

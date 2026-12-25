@@ -121,13 +121,13 @@ extension PlaybackQueue {
     /// Every source has failed once.
     private func endRound(_ slot: QueueSlot) {
         let failures = Array(slot.failures.values)
-        let isMissing = failures.allSatisfy { $0 == .fileMissing || $0 == .itemUnavailable }
+        let isCertain = failures.allSatisfy(\.isCertain)
         let isBroken = failures.allSatisfy { failure in
             if case .unknown = failure { return true } else { return failure.recovery == .skip }
         }
-        // A missing file is certain, because the lookup was fresh. Other faults could still be the server's,
-        // so they count only when a whole second round confirms them.
-        if isMissing || (isBroken && slot.round >= 1) {
+        // A missing file is certain, because the lookup was fresh. So is a picture that iOS cannot show. Other faults
+        // could still be the server's, so they count only when a whole second round confirms them.
+        if isCertain || (isBroken && slot.round >= 1) {
             return giveUp(slot, failures.first { $0.recovery == .skip } ?? failures.first ?? .unknown("none"))
         }
         slot.round += 1
@@ -308,7 +308,11 @@ extension PlaybackQueue {
         } else {
             let isFirstInRound = slot.failures.isEmpty
             if let source = slot.source { slot.failures[source.playURL] = failure }
-            if isFirstInRound {
+            if failure == .noPicture {
+                // It is the file, wherever it comes from. Only another copy can be better.
+                for other in slot.sources where other.file.name == slot.source?.file.name { slot.failures[other.playURL] = failure }
+                useNextSource(slot)
+            } else if isFirstInRound {
                 // Look the addresses up again before moving on: the item may have moved to another server
                 slot.state = .waiting
                 slot.retryAt = now

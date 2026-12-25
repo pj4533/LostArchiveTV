@@ -15,6 +15,8 @@ enum PlaybackFailure: Error, Equatable {
     /// The server has no such file.
     case fileMissing
     case undecodable
+    /// The file opens, but holds no picture that iOS can show: an unknown kind of video, or only sound.
+    case noPicture
     /// Metadata or the first video data did not arrive in time.
     case timedOut
     case offline
@@ -26,8 +28,16 @@ enum PlaybackFailure: Error, Equatable {
     /// Network trouble can pass, so it is worth retrying. Anything else will fail again.
     var recovery: Recovery {
         switch self {
-        case .itemUnavailable, .noPlayableFile, .fileMissing, .undecodable: return .skip
+        case .itemUnavailable, .noPlayableFile, .fileMissing, .undecodable, .noPicture: return .skip
         case .timedOut, .offline, .server, .unknown: return .retry
+        }
+    }
+
+    /// Trying the same file again cannot give another answer. Other lasting faults could still be the server's.
+    var isCertain: Bool {
+        switch self {
+        case .itemUnavailable, .fileMissing, .noPicture: return true
+        default: return false
         }
     }
 
