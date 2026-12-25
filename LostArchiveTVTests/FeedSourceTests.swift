@@ -224,6 +224,30 @@ struct RandomFeedSourceTests {
         queue.endSession()
     }
 
+    /// The feed is planned as a, b, c, a, b, c. When the first "a" loads late, ready videos going first used to put
+    /// both "a" next to each other.
+    @Test
+    func smallPreset_whoseFirstVideoLoadsLate_staysMixed() async throws {
+        let source = RandomFeedSource(retryDelay: 0.05) { count, _, _ in
+            await identifiers((0..<count).map { ["a", "b", "c"][$0 % 3] })
+        }
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30))
+        let queue = PlaybackQueue(source: source, configuration: .quick, connectivity: AsyncStream { $0.yield(NetworkConditions()) }) {
+            let isFirst = await library.lookupCount("a") == 0
+            let video = try await library.resolve($0)
+            if isFirst, $0.identifier.identifier == "a" { try await Task.sleep(for: .milliseconds(400)) }
+            return video
+        }
+        queue.start()
+        await eventually("started without the late one") { queue.current != nil }
+        #expect(queue.current?.identifier != "a")
+        await eventually("all loaded") { queue.readyAhead(3) && !queue.ahead.contains { $0.isSlow } }
+        try await Task.sleep(for: .milliseconds(600))
+        let order = queue.allSlots.prefix(5).map(\.identifier)
+        #expect(zip(order, order.dropFirst()).allSatisfy { $0 != $1 }, "\(order)")
+        queue.endSession()
+    }
+
     @Test
     func realDatabase_givesDistinctVideos_quickly() async throws {
         let service = ArchiveService()

@@ -67,8 +67,20 @@ extension PlaybackQueue {
         let upcoming = Array(ahead.drop(while: \.isVisited))
         let next = upcoming.first.flatMap { $0.isReady ? $0 : nil }
         let ready = upcoming.filter { $0.isReady && $0 !== next }.sorted { $0.number < $1.number }
-        let sorted = (next.map { [$0] } ?? []) + ready + upcoming.filter { !$0.isReady }
+        let before = ahead.count > upcoming.count ? ahead[ahead.count - upcoming.count - 1] : current
+        let sorted = separatingRepeats((next.map { [$0] } ?? []) + ready + upcoming.filter { !$0.isReady }, after: before)
         if !zip(upcoming, sorted).allSatisfy({ $0 === $1 }) { ahead = ahead.prefix(while: \.isVisited) + sorted }
+    }
+
+    /// A small preset has the same video in the queue more than once. Sorting must not put the two next to each other
+    /// while there is another one to go between them.
+    private func separatingRepeats(_ slots: [QueueSlot], after before: QueueSlot?) -> [QueueSlot] {
+        var rest = slots, result: [QueueSlot] = []
+        while !rest.isEmpty {
+            let last = (result.last ?? before)?.identifier
+            result.append(rest.remove(at: rest.firstIndex { $0.identifier != last } ?? 0))
+        }
+        return result
     }
 
     /// A list starts at once with its entry. An unordered feed starts with the first video that is ready.
