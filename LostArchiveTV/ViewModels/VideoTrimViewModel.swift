@@ -84,13 +84,17 @@ class VideoTrimViewModel: ObservableObject {
         connectTimeline()
     }
     
-    /// A minute from the place where the user was, or what is left of the video.
+    /// A minute from the place where the user was, or what is left of the video. Near the end that is moved back,
+    /// so that there is something to choose from.
     static func initialSelection(at time: CMTime, duration: CMTime) -> (start: CMTime, end: CMTime) {
         let total = duration.seconds.isFinite ? max(0, duration.seconds) : 0
-        let start = time.seconds.isFinite ? min(max(0, time.seconds), total) : 0
+        let latest = max(0, total - shortestSelection)
+        let start = time.seconds.isFinite ? min(max(0, time.seconds), latest) : 0
         return (CMTime(seconds: start, preferredTimescale: 600),
                 CMTime(seconds: min(total, start + 60), preferredTimescale: 600))
     }
+    
+    private static let shortestSelection = 10.0
     
     private func connectTimeline() {
         timelineManager.onUpdateStartTime = { [weak self] in self?.startTrimTime = $0 }

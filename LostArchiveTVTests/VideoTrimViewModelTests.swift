@@ -24,6 +24,31 @@ struct VideoTrimViewModelTests {
     
     private func time(_ seconds: Double) -> CMTime { CMTime(seconds: seconds, preferredTimescale: 600) }
     
+    // MARK: - #160
+    
+    @Test(arguments: [
+        (0.0, 600.0, 0.0, 60.0), (100, 600, 100, 160), (570, 600, 570, 600), // As much as there is
+        (595, 600, 590, 600), (600, 600, 590, 600), (900, 600, 590, 600), // Near or behind the end
+        (4, 5, 0, 5), (.nan, 600, 0, 60), (5, .nan, 0, 0), (5, .infinity, 0, 0),
+    ])
+    func selection_isAlwaysUsable(position: Double, duration: Double, start: Double, end: Double) {
+        let selection = VideoTrimViewModel.initialSelection(
+            at: CMTime(seconds: position, preferredTimescale: 600), duration: CMTime(seconds: duration, preferredTimescale: 600)
+        )
+        #expect(abs(selection.start.seconds - start) < 0.01 && abs(selection.end.seconds - end) < 0.01)
+    }
+    
+    @Test
+    func timelineNearTheEnd_leavesRoomToMakeTheClipLonger() {
+        let trim = VideoTrimViewModel(assetURL: URL(fileURLWithPath: "/none.mp4"), currentPlaybackTime: time(599), duration: time(600))
+        let window = trim.calculateVisibleTimeWindow()
+        #expect(window == (575, 600))
+        trim.startLeftHandleDrag(position: 0)
+        trim.updateLeftHandleDrag(currentPosition: 0, timelineWidth: 300)
+        trim.endLeftHandleDrag()
+        #expect(trim.startTrimTime.seconds == 575 && trim.currentTime.seconds == 575)
+    }
+    
     // MARK: - #193
     
     @Test

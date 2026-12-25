@@ -39,7 +39,8 @@ class TimelineManager {
         
         // Calculate the initial visible window once during initialization
         let selectionDuration = endTrimTime.seconds - startTrimTime.seconds
-        let paddingAmount = selectionDuration * 0.2
+        // A short selection needs more room, so that it can still be made longer
+        let paddingAmount = selectionDuration < 30 ? 15 : selectionDuration * 0.2
         let visibleStart = max(0, startTrimTime.seconds - paddingAmount)
         let visibleEnd = min(assetDuration.seconds, endTrimTime.seconds + paddingAmount)
         self.initialVisibleWindow = (visibleStart, visibleEnd)
