@@ -33,6 +33,7 @@ class ListFeedViewModel: QueueFeedViewModel {
                    queue: PlaybackQueue(source: source, configuration: configuration, connectivity: connectivity,
                                         resolve: { try await rows.resolve($0) }))
         rows.conditions = { [weak queue = feedQueue] in queue?.network ?? NetworkConditions(isSatisfied: false) }
+        feedQueue.prepared = { [weak rows] in rows?.take($0) }
         rows.place = { [weak source] in source?.index(of: $0) }
         feedQueue.$health
             .filter { $0 == .offline }

@@ -148,6 +148,9 @@ final class PlaybackQueue: ObservableObject {
     /// The queue unmutes, positions and starts the player itself.
     var onCurrentPlayer: ((QueueSlot, AVPlayer) -> Void)?
 
+    /// A video that somebody has prepared already, so that it needs no lookup.
+    var prepared: ((FeedDescriptor) -> ResolvedVideo?)?
+
     // MARK: - State
 
     let source: FeedSource
@@ -394,7 +397,8 @@ final class PlaybackQueue: ObservableObject {
         guard let slot = current, let player = slot.player, slot.isPositioned, wantsPlayback, !isPaused else { return }
         player.isMuted = false
         guard player.rate == 0 || player.timeControlStatus == .waitingToPlayAtSpecifiedRate else { return }
-        if slot.isReady {
+        // A primed one has its first seconds, even though this player has not said so yet
+        if slot.isReady || (slot.isPrimed && player.currentItem?.status == .readyToPlay) {
             // `play()` would wait until the player expects to get through the whole video without a pause. On a slow
             // server that takes seconds, with seconds of video already loaded.
             player.playImmediately(atRate: 1)

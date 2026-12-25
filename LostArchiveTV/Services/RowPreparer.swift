@@ -22,7 +22,8 @@ final class RowPreparer {
         // What the result depends on
         let conditions: NetworkConditions
         let startsAtBeginning: Bool
-        var isOpen = false
+        /// Set once the file is open.
+        var opened: ResolvedVideo?
         var primer: AssetPrimer?
         var primed: PrimedStart?
     }
@@ -101,6 +102,22 @@ final class RowPreparer {
 
     // MARK: - Use
 
+    /// The video of a row that is open already, without a wait. Everything between a tap and the picture counts.
+    func take(_ descriptor: FeedDescriptor) -> ResolvedVideo? {
+        let name = descriptor.identifier.identifier
+        guard !descriptor.isRetry, let entry = entries[name], isValid(entry), var prepared = entry.opened,
+              fits(prepared, descriptor) else { return nil }
+        entries[name] = nil
+        entry.primer?.stop()
+        prepared.primed = entry.primed
+        return prepared
+    }
+
+    private func fits(_ prepared: ResolvedVideo, _ descriptor: FeedDescriptor) -> Bool {
+        let name = prepared.video.mp4File.name
+        return descriptor.chosenFile.map { $0 == name } ?? !descriptor.avoidedFiles.contains(name)
+    }
+
     /// The prepared video when there is one that fits. Otherwise looks it up now.
     func resolve(_ descriptor: FeedDescriptor) async throws -> ResolvedVideo {
         // Taken out for good: an asset serves one slot
@@ -108,9 +125,8 @@ final class RowPreparer {
         // The player of the slot goes on with whatever has arrived
         entry?.primer?.stop()
         if let entry, !descriptor.isRetry, isValid(entry), var prepared = try? await entry.lookup.value {
-            let name = prepared.video.mp4File.name
             prepared.primed = entry.primed
-            if descriptor.chosenFile.map({ $0 == name }) ?? !descriptor.avoidedFiles.contains(name) { return prepared }
+            if fits(prepared, descriptor) { return prepared }
         }
         try Task.checkCancellation()
         return try await lookUp(descriptor)
@@ -149,8 +165,8 @@ final class RowPreparer {
         entries[name] = entry
         busy.insert(entry.id)
         Task { [weak self] in
-            if let video = try? await lookup.value.video, (try? await video.asset.load(.tracks, .duration)) != nil {
-                await self?.prime(video, name, entry.id)
+            if let resolved = try? await lookup.value, (try? await resolved.video.asset.load(.tracks, .duration)) != nil {
+                await self?.prime(resolved, name, entry.id)
             }
             self?.finish(name, entry.id)
         }
@@ -161,12 +177,12 @@ final class RowPreparer {
     }
 
     /// The nearest rows get their first seconds too.
-    private func prime(_ video: CachedVideo, _ name: String, _ id: UUID) async {
+    private func prime(_ resolved: ResolvedVideo, _ name: String, _ id: UUID) async {
         guard entries[name]?.id == id else { return }
-        entries[name]?.isOpen = true
+        entries[name]?.opened = resolved
         guard !isSuspended, visible.contains(where: { $0.identifier == name }),
               entries.values.filter({ $0.primer != nil }).count < Self.primedLimit else { return }
-        let primer = AssetPrimer(video)
+        let primer = AssetPrimer(resolved.video)
         entries[name]?.primer = primer
         let primed = await primer.run()
         guard entries[name]?.id == id else { return }
@@ -180,7 +196,7 @@ final class RowPreparer {
     /// Done, or out of time. A row that is open may go on, but the next one no longer waits for it.
     private func finish(_ name: String, _ id: UUID) {
         guard busy.remove(id) != nil else { return }
-        if entries[name]?.id == id, entries[name]?.isOpen != true {
+        if entries[name]?.id == id, entries[name]?.opened == nil {
             failed.insert(name)
             drop(name, id)
         }

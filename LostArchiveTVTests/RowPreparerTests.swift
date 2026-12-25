@@ -173,6 +173,7 @@ struct RowPreparerTests {
         await eventually("primed") { model.rows.primedRows == ["a", "b", "c"] && model.rows.isIdle }
         server.isCutOff = true
         model.play(at: 1)
+        #expect(model.feedQueue.current?.player != nil, "no wait for a lookup")
         await eventually("plays at once", within: 0.5) { model.feedQueue.current?.isReady == true && model.feedQueue.isPlayingCurrent }
         await eventually("so do its neighbours", within: 1) { model.feedQueue.next?.isReady == true && model.feedQueue.previous?.isReady == true }
         #expect(model.feedQueue.allSlots.filter { ["a", "b", "c"].contains($0.identifier) && $0.descriptor.position?.lap == 0 }

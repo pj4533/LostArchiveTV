@@ -17,7 +17,10 @@ extension PlaybackQueue {
 
     func startLoading(_ slot: QueueSlot, mayCreatePlayer: Bool = true) {
         switch slot.state {
-        case .idle where slot.video == nil: lookUp(slot)
+        case .idle where slot.video == nil:
+            lookUp(slot)
+            // It was prepared, and there was nothing to wait for
+            if slot.state == .idle, mayCreatePlayer { createPlayer(slot) }
         case .idle where mayCreatePlayer: createPlayer(slot)
         case .waiting where now >= slot.retryAt: lookUp(slot)
         default: break
@@ -89,6 +92,7 @@ extension PlaybackQueue {
         slot.descriptor.avoidedFiles = Set(allSlots.compactMap {
             $0 !== slot && $0.identifier == slot.identifier ? $0.descriptor.chosenFile : nil
         })
+        if let ready = prepared?(slot.descriptor) { return lookupSucceeded(slot, ready) }
         slot.resolveTask = Task { [weak self, weak slot, resolve, descriptor = slot.descriptor, number = slot.loadNumber] in
             let result: Result<ResolvedVideo, Error>
             do { result = .success(try await resolve(descriptor)) } catch { result = .failure(error) }
@@ -229,7 +233,10 @@ extension PlaybackQueue {
         slot.observer = PlayerItemObserver(item: item, start: slot.startTime, handler: handler(for: slot, item))
         // Seek before anything is loaded, so that no data is wasted on the beginning of the file
         if slot.startTime > 0 { seek(slot) }
-        if slot === current { announceCurrentPlayer() }
+        guard slot === current else { return }
+        announceCurrentPlayer()
+        // Somebody has just tapped on it. It takes a moment, and even less without five others beside it.
+        if lastMove == 0, slot.isPrimed { flickHold = now + 0.5 }
     }
 
     func handler(for slot: QueueSlot, _ item: AVPlayerItem) -> @MainActor (PlayerItemObserver.Event) -> Void {
@@ -385,6 +392,7 @@ extension PlaybackQueue {
                                           "host": slot.source?.playURL.host ?? ""])
         slot.state = .ready
         slot.isPrimed = false
+        if slot === current, lastMove == 0 { flickHold = nil }
         loadSucceeded(slot)
     }
 
