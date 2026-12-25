@@ -38,7 +38,8 @@ struct QueuePagerView<Page: View>: View {
             let stride = geometry.size.height + geometry.safeAreaInsets.top + geometry.safeAreaInsets.bottom
             ZStack {
                 ForEach(queue.deck.pages) { item in
-                    let isCurrent = item.place == queue.deck.place
+                    // No page is current until the feed has started
+                    let isCurrent = item.slot === queue.current
                     page(item.slot, isCurrent)
                         .accessibilityElement(children: isCurrent ? .contain : .ignore)
                         .accessibilityHidden(!isCurrent)

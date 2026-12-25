@@ -28,6 +28,23 @@ struct PlaybackQueueMovementTests {
         queue.endSession()
     }
 
+    /// A player prepares its first picture only while it is in a view.
+    @Test
+    func firstVideos_havePagesBeforeTheFeedStarts_andKeepThem() async throws {
+        let queue = makeQueue(countingSource(), Library(good: try await QueueTestClips.shared.clip(seconds: 30)))
+        var before: PlaybackQueue.Deck?
+        let watch = queue.$deck.sink { if queue.current == nil, !$0.pages.isEmpty { before = $0 } }
+        queue.start()
+        await eventually("started") { queue.current != nil }
+        watch.cancel()
+        let first = try #require(before)
+        #expect(first.pages.count == 3)
+        #expect(first.pages.first?.slot === queue.current && first.pages.first?.place == queue.deck.place)
+        #expect(queue.deck.pages.first?.slot === queue.current)
+        queue.endSession()
+        #expect(queue.deck.pages.isEmpty)
+    }
+
     @Test
     func tenSwipes_refillEachTime_withoutRepeats() async throws {
         let queue = makeQueue(countingSource(), Library(good: try await QueueTestClips.shared.clip(seconds: 30)))

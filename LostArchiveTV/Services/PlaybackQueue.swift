@@ -531,11 +531,10 @@ final class PlaybackQueue: ObservableObject {
 
     /// As many pages on each side as videos are kept loaded. A player decodes its first picture only once it is part
     /// of a page. With fewer pages the sound started on time, but the picture of every tenth video came up to two
-    /// seconds later.
+    /// seconds later. For the same reason the first videos of a feed get their pages before one of them is current.
     private func pages() -> [Deck.Page] {
-        guard let current else { return [] }
         let before = behind.suffix(configuration.lookahead)
-        return (before + [current] + ahead.prefix(configuration.lookahead)).enumerated().map { index, slot in
+        return (before + (current.map { [$0] } ?? []) + ahead.prefix(configuration.lookahead)).enumerated().map { index, slot in
             Deck.Page(slot: slot, place: place - before.count + index)
         }
     }

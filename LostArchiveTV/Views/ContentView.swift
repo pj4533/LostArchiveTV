@@ -105,16 +105,20 @@ struct ContentView: View {
             // Black background
             Color.black.ignoresSafeArea()
             
-            // Main content
-            if videoPlayerViewModel.isInitializing, videoPlayerViewModel.errorMessage == nil {
-                // Show the simplified loading screen during initialization
+            // Under the loading screen from the start: a player prepares its first picture only while it is in a view
+            SwipeableVideoView(viewModel: videoPlayerViewModel)
+                .allowsHitTesting(!isStarting)
+                .accessibilityHidden(isStarting)
+
+            if isStarting {
+                Color.black.ignoresSafeArea()
                 LoadingView()
-            } else {
-                // Use the swipeable video container once initialization is complete
-                SwipeableVideoView(viewModel: videoPlayerViewModel)
             }
         }
     }
+
+    /// No video has been on screen yet.
+    private var isStarting: Bool { videoPlayerViewModel.isInitializing && videoPlayerViewModel.errorMessage == nil }
 }
 
 #Preview {
