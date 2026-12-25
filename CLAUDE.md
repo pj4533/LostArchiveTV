@@ -46,9 +46,9 @@ xcodebuild -scheme LostArchiveTV -destination 'platform=iOS Simulator,name=iPhon
 ### Key Architectural Patterns
 - **MVVM Architecture**: Views, ViewModels (with @MainActor), and Services
 - **Base Classes**: BaseVideoViewModel and BaseFeedViewModel for shared functionality
-- **Protocol-Based Design**: VideoProvider, VideoControlProvider, FeedItem protocols
+- **Protocol-Based Design**: FeedSource, VideoControlProvider, FeedItem protocols
 - **Service Layer**: Centralized services for player, cache, and API management
-- **Dependency Injection**: SharedViewModelProvider for view model management
+- **Dependency Injection**: `PlaybackQueue` takes its feed source, resolver, configuration and connectivity stream
 
 ### Important Files
 - `LostArchiveTVApp.swift` - App entry point
@@ -59,12 +59,11 @@ xcodebuild -scheme LostArchiveTV -destination 'platform=iOS Simulator,name=iPhon
 ## Key Services and Components
 
 ### Video Management
-- **VideoTransitionManager**: Handles bidirectional swiping and history
-- **VideoCacheService**: Priority-based video preloading system
-- **VideoCacheManager**: Tracks cache status and manages preloaded videos
-- **VideoLoadingService**: Coordinates API loading and caching
-- **PlayerManager**: Centralized AVPlayer lifecycle management
-- **VideoPlaybackManager**: Facade for player operations
+- **PlaybackQueue**: One per feed. Owns the videos, their players, preloading, history and recovery
+- **FeedSource**: Supplies the entries of a feed (RandomFeedSource for Home, ListFeedSource for lists)
+- **VideoResolver**: Turns an identifier into a playable video
+- **PreloadingIndicatorManager**: Colours the screen edge from the queue on screen
+- **VideoPlaybackManager**: Playback controls and clock for the player on screen
 
 ### Data and Search
 - **ArchiveService**: Interface to Archive.org API
@@ -118,10 +117,10 @@ xcodebuild -scheme LostArchiveTV -destination 'platform=iOS Simulator,name=iPhon
 - **docs/convert_to_combine.md** - Guide for converting to Combine framework
 
 ### Core Feature Documentation
-- **docs/preloading_and_cacheing.md** - Comprehensive video caching and preloading architecture
-- **docs/avurlasset_preloading_management.md** - AVURLAsset preloading implementation details
-- **docs/app_launch_video_loading.md** - App launch video loading sequence and patterns
-- **docs/how_to_implement_buffering_indicator.md** - Buffering indicator UI implementation guide
+- **docs/preloading_and_cacheing.md** - The playback queue: preloading, retries and recovery
+- **docs/avurlasset_preloading_management.md** - (historic) AVURLAsset preloading implementation details
+- **docs/app_launch_video_loading.md** - (historic) App launch video loading sequence and patterns
+- **docs/how_to_implement_buffering_indicator.md** - (historic) Buffering indicator UI implementation guide
 - **docs/double_speed_playback.md** - Playback speed control implementation
 - **docs/updated_trimming_details_051020205.md** - Video trimming functionality and UI details
 

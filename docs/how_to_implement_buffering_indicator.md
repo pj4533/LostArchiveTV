@@ -1,3 +1,5 @@
+> **Historic.** This describes code that has been removed. See [preloading_and_cacheing.md](preloading_and_cacheing.md) for how loading works now.
+
 # How to Implement a Video Buffering Indicator
 
 This document provides a comprehensive guide for implementing a buffering indicator similar to the one used in Surf's video player. The indicator shows real-time buffering status, file information, and network activity at the bottom of the video player interface.

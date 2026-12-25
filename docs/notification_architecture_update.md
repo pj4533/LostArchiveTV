@@ -1,3 +1,5 @@
+> **Note.** The video cache, transition and buffering classes named here have been removed. See [preloading_and_cacheing.md](preloading_and_cacheing.md) for how loading works now.
+
 # Notification Architecture Review and Update Plan
 
 *Last Modified: May 14, 2025 - Phase 1 Completed*
