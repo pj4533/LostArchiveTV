@@ -158,7 +158,9 @@ class VideoTrimViewModel: ObservableObject {
         failure = nil
         isSaving = true
         do {
-            try await save(assetURL, startTrimTime, endTrimTime)
+            try await BackgroundTime.extend("Save clip") {
+                try await save(assetURL, startTrimTime, endTrimTime)
+            }
             isSaved = true
         } catch PhotoLibrary.AccessError.denied {
             failure = Failure(step: .photoAccess, message: "Allow LATV to add to your photos in Settings, then save again.")

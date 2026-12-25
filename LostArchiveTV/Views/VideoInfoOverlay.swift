@@ -82,6 +82,8 @@ struct VideoInfoOverlay: View {
         ), onDismiss: {
             // Only handle dismissal if we're not advancing to the next step
             if trimStep == .none {
+                // The trim screen deletes it too, but may never have opened
+                if let file = downloadedVideoURL { try? FileManager.default.removeItem(at: file) }
                 self.downloadedVideoURL = nil
                 Task {
                     await viewModel.resumePlayback()
@@ -101,7 +103,6 @@ struct VideoInfoOverlay: View {
                         } else {
                             // Failed download - dismiss everything
                             logger.debug("Download failed or was cancelled, dismissing workflow")
-                            self.downloadedVideoURL = nil
                             self.trimStep = .none
                         }
                     },

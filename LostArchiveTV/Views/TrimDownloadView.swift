@@ -54,12 +54,18 @@ struct TrimDownloadView<Provider: VideoControlProvider>: View {
                         .font(.subheadline)
                         .foregroundColor(.white.opacity(0.8))
                         .multilineTextAlignment(.center)
-                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal)
                 } else {
                     Text("Preparing for trim...")
                         .font(.headline)
                         .foregroundColor(.white)
+                }
+                
+                if download.errorMessage != nil {
+                    Button("Try Again") { download.retry() }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.blue)
                 }
                 
                 // Cancel button - smaller and less prominent
