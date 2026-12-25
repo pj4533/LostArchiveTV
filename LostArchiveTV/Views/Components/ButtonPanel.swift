@@ -8,6 +8,7 @@ struct ButtonPanel: View {
     @Binding var showSettings: Bool
     let identifier: String?
     let isFavorite: Bool
+    let canFavorite: Bool
     let canTrim: Bool
     let startTrimFlow: () -> Void
     
@@ -23,7 +24,8 @@ struct ButtonPanel: View {
             trimAction: startTrimFlow,
             canTrim: canTrim,
             identifier: identifier,
-            isFavorite: isFavorite
+            isFavorite: isFavorite,
+            canFavorite: canFavorite
         )
         .sheet(isPresented: $showSettings) {
             // Resume playback when the sheet is dismissed

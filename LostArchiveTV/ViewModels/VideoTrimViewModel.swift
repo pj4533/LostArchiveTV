@@ -1,38 +1,42 @@
 import Foundation
 import AVFoundation
+import Combine
 import SwiftUI
 import OSLog
-import Photos
 
-// Structure to hold player settings so we can restore them after trim mode
-struct PlayerSettings {
-    let automaticallyWaitsToMinimizeStalling: Bool
-    let preventsDisplaySleepDuringVideoPlayback: Bool
-    let actionAtItemEnd: AVPlayer.ActionAtItemEnd
-}
-
+/// Lets the user choose a part of a downloaded video and saves it to Photos.
+///
+/// It has its own player on the downloaded file. The feed keeps its player as it was, and trimming needs no network.
 @MainActor
 class VideoTrimViewModel: ObservableObject {
-    internal let logger = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "trimming")
-
-    // Use the shared player system from VideoPlaybackManager passed in from parent
-    let playbackManager: VideoPlaybackManager
-
-    // Store original player settings to restore when done
-    internal var originalPlayerSettings: PlayerSettings?
-
-    // Player accessor for view layer
-    var player: AVPlayer {
-        return playbackManager.player ?? AVPlayer()
+    /// Saves the part of the file between two times.
+    typealias Save = (_ file: URL, _ start: CMTime, _ end: CMTime) async throws -> Void
+    
+    /// What went wrong, in words for the user.
+    struct Failure {
+        enum Step { case opening, saving, photoAccess }
+        let step: Step
+        let message: String
+        
+        var title: String {
+            switch step {
+            case .opening: return "Could Not Open Video"
+            case .saving: return "Could Not Save Clip"
+            case .photoAccess: return "No Access to Photos"
+            }
+        }
     }
     
-    // Timer to update the playhead position
-    internal var playheadUpdateTimer: Timer?
+    let logger = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "trimming")
+    let player = AVPlayer()
     
-    // Asset properties
+    // Timer to update the playhead position
+    var playheadUpdateTimer: Timer?
+    
+    /// The downloaded file. Deleted by `prepareForDismissal()`.
     let assetURL: URL
-    let assetDuration: CMTime
-    let startOffsetTime: CMTime
+    /// What the player on screen said until the file is open, then what the file says.
+    @Published private(set) var assetDuration: CMTime
     
     // Trimming properties
     @Published var isPlaying = false
@@ -40,15 +44,12 @@ class VideoTrimViewModel: ObservableObject {
     @Published var currentTime: CMTime
     @Published var startTrimTime: CMTime
     @Published var endTrimTime: CMTime
-    @Published var isSaving = false
-    @Published var error: Error?
-    @Published var successMessage: String? = nil
+    @Published private(set) var isSaving = false
+    @Published private(set) var isSaved = false
+    @Published private(set) var isLoading = true
+    @Published var failure: Failure?
     
-    // Loading state
-    @Published var isLoading = false
-    @Published var downloadProgress: Double = 0.0
-    
-    // Thumbnails for timeline
+    /// Pictures of the visible part of the timeline, in equal steps. Nil where there is none yet.
     @Published var thumbnails: [UIImage?] = []
     
     // Handle dragging state 
@@ -56,82 +57,141 @@ class VideoTrimViewModel: ObservableObject {
     @Published var isDraggingRightHandle = false
     
     // Track which handle was last dragged
-    internal var lastDraggedRightHandle = false
+    var lastDraggedRightHandle = false
     
-    // Local video URL
-    internal var localVideoURL: URL?
+    var timelineManager: TimelineManager
+    var thumbnailTask: Task<Void, Never>?
+    private let playbackTime: CMTime
+    private let audioSessionManager = AudioSessionManager()
+    private let save: Save
+    private var subscriptions: Set<AnyCancellable> = []
+    private var isPrepared = false
+    private var isDismissed = false
     
-    // Managers and services
-    internal let trimManager = VideoTrimManager()
-    internal var timelineManager: TimelineManager!
-    internal let audioSessionManager = AudioSessionManager()
-    internal let exportService = VideoExportService()
-    
-    init(assetURL: URL, currentPlaybackTime: CMTime, duration: CMTime, playbackManager: VideoPlaybackManager) {
+    init(assetURL: URL, currentPlaybackTime: CMTime, duration: CMTime, save: @escaping Save = { file, start, end in
+        try await VideoExportService().exportAndSaveVideo(localFileURL: file, startTime: start, endTime: end)
+    }) {
         self.assetURL = assetURL
-        self.assetDuration = duration
-        self.startOffsetTime = currentPlaybackTime
-        self.playbackManager = playbackManager
-        
-        // Initialize logging
-        logger.debug("VideoTrimViewModel initializing with URL: \(assetURL.absoluteString)")
-        logger.debug("Asset exists: \(FileManager.default.fileExists(atPath: assetURL.path))")
-        logger.debug("Asset duration: \(duration.seconds) seconds")
-        
-        // Set initial values for trimming
-        self.currentTime = currentPlaybackTime
-        
-        // TikTok-style trimming: Start handle near beginning, but not at the edge
-        let totalDuration = CMTimeGetSeconds(duration)
-        
-        // Use current playback time for left handle position
-        let currentTimeSeconds = CMTimeGetSeconds(currentPlaybackTime)
-        let startTimeSeconds = currentTimeSeconds
-        self.startTrimTime = CMTime(seconds: startTimeSeconds, preferredTimescale: 600)
-        
-        // End handle should be 60s forward (or at end of asset)
-        let selectionDuration = min(60.0, totalDuration - startTimeSeconds)
-        let endTimeSeconds = startTimeSeconds + selectionDuration
-        self.endTrimTime = CMTime(seconds: endTimeSeconds, preferredTimescale: 600)
-        
-        logger.debug("Trim time window: \(startTimeSeconds) to \(endTimeSeconds) seconds")
-        
-        // Only configure audio session here, player initialization happens in prepareForTrimming
-        // Configure audio session for trimming
-        audioSessionManager.configureForPlayback()
-        
-        // Initialize timeline manager after properties are set
-        self.timelineManager = TimelineManager(
-            startTrimTime: startTrimTime,
-            endTrimTime: endTrimTime,
-            currentTime: currentTime,
-            assetDuration: duration
-        )
-        
-        // Setup timeline manager callbacks
-        timelineManager.onUpdateStartTime = { [weak self] newTime in
-            self?.startTrimTime = newTime
-        }
-        
-        timelineManager.onUpdateEndTime = { [weak self] newTime in
-            self?.endTrimTime = newTime
-        }
-        
-        timelineManager.onSeekToTime = { [weak self] time, fromHandleDrag in
-            self?.seekToTime(time, fromHandleDrag: fromHandleDrag)
-        }
-        
-        // Don't seek here - we'll seek after player is created in prepareForTrimming
+        self.save = save
+        playbackTime = currentPlaybackTime
+        assetDuration = duration
+        let selection = Self.initialSelection(at: currentPlaybackTime, duration: duration)
+        startTrimTime = selection.start
+        endTrimTime = selection.end
+        currentTime = selection.start
+        timelineManager = TimelineManager(startTrimTime: selection.start, endTrimTime: selection.end,
+                                          currentTime: selection.start, assetDuration: duration)
+        connectTimeline()
     }
     
-    deinit {
-        logger.debug("trim: VideoTrimViewModel deinit called - skipping auto-cleanup")
-        
-        // We must not use Task here - it can cause a race condition since deinit is synchronous
-        // but the Task might run after object is deallocated
-        
-        // We can't clean up the player here because the directPlayer property is @MainActor isolated
-        // This is why we need to explicitly call prepareForDismissal() from the UI layer
-        NotificationCenter.default.removeObserver(self)
+    /// A minute from the place where the user was, or what is left of the video. Near the end that is moved back,
+    /// so that there is something to choose from.
+    static func initialSelection(at time: CMTime, duration: CMTime) -> (start: CMTime, end: CMTime) {
+        let total = duration.seconds.isFinite ? max(0, duration.seconds) : 0
+        let latest = max(0, total - shortestSelection)
+        let start = time.seconds.isFinite ? min(max(0, time.seconds), latest) : 0
+        return (CMTime(seconds: start, preferredTimescale: 600),
+                CMTime(seconds: min(total, start + 60), preferredTimescale: 600))
     }
+    
+    private static let shortestSelection = 10.0
+    
+    private func connectTimeline() {
+        timelineManager.onUpdateStartTime = { [weak self] in self?.startTrimTime = $0 }
+        timelineManager.onUpdateEndTime = { [weak self] in self?.endTrimTime = $0 }
+        timelineManager.onSeekToTime = { [weak self] in self?.seekToTime($0, fromHandleDrag: $1) }
+    }
+    
+    // MARK: - Opening
+    
+    /// Opens the downloaded file.
+    func prepareForTrimming() async {
+        guard !isPrepared else { return }
+        isPrepared = true
+        do {
+            let asset = AVURLAsset(url: assetURL)
+            let (duration, isPlayable) = try await asset.load(.duration, .isPlayable)
+            guard isPlayable, duration.seconds.isFinite, duration.seconds > 0 else { throw CocoaError(.fileReadCorruptFile) }
+            guard !isDismissed else { return }
+            open(asset, duration: duration)
+            await player.seek(to: startTrimTime, toleranceBefore: .zero, toleranceAfter: .zero)
+        } catch {
+            guard !isDismissed else { return }
+            logger.error("Could not open the video for trimming: \(error.localizedDescription)")
+            failure = Failure(step: .opening, message: "The downloaded video cannot be opened. Close this screen and try again.")
+        }
+        isLoading = false
+    }
+    
+    private func open(_ asset: AVURLAsset, duration: CMTime) {
+        // The file knows best: a stream can promise more than there is
+        assetDuration = duration
+        let selection = Self.initialSelection(at: playbackTime, duration: duration)
+        startTrimTime = selection.start
+        endTrimTime = selection.end
+        currentTime = selection.start
+        timelineManager = TimelineManager(startTrimTime: selection.start, endTrimTime: selection.end,
+                                          currentTime: selection.start, assetDuration: duration)
+        connectTimeline()
+        
+        let item = AVPlayerItem(asset: asset)
+        player.actionAtItemEnd = .pause
+        player.replaceCurrentItem(with: item)
+        NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime, object: item)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.playFromStart() }
+            .store(in: &subscriptions)
+        // A phone call, for example
+        NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.pause() }
+            .store(in: &subscriptions)
+        player.publisher(for: \.rate)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.followPlayer() }
+            .store(in: &subscriptions)
+        generateThumbnails(from: asset)
+    }
+    
+    // MARK: - Saving
+    
+    /// Saves the selected part to Photos. `isSaved` or `failure` tell how it ended.
+    func saveTrimmedVideo() async {
+        guard !isSaving, !isLoading, !isDismissed else { return }
+        pause()
+        failure = nil
+        isSaving = true
+        do {
+            try await BackgroundTime.extend("Save clip") {
+                try await save(assetURL, startTrimTime, endTrimTime)
+            }
+            isSaved = true
+        } catch PhotoLibrary.AccessError.denied {
+            failure = Failure(step: .photoAccess, message: "Allow LATV to add to your photos in Settings, then save again.")
+        } catch {
+            logger.error("Saving the clip failed: \(error.localizedDescription)")
+            failure = Failure(step: .saving, message: "\(error.localizedDescription) Your selection is still here.")
+        }
+        isSaving = false
+    }
+    
+    // MARK: - Playing
+    
+    func configureAudio() { audioSessionManager.configureForPlayback() }
+    
+    // MARK: - Closing
+    
+    /// Call this when the screen has gone, however it was closed. Stops everything and deletes the download.
+    func prepareForDismissal() {
+        guard !isDismissed else { return }
+        isDismissed = true
+        pause()
+        thumbnailTask?.cancel()
+        subscriptions = []
+        player.replaceCurrentItem(with: nil)
+        thumbnails = []
+        try? FileManager.default.removeItem(at: assetURL)
+    }
+    
+    deinit { playheadUpdateTimer?.invalidate() }
 }

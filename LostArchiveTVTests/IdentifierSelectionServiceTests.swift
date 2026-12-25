@@ -44,4 +44,26 @@ struct IdentifierSelectionServiceTests {
         
         #expect(service.selectRandomIdentifier(from: [fallback], collections: []) == fallback)
     }
+    
+    /// Issue #142: the pools were changed by several threads at once, which lost entries or crashed.
+    @Test
+    func selection_canBeUsedFromManyThreads() {
+        let names = (0..<200).map { "I\($0)" }
+        preferences.updatePreset(.test("P", collections: [], identifiers: names.map { .test($0) }, selected: true))
+        let service = IdentifierSelectionService(defaults: storage.defaults, preferences: preferences, database: .shared)
+        let picks = PickedNames()
+        
+        DispatchQueue.concurrentPerform(iterations: names.count) { _ in
+            picks.add(service.selectRandomIdentifier(from: [], collections: [])?.identifier)
+        }
+        
+        #expect(picks.names.sorted() == names.sorted(), "every entry once")
+    }
+}
+
+private final class PickedNames: @unchecked Sendable {
+    private let lock = NSLock()
+    private(set) var names: [String] = []
+    
+    func add(_ name: String?) { lock.withLock { names += [name].compactMap { $0 } } }
 }

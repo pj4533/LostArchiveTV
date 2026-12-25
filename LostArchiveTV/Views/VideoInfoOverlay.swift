@@ -9,6 +9,7 @@ struct VideoInfoOverlay: View {
     /// The home feed has a settings button. Lists have a back button instead.
     var showsSettings = true
     
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var downloadedVideoURL: URL? = nil
     @State private var showSettings = false
     
@@ -29,6 +30,28 @@ struct VideoInfoOverlay: View {
         case none        // No trim action in progress
         case downloading // Downloading video for trimming
         case trimming    // Showing trim interface
+    }
+    
+    /// VoiceOver goes to the title of a new video. What it was on belongs to the video that has left.
+    @AccessibilityFocusState private var isTitleFocused: Bool
+    
+    private var accessibility: VideoAccessibility {
+        let queue = viewModel.feedQueue
+        return VideoAccessibility(
+            state: VideoAccessibility.state(of: slot.state, isPlaying: isCurrent && playbackManager.isPlaying,
+                                            isOffline: queue.health == .offline),
+            next: queue.canAdvance ? { viewModel.showNextVideo() } : nil,
+            previous: queue.canGoBack ? { viewModel.showPreviousVideo() } : nil
+        )
+    }
+    
+    private func focusTitle() {
+        guard UIAccessibility.isVoiceOverRunning else { return }
+        Task {
+            // The page is still moving
+            try? await Task.sleep(for: .milliseconds(400))
+            if viewModel.feedQueue.current === slot { isTitleFocused = true }
+        }
     }
     
     private var time: Double? {
@@ -55,8 +78,13 @@ struct VideoInfoOverlay: View {
                 currentTime: time,
                 duration: duration,
                 totalFiles: slot.video?.totalFiles,
-                queue: viewModel.feedQueue
+                queue: viewModel.feedQueue,
+                accessibility: accessibility,
+                isTitleFocused: $isTitleFocused
             )
+            // Read as a whole, before the buttons beside it
+            .accessibilityElement(children: .contain)
+            .accessibilitySortPriority(1)
             
             // Right-side buttons
             ButtonPanel(
@@ -65,10 +93,19 @@ struct VideoInfoOverlay: View {
                 showSettings: $showSettings,
                 identifier: slot.identifier,
                 isFavorite: viewModel.isFavorite(slot),
+                canFavorite: viewModel.canToggleFavorite(slot),
                 canTrim: slot.isReady,
                 startTrimFlow: startTrimFlow
             )
-            .padding(.trailing, showsSettings ? 0 : 8)
+            .accessibilityElement(children: .contain)
+            .padding(.trailing, showsSettings || PlayerLayout.isWide(verticalSizeClass) ? 0 : 8)
+        }
+        .onChange(of: isCurrent) { _, isCurrent in
+            if isCurrent { focusTitle() }
+        }
+        .onChange(of: slot.isUnavailable) { _, isUnavailable in
+            guard isCurrent, isUnavailable, UIAccessibility.isVoiceOverRunning else { return }
+            AccessibilityNotification.Announcement("This video is not available").post()
         }
         // Nothing else may use the player or the connection while a video is being trimmed. The two changes always
         // come in this order, however quickly the sheet is closed.
@@ -82,6 +119,8 @@ struct VideoInfoOverlay: View {
         ), onDismiss: {
             // Only handle dismissal if we're not advancing to the next step
             if trimStep == .none {
+                // The trim screen deletes it too, but may never have opened
+                if let file = downloadedVideoURL { try? FileManager.default.removeItem(at: file) }
                 self.downloadedVideoURL = nil
                 Task {
                     await viewModel.resumePlayback()
@@ -101,7 +140,6 @@ struct VideoInfoOverlay: View {
                         } else {
                             // Failed download - dismiss everything
                             logger.debug("Download failed or was cancelled, dismissing workflow")
-                            self.downloadedVideoURL = nil
                             self.trimStep = .none
                         }
                     },
@@ -110,13 +148,11 @@ struct VideoInfoOverlay: View {
             } else if trimStep == .trimming,
                       let downloadedURL = downloadedVideoURL,
                       let trimStart {
-                // Trim view - now using our new coordinator approach with pause/resume
                 ZStack {
                     VideoTrimView(
                         videoURL: downloadedURL,
                         currentTime: trimStart.time,
-                        duration: trimStart.duration,
-                        playbackManager: viewModel.playbackManager
+                        duration: trimStart.duration
                     )
                 }
             } else {

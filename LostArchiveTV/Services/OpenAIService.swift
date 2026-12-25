@@ -4,10 +4,10 @@ import OSLog
 class OpenAIService {
     private let apiKey: String
     private let embeddingModel = "text-embedding-3-large"
-    private let baseURL: URL
+    private let baseURL: URL?
     private let session: URLSession
     
-    init(apiKey: String? = nil, baseURL: URL = URL(string: "https://api.openai.com/v1/embeddings")!) {
+    init(apiKey: String? = nil, baseURL: URL? = URL(string: "https://api.openai.com/v1/embeddings")) {
         self.baseURL = baseURL
         self.apiKey = apiKey ?? EnvironmentService.shared.openAIKey
         
@@ -17,13 +17,14 @@ class OpenAIService {
     }
     
     func generateEmbedding(for text: String) async throws -> [Float] {
+        guard let baseURL else { throw NetworkError.invalidURL }
         var request = URLRequest(url: baseURL)
         request.httpMethod = "POST"
         request.addValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         request.addValue("application/json", forHTTPHeaderField: "Content-Type")
         
         // Log the URL only. Request headers carry the API key, so they are never logged.
-        Logger.network.debug("OpenAI embedding request URL: \(self.baseURL.absoluteString)")
+        Logger.network.debug("OpenAI embedding request URL: \(baseURL.absoluteString)")
         
         // Prepare body
         let requestBody: [String: Any] = [

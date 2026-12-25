@@ -8,10 +8,6 @@
 import SwiftUI
 
 struct FastForwardIndicator: View {
-    // Animation configuration
-    private let visibleDuration: Double = 2.0
-    private let fadeOutDuration: Double = 0.7
-    
     var body: some View {
         // Horizontal indicator at the top of the screen
         HStack(spacing: 6) {
@@ -37,13 +33,6 @@ struct FastForwardIndicator: View {
         )
         .padding(.top, 10) // Space from the top edge
         .transition(.opacity.animation(.easeInOut(duration: 0.3)))
-        .onAppear {
-            // Auto-hide after visibleDuration - use Task for better performance
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(visibleDuration))
-                // The opacity change will be handled by the parent view's condition
-            }
-        }
     }
 }
 

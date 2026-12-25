@@ -58,6 +58,8 @@ struct HomeFeedSettingsSection: View {
                             viewModel.selectPreset(withId: preset.id)
                         }
                     }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isButton)
                 } 
                 // Navigation link for selected preset - shows name, checkmark, and caret
                 else {
@@ -88,6 +90,8 @@ struct HomeFeedSettingsSection: View {
                     newPresetName = ""
                 }
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
             .disabled(useDefault)
         } header: {
             Text("Feed Presets")

@@ -39,7 +39,8 @@ class TimelineManager {
         
         // Calculate the initial visible window once during initialization
         let selectionDuration = endTrimTime.seconds - startTrimTime.seconds
-        let paddingAmount = selectionDuration * 0.2
+        // A short selection needs more room, so that it can still be made longer
+        let paddingAmount = selectionDuration < 30 ? 15 : selectionDuration * 0.2
         let visibleStart = max(0, startTrimTime.seconds - paddingAmount)
         let visibleEnd = min(assetDuration.seconds, endTrimTime.seconds + paddingAmount)
         self.initialVisibleWindow = (visibleStart, visibleEnd)
@@ -114,6 +115,11 @@ class TimelineManager {
         // Convert position to time
         let newStartTimeSeconds = positionToTime(position: currentPosition, timelineWidth: timelineWidth)
         
+        moveStart(to: newStartTimeSeconds)
+    }
+    
+    /// Moves the start as far as the end and the video allow.
+    func moveStart(to newStartTimeSeconds: Double) {
         // Constrain within valid range (0 to endTrimTime - minimumTrimDuration)
         let maxStartTime = endTrimTime.seconds - minimumTrimDuration
         let constrainedStartTime = max(0, min(newStartTimeSeconds, maxStartTime))
@@ -148,6 +154,11 @@ class TimelineManager {
         // Convert position to time
         let newEndTimeSeconds = positionToTime(position: currentPosition, timelineWidth: timelineWidth)
         
+        moveEnd(to: newEndTimeSeconds)
+    }
+    
+    /// Moves the end as far as the start and the video allow.
+    func moveEnd(to newEndTimeSeconds: Double) {
         // Constrain within valid range (startTrimTime + minimumTrimDuration to assetDuration)
         let minEndTime = startTrimTime.seconds + minimumTrimDuration
         let constrainedEndTime = min(assetDuration.seconds, max(newEndTimeSeconds, minEndTime))

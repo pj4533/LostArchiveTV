@@ -24,10 +24,6 @@ actor ArchiveService {
         }
     }
 
-    deinit {
-        // We no longer close the database here since it's a shared instance
-    }
-
     private func loadCollections() throws {
         // Load collections once during initialization - they'll be cached in DatabaseService
         collections = try dbService.loadCollections()
@@ -151,15 +147,32 @@ actor ArchiveService {
 
     /// For a preset with no content: any video of any collection, each video being equally likely.
     private func randomIdentifierFromAnyCollection() -> ArchiveIdentifier? {
-        let sizes = collections.filter { !$0.excluded }.map { ($0.name, (try? dbService.identifierCount(in: $0.name)) ?? 0) }
+        let sizes = collections.filter { !$0.excluded }.map { ($0.name, size(of: $0.name)) }
         let total = sizes.reduce(0) { $0 + $1.1 }
         guard total > 0 else { return nil }
         var index = Int.random(in: 0..<total)
         for (name, size) in sizes {
-            if index < size { return try? dbService.randomIdentifier(in: name) }
+            if index < size {
+                do {
+                    return try dbService.randomIdentifier(in: name)
+                } catch {
+                    Logger.metadata.error("Cannot pick a video from '\(name)': \(error.localizedDescription)")
+                    return nil
+                }
+            }
             index -= size
         }
         return nil
+    }
+
+    /// 0 for a collection that cannot be read, so that the others are still used.
+    private func size(of collection: String) -> Int {
+        do {
+            return try dbService.identifierCount(in: collection)
+        } catch {
+            Logger.metadata.error("Cannot count the videos of '\(collection)': \(error.localizedDescription)")
+            return 0
+        }
     }
     
     /// One file per distinct video, in a stable order. See `PlayableFileSelector`.
@@ -169,65 +182,17 @@ actor ArchiveService {
         return files
     }
     
-    /// Selects a file from an array of playable files, deprioritizing very short clips
-    /// - Parameter files: Array of playable files (already filtered by format priority)
-    /// - Returns: A selected file, with reduced likelihood of selecting clips under 1 minute
+    /// Picks a random file, but one under 10 minutes only 1 time in 100 when there are longer ones.
+    /// Files without a duration are picked only when no file has one.
     func selectFilePreferringLongerDurations(from files: [ArchiveFile]) -> ArchiveFile? {
-        guard !files.isEmpty else {
-            Logger.metadata.error("Cannot select file from empty array")
-            return nil
-        }
-        
-        // If only one file, return it
-        if files.count == 1 {
-            return files.first
-        }
-        
-        // Extract durations for files that have them
-        var filesWithDuration: [(file: ArchiveFile, duration: Double)] = []
-        
-        for file in files {
-            if let duration = file.duration {
-                filesWithDuration.append((file: file, duration: duration))
-            }
-        }
-        
-        // If no files have duration info, fall back to random selection
-        if filesWithDuration.isEmpty {
-            Logger.metadata.info("No duration information available, using random selection")
-            return files.randomElement()
-        }
-        
-        // Define threshold for "very short" clips (600 seconds = 10 minutes)
-        let shortClipThreshold: Double = 600.0
-        
-        // Separate files into "normal" and "very short" categories
-        let normalDurationFiles = filesWithDuration.filter { $0.duration >= shortClipThreshold }
-        let shortClipFiles = filesWithDuration.filter { $0.duration < shortClipThreshold }
-        
-        // If we have normal-length files, almost always pick from those (99% chance)
-        // but very occasionally allow short clips (1% chance)
-        if !normalDurationFiles.isEmpty {
-            // Determine if we should select from normal-length files or short clips
-            let allowShortClip = Double.random(in: 0..<1.0) < 0.01 // 1% chance to allow short clips
-            
-            if allowShortClip && !shortClipFiles.isEmpty {
-                // Select a random short clip
-                let selectedShortClip = shortClipFiles.randomElement()!
-                Logger.metadata.info("Selected short clip with duration \(selectedShortClip.duration)s (randomly allowed)")
-                return selectedShortClip.file
-            } else {
-                // Select a random normal-length file (all treated with equal weight)
-                let selectedNormalFile = normalDurationFiles.randomElement()!
-                Logger.metadata.info("Selected normal-length file with duration \(selectedNormalFile.duration)s")
-                return selectedNormalFile.file
-            }
-        } else {
-            // All files are short clips, just pick randomly from what we have
-            let selectedFile = filesWithDuration.randomElement()!
-            Logger.metadata.info("All files are short clips, selected file with duration \(selectedFile.duration)s")
-            return selectedFile.file
-        }
+        guard files.count > 1 else { return files.first }
+        let shortClipThreshold: Double = 600
+        let known = files.filter { $0.duration != nil }
+        let long = known.filter { ($0.duration ?? 0) >= shortClipThreshold }
+        let short = known.filter { ($0.duration ?? 0) < shortClipThreshold }
+        let allowShortClip = Double.random(in: 0..<1) < 0.01
+        let preferred = long.isEmpty || (allowShortClip && !short.isEmpty) ? short : long
+        return preferred.randomElement() ?? files.randomElement()
     }
     
     func getFileDownloadURL(for file: ArchiveFile, identifier: String) -> URL? {

@@ -22,67 +22,26 @@ extension PlayerButton {
         }
     }
     
-    var standardButton: some View {
+    var minimalButton: some View {
         Button(action: handleAction) {
-            Group {
-                switch style {
-                case .minimal:
-                    iconView
-                        .frame(width: touchTargetSize, height: touchTargetSize)
-                    
-                case .custom(let backgroundColor, let opacity):
-                    iconView
-                        .padding(12)
-                        .background(Circle().fill(backgroundColor.opacity(opacity)))
-                        .if(showShadow) { view in
-                            view.shadow(color: .black.opacity(0.6), radius: 2, x: 0, y: 1)
-                        }
-                    
-                case .overlay:
-                    // This case is handled by overlayButton
-                    EmptyView()
-                }
-            }
+            iconView
+                .frame(width: touchTargetSize, height: touchTargetSize)
         }
         .disabled(disabled)
     }
     
+    @ViewBuilder
     var iconView: some View {
-        Group {
-            if icon.isSystemIcon {
-                if let fontSize = size.fontSize {
-                    Image(systemName: icon.iconName)
-                        .font(.system(size: fontSize))
-                        .foregroundColor(effectiveColor)
-                } else if let dimensions = size.dimensions {
-                    Image(systemName: icon.iconName)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: dimensions.width, height: dimensions.height)
-                        .foregroundColor(effectiveColor)
-                } else {
-                    Image(systemName: icon.iconName)
-                        .foregroundColor(effectiveColor)
-                }
-            } else {
-                // Asset image
-                if let dimensions = size.dimensions {
-                    Image(icon.iconName)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: dimensions.width, height: dimensions.height)
-                        .clipShape(Circle())
-                        .if(showShadow) { view in
-                            view.shadow(color: .black.opacity(0.6), radius: 2, x: 0, y: 1)
-                        }
-                } else {
-                    Image(icon.iconName)
-                        .clipShape(Circle())
-                        .if(showShadow) { view in
-                            view.shadow(color: .black.opacity(0.6), radius: 2, x: 0, y: 1)
-                        }
-                }
-            }
+        if let fontSize = size.fontSize {
+            Image(systemName: icon.iconName)
+                .font(.system(size: fontSize))
+                .foregroundColor(effectiveColor)
+        } else if let dimensions = size.dimensions {
+            Image(systemName: icon.iconName)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: dimensions.width, height: dimensions.height)
+                .foregroundColor(effectiveColor)
         }
     }
     

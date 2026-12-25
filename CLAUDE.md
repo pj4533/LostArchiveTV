@@ -3,86 +3,121 @@
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## Project Overview
-LostArchiveTV is a tvOS app that plays random videos from the Internet Archive with a TikTok-style swipeable interface.
+LostArchiveTV is an iPhone and iPad app (iOS 18 and later) that plays random videos from the Internet Archive with a TikTok-style swipeable interface. Its name on the home screen, and the module that tests import, is `LATV`.
 
 ### Core Features
-- Random video playback from Archive.org collections
-- Bidirectional swiping (up for next, down for previous) with history tracking
-- Advanced preloading and caching for smooth transitions
-- Video trimming and export to Photos library
-- Semantic search using OpenAI embeddings and Pinecone vector search
-- Favorites system for saving videos
-- Similar videos recommendations
-- Analytics integration with Mixpanel
+- **Home**: random videos from the default feed or from a preset, which holds collections and single videos
+- **Swiping**: up for the next video, down for the previous one, in every feed
+- **Search**: semantic search with OpenAI embeddings and Pinecone, with a year filter, and similar videos for any video
+- **Favorites**: saved videos, newest first, that play as a feed of their own
+- **Trim**: save a part of a video to Photos
+- **Double speed** while a finger is held on the video
+- **Settings**: presets, starting videos at the beginning, a buffer display
+- Analytics with Mixpanel
 
 ## Critical Build Commands
 
-**IMPORTANT: To save context window space, ALWAYS use the Task agent to run builds and tests. The agent should report back only the specific errors or warnings that occurred.**
+**IMPORTANT: To save context window space, ALWAYS use an agent to run builds and tests. The agent should report back only the specific errors or warnings that occurred.**
 
 ```bash
 # Build and check for errors (ALWAYS run after making changes)
 # NOTE: Use -derivedDataPath .build to store build artifacts locally and avoid conflicts
-xcodebuild -scheme LostArchiveTV -destination 'platform=iOS Simulator,name=iPhone 16,arch=arm64' -derivedDataPath .build build | xcbeautify
+xcodebuild -scheme LostArchiveTV -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -derivedDataPath .build build | xcbeautify
 
-# Run tests (ALWAYS run ALL tests - never try to run individual tests)
-xcodebuild -scheme LostArchiveTV -destination 'platform=iOS Simulator,name=iPhone 16,arch=arm64' -derivedDataPath .build test | xcbeautify
+# Run tests (ALWAYS run ALL tests before a change is done)
+xcodebuild -scheme LostArchiveTV -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -derivedDataPath .build test | xcbeautify
 ```
 
+- Always pass `-destination`. If that simulator does not exist, pick one from `xcrun simctl list devices available`, and use `id=<UDID>` when two have the same name.
+- A full test run takes several minutes, because many tests play real videos.
+
 ### Build Process Guidelines
-1. **Use Task agent for builds**: Spawn a Task agent to run the build command and report back only errors/warnings
-2. **Fix errors with agents**: When fixing build errors or warnings, spawn a Task agent to handle the fixes
-3. **Keep context clean**: This approach prevents build logs from overwhelming the primary context window
+1. **Use an agent for builds**: it runs the build command and reports back only errors and warnings
+2. **Fix errors with agents**: when fixing build errors or warnings, use an agent to handle the fixes
+3. **Keep context clean**: build logs must not fill the primary context window
+
+### Checking Swipes in the Simulator
+`scripts/swipetest.py` installs the app, swipes through a feed and reports how quickly the videos appeared. Its help text explains every option and figure. It needs Xcode and [axe](https://github.com/cameroncooke/AXe) 2.x.
+
+```bash
+scripts/swipetest.py build
+scripts/swipetest.py run --feed home --plan "n*30 p*10" --mode pace --every 2
+```
+
+`--feed` also takes `search`, `similar` and `favorites`. Set `SIM_UDID` to choose the simulator.
+
+### TestFlight
+`scripts/testflight.sh` archives and exports the committed HEAD in a temporary copy. With `--upload` it also uploads the build. The build number is chosen by `scripts/asc_build_number.py`. The script needs a release configuration outside the repository, described in its first lines, and the API values in the `LostArchiveTV-Dev` scheme. Only upload when the owner asks for it.
 
 ## Project Architecture
 
 ### Directory Structure
-- `Models/` - Data models and business logic entities
-- `Views/` - SwiftUI views and UI components
-- `Views/Components/` - Reusable UI components
-- `ViewModels/` - View models using @MainActor for UI updates
-- `Services/` - Business logic and external integrations
-- `Protocols/` - Protocol definitions for architecture patterns
+All of these are in `LostArchiveTV/`:
+- `Models/` - Data models, presets and preferences
+- `Views/` - SwiftUI views
+- `Views/Components/` - Reusable UI components, such as the pager and the player buttons
+- `ViewModels/` - View models using @MainActor
+- `Services/` - Playback queue, networking, storage, export
+- `Protocols/` - `FeedItem` and `VideoControlProvider`
+
+Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored data of released versions in `Fixtures/`.
 
 ### Key Architectural Patterns
-- **MVVM Architecture**: Views, ViewModels (with @MainActor), and Services
-- **Base Classes**: BaseVideoViewModel and BaseFeedViewModel for shared functionality
-- **Protocol-Based Design**: FeedSource, VideoControlProvider, FeedItem protocols
-- **Service Layer**: Centralized services for player, cache, and API management
-- **Dependency Injection**: `PlaybackQueue` takes its feed source, resolver, configuration and connectivity stream
+- **One `PlaybackQueue` per feed** owns the videos, their players, preloading, history and recovery. Views and view models read from it and never create a player for a feed. See `docs/preloading_and_cacheing.md`.
+- **MVVM**: `BaseVideoViewModel` → `QueueFeedViewModel` → `VideoPlayerViewModel` (Home) or `ListFeedViewModel` → `SearchViewModel`, `FavoritesViewModel`. The lists themselves are `BaseFeedViewModel` → `SearchFeedViewModel`, `FavoritesFeedViewModel`.
+- **Protocols at the edges**: `FeedSource` supplies the entries of a feed. `VideoControlProvider` is what the player controls need. `FeedItem` is a row in a list.
+- **Dependencies are passed in**: a queue takes its feed source, resolver, configuration and connectivity stream. Services take their `UserDefaults`, session settings or address.
+
+### Stored Data
+- Everything the user saved is in `UserDefaults.app`: `UserDefaults.standard`, or an empty throwaway domain while the app hosts tests. Do not use `.standard` for it.
+- `SavedList` reads the saved lists (favorites, presets). When a part cannot be read, it keeps the rest and leaves a backup of the original.
+- The keys and formats are shared with released versions: do not change them. `StoredDataCompatibilityTests` checks this.
 
 ### Important Files
 - `LostArchiveTVApp.swift` - App entry point
-- `identifiers.sqlite` - SQLite database with video collections
-- `SecretsTemplate.swift` - Template for API keys (create Secrets.swift locally)
+- `identifiers.sqlite` - SQLite database with the collections and their video identifiers
+- `SecretsTemplate.swift` - Placeholders for the API values. Never put real values in it
 - **NEVER modify the .xcodeproj file** - Uses folder references for automatic file inclusion
 
 ## Key Services and Components
 
-### Video Management
-- **PlaybackQueue**: One per feed. Owns the videos, their players, preloading, history and recovery
-- **FeedSource**: Supplies the entries of a feed (RandomFeedSource for Home, ListFeedSource for lists)
+### Playback
+- **PlaybackQueue**: see above. `QueueSlot` is one place in it
+- **FeedSource**: `RandomFeedSource` for Home, `ListFeedSource` for lists
 - **VideoResolver**: Turns an identifier into a playable video
-- **PreloadingIndicatorManager**: Colours the screen edge from the queue on screen
+- **PlayableFileSelector**: Picks the files of an item that iOS can play
+- **RowPreparer**: Prepares the videos of list rows before one is tapped
 - **VideoPlaybackManager**: Playback controls and clock for the player on screen
+- **PreloadingIndicatorManager**: Colours the screen edge from the queue on screen
+- **SwipeMetrics**: `EVT` log lines about swipes and loading, read by `scripts/swipetest.py`
 
 ### Data and Search
-- **ArchiveService**: Interface to Archive.org API
-- **OpenAIService**: Generates embeddings for semantic search
-- **PineconeService**: Vector similarity search
-- **FavoritesManager**: Persists favorite videos in UserDefaults
-- **DatabaseService**: SQLite interface for video identifiers
+- **ArchiveService**: Metadata from archive.org, and the choice of random videos
+- **DatabaseService**: SQLite interface for collections and identifiers
+- **IdentifierSelectionService**: Takes turns between the collections and videos of a preset
+- **PresetManager**, **HomeFeedPreferences**: Presets and the settings of the home feed
+- **FavoritesManager**: Favorite videos
+- **SearchManager**: Search and similar videos, with **OpenAIService** (embeddings) and **PineconeService** (vector search)
+
+### Trim
+- **TrimDownloadViewModel** downloads the video, **VideoTrimViewModel** runs the trim screen, **VideoExportService** and **VideoTrimManager** export the clip and save it to Photos
 
 ### UI Components
-- **SwipeableVideoView**: Main video player with gesture handling
-- **VideoTrimView**: Timeline-based video trimming interface
-- **SearchFeedView**: Swipeable feed for search results
-- **RetroEdgePreloadIndicator**: Visual preloading status
+- **ContentView**: The three tabs, and the Similar screens on top of them
+- **SwipeablePlayerView**: The player of every feed. **SwipeableVideoView** wraps it for Home, with the error screen
+- **QueuePagerView**: The pages and the swipe gesture. **QueueVideoView** is the video of one page
+- **SearchFeedView**, **FavoritesFeedView**, **SimilarView**: The lists that open a player
+- **VideoTrimView**: Timeline-based trimming
+- **RetroEdgePreloadIndicator**: The coloured screen edge
 
 ## Testing Requirements
 - **Use Swift Testing framework** (not XCTest)
 - **No mock objects** - use actual implementations
 - Follow `[ServiceName]Tests.swift` naming convention
 - Structure tests with clear Arrange/Act/Assert pattern
+- Never use `UserDefaults.standard` in a test. `TestDefaults` gives each test an empty domain of its own
+- Suites that play videos go into `extension QueueSuites`, which runs them one at a time
+- Test media is generated, and `TestVideoServer` and `LocalServer` stand in for slow or failing servers. Tests must not need the internet
 
 ## Code Style Rules
 1. **Always use SwiftUI** for UI components
@@ -97,57 +132,46 @@ xcodebuild -scheme LostArchiveTV -destination 'platform=iOS Simulator,name=iPhon
 10. **Extend base classes** (BaseVideoViewModel, BaseFeedViewModel) for consistency
 
 ## Environment Setup
-- API keys go in `Secrets.swift` (copy from `SecretsTemplate.swift`)
-- Mixpanel token uses `MIXPANEL_TOKEN` environment variable
-- See `docs/` for detailed feature documentation
+- For development, put the API values into the environment variables of a scheme named `LostArchiveTV-Dev`, which must not be shared. `EnvironmentService` reads them first and falls back to `Secrets`
+- Do not add a `Secrets.swift` next to `SecretsTemplate.swift`: both define `Secrets`. Only CI replaces one by the other
+- See `docs/secure_api_keys.md`
 
 ## Documentation References
 
-### Swift Language Guides
+### How the App Works
+- **docs/preloading_and_cacheing.md** - The playback queue: preloading, retries and recovery
+- **docs/clip_types.md** - Kinds of video files that need special care, their tests, and how to add one
+- **docs/updated_trimming_details_051020205.md** - Trimming and saving a clip
+- **docs/double_speed_playback.md** - Double speed while holding a finger on the video
+- **docs/favorites_business_logic.md** - Rules of the favorites
+- **docs/preferences_business_logic.md** - Presets and the settings of the home feed
+- **docs/pinecone_search.md** - Semantic search, similar videos and the index
+- **docs/archive_org_api_reference.md** - The archive.org addresses the app uses
+- **docs/secure_api_keys.md** - Where the API values come from, in development and in releases
+- **docs/xcode_cloud_env.md** - Environment variables in Xcode Cloud
+
+### Swift Guides (general, not about this app)
 - **docs/modern-swift.md** - Modern Swift patterns and best practices
 - **docs/swift-concurrency.md** - Swift concurrency (async/await, actors, tasks)
 - **docs/swift6-migration.mdc** - Swift 6 migration guide and data race safety
-- **docs/swiftui.md** - SwiftUI patterns and common solutions
-
-### Framework-Specific Guides
-- **docs/swift-argument-parser.mdc** - Command-line argument parsing in Swift
-- **docs/swift-observable.mdc** - Observable framework patterns (@Observable, @ObservationTracked)
-- **docs/swift-observation.mdc** - Swift Observation framework details
+- **docs/swiftui.md** - Apple's SwiftUI documentation (very large: search it, do not read it whole)
 - **docs/swiftui_dependency_injection.md** - Dependency injection patterns in SwiftUI
-- **docs/convert_to_combine.md** - Guide for converting to Combine framework
+- **docs/swift-observable.mdc** - Moving from ObservableObject to @Observable
+- **docs/swift-argument-parser.mdc** - Command-line argument parsing in Swift
 
-### Core Feature Documentation
-- **docs/preloading_and_cacheing.md** - The playback queue: preloading, retries and recovery
-- **docs/clip_types.md** - Kinds of video files that need special care, their tests, and how to add one
-- **docs/avurlasset_preloading_management.md** - (historic) AVURLAsset preloading implementation details
-- **docs/app_launch_video_loading.md** - (historic) App launch video loading sequence and patterns
-- **docs/how_to_implement_buffering_indicator.md** - (historic) Buffering indicator UI implementation guide
-- **docs/double_speed_playback.md** - Playback speed control implementation
-- **docs/updated_trimming_details_051020205.md** - Video trimming functionality and UI details
+### Testing Guides (general)
+- **docs/swifttesting_documentation.md** - Introduction to Swift Testing
+- **docs/swift-observation.mdc** - Apple's Swift Testing documentation, despite the file name
+- **docs/swift_testing_timing_patterns.md** - Timing and async patterns in tests
+- **docs/testing_async_notification_patterns.md** - Testing notifications and publishers
 
-### Business Logic Documentation
-- **docs/favorites_business_logic.md** - Favorites system business rules and user intent
-- **docs/preferences_business_logic.md** - Preferences and preset system business logic
-
-### API Integration Guides
-- **docs/archive_org_api_reference.md** - Complete Archive.org API integration reference
-- **docs/pinecone_search.md** - Pinecone vector search integration guide
-- **docs/pinecone_search_implementation_plan.md** - Implementation plan for semantic search
-- **docs/secure_api_keys.md** - API key security best practices
-
-### Architecture & Refactoring Guides
-- **docs/notification_architecture_update.md** - Notification system architecture patterns
-- **docs/notification_behaviors_baseline.md** - Baseline notification behavior documentation
-- **docs/refactor_for_testing_improvement.md** - Refactoring guidelines for better testability
-- **docs/remove_global_identifiers.md** - Guide for removing global state dependencies
-
-### Testing Documentation
-- **docs/swifttesting_documentation.md** - Comprehensive Swift Testing framework guide
-- **docs/swift_testing_timing_patterns.md** - Testing timing and async patterns
-- **docs/testing_async_notification_patterns.md** - Async notification testing strategies
-
-### Infrastructure & Environment
-- **docs/xcode_cloud_env.md** - Xcode Cloud environment setup and configuration
+### Historic
+Finished plans and descriptions of code that is gone. They say so in their first line. Do not follow them.
+- **docs/app_launch_video_loading.md**, **docs/avurlasset_preloading_management.md**, **docs/how_to_implement_buffering_indicator.md** - Loading before the playback queue
+- **docs/convert_to_combine.md**, **docs/notification_architecture_update.md**, **docs/notification_behaviors_baseline.md** - The move from notifications to Combine
+- **docs/pinecone_search_implementation_plan.md** - Plan for semantic search
+- **docs/refactor_for_testing_improvement.md**, **docs/remove_global_identifiers.md** - Refactoring plans
 
 ### Data Files
 - **docs/avgeeks_identifiers.txt** - List of video identifiers from the avgeeks collection
+- **docs/index.html**, **docs/styles.css**, **docs/CNAME**, **docs/lostarchivetv.gif** - The website

@@ -11,6 +11,12 @@ struct VideoMetadataView: View {
     var currentTime: Double? = nil
     var duration: Double? = nil
     var totalFiles: Int? = nil
+    /// In a narrow panel beside the video: more lines, and no buttons to keep clear of.
+    var isInPanel = false
+    var details = VideoDetails.all
+    let accessibility: VideoAccessibility
+    let isTitleFocused: AccessibilityFocusState<Bool>.Binding
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     
     private func formatTime(_ seconds: Double) -> String {
         // Check for invalid values (NaN or infinity)
@@ -36,16 +42,27 @@ struct VideoMetadataView: View {
             Text(title ?? identifier ?? "Unknown Title")
                 .font(.headline)
                 .foregroundColor(.white)
-                .lineLimit(1)
+                .lineLimit(isInPanel ? 3 : 1)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityValue(accessibility.state)
+                // VoiceOver's own gesture for the next or previous of something: swipe up or down on it
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: accessibility.next?()
+                    case .decrement: accessibility.previous?()
+                    @unknown default: break
+                    }
+                }
+                .accessibilityFocused(isTitleFocused)
             
-            if let collection = collection {
+            if let collection = collection, details >= .collection {
                 Text("Collection: \(collection)")
                     .font(.footnote)
                     .foregroundColor(.white.opacity(0.8))
                     .lineLimit(1)
             }
             
-            if let filename = filename {
+            if let filename = filename, details >= .file {
                 if let totalFiles = totalFiles, totalFiles > 1 {
                     Text("\(totalFiles) Files: \(filename)")
                         .font(.footnote)
@@ -63,21 +80,26 @@ struct VideoMetadataView: View {
                 }
             }
             
-            if let currentTime = currentTime, let duration = duration {
+            if let currentTime = currentTime, let duration = duration, details >= .time {
                 Text("Time: \(formatTime(currentTime)) / \(formatTime(duration))")
                     .font(.footnote)
                     .foregroundColor(.white.opacity(0.8))
                     .lineLimit(1)
+                    .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 0.6 : 1)
+                    // Smaller only when it is too wide
+                    .fixedSize(horizontal: false, vertical: true)
             }
             
-            Text(description ?? "Internet Archive random video clip")
-                .font(.subheadline)
-                .foregroundColor(.gray)
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
+            if details.descriptionLines > 0 {
+                Text(description ?? "Internet Archive random video clip")
+                    .font(.subheadline)
+                    .foregroundColor(.gray)
+                    .lineLimit(isInPanel ? nil : details.descriptionLines)
+                    .fixedSize(horizontal: false, vertical: !isInPanel)
+            }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 15)
-        .padding(.trailing, 60) // Make room for the buttons on the right
+        .padding(.horizontal, isInPanel ? 0 : 20)
+        .padding(.vertical, isInPanel ? 0 : 15)
+        .padding(.trailing, isInPanel ? 0 : 60) // Make room for the buttons on the right
     }
 }

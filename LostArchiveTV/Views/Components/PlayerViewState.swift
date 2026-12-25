@@ -35,7 +35,7 @@ class PlayerViewState: ObservableObject {
         
         // Create a new observer for identifier notifications
         notificationToken = NotificationCenter.default.addObserver(
-            forName: Notification.Name("ShowIdentifierNotification"),
+            forName: .identifierSaved,
             object: nil,
             queue: .main
         ) { [weak self] notification in
@@ -67,4 +67,9 @@ class PlayerViewState: ObservableObject {
     deinit {
         removeObservers()
     }
+}
+
+extension Notification.Name {
+    /// Sent when a video was saved to a preset. The player on screen shows a message.
+    static let identifierSaved = Notification.Name("ShowIdentifierNotification")
 }

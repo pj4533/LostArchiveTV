@@ -10,5 +10,6 @@ struct SimilarButton: View {
             action: action,
             disabled: disabled
         )
+        .accessibilityLabel("Similar Videos")
     }
 }

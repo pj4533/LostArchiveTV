@@ -51,8 +51,15 @@ class VideoPlayerViewModel: QueueFeedViewModel {
 
     /// The button on the error screen.
     func retry() {
-        clearError()
         feedQueue.revalidate()
+        startOver()
+    }
+
+    /// Back to the loading screen, unless a video is there already.
+    private func startOver() {
+        clearError()
+        guard feedQueue.current == nil else { return }
+        isInitializing = true
         watchLaunch()
     }
 
@@ -60,10 +67,21 @@ class VideoPlayerViewModel: QueueFeedViewModel {
         launchWatch?.cancel()
         guard feedQueue.current == nil else { return }
         launchWatch = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(Self.launchPatience)) } catch { return }
-            guard let self, self.feedQueue.current == nil, self.errorMessage == nil else { return }
-            self.showLaunchError("The Internet Archive is not responding. Still trying to load a video.")
+            for _ in 0..<Int(Self.launchPatience) {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard let self, self.feedQueue.current == nil, self.errorMessage == nil else { return }
+                if self.isPresetGone {
+                    return self.showLaunchError("The videos in this preset are no longer available. Choose another preset in Settings.")
+                }
+            }
+            self?.showLaunchError("The Internet Archive is not responding. Still trying to load a video.")
         }
+    }
+
+    /// The preset has only single videos, and none of them can be played. The queue goes on asking for them, but
+    /// waiting will hardly help (issue #202).
+    private var isPresetGone: Bool {
+        pool.collections.isEmpty && !pool.identifiers.isEmpty && pool.identifiers.isSubset(of: feedQueue.unplayable)
     }
 
     private func showLaunchError(_ message: String) {
@@ -92,10 +110,8 @@ class VideoPlayerViewModel: QueueFeedViewModel {
             showLaunchError(NetworkError.noInternetConnection.localizedDescription)
         case .exhausted:
             showLaunchError("No videos found for the home feed. Choose another preset in Settings.")
-        case .ok where errorMessage != nil:
-            clearError()
-            isInitializing = true
-            watchLaunch()
+        case .ok where errorMessage != nil && !isPresetGone:
+            startOver()
         case .ok, .recovering:
             break
         }
@@ -120,6 +136,8 @@ class VideoPlayerViewModel: QueueFeedViewModel {
         case .removed(let identifiers): identifiers.forEach(feedQueue.evict)
         case .replaced: feedQueue.reset(keepingCurrent: true)
         }
+        // The error was about the old settings. Without a connection it still holds.
+        if feedQueue.current == nil, feedQueue.health != .offline { startOver() }
         Logger.metadata.info("Home feed settings changed: \(String(describing: change))")
     }
 

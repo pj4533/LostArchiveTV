@@ -129,7 +129,7 @@ struct ListFeedTests {
     func leavingAPlayingVideo_silencesItAtOnce_andTheNextOneCanPlay() async throws {
         let model = try search(["a", "b", "c"], await library())
         model.play(at: 0)
-        await eventually("playing") { model.feedQueue.isPlayingCurrent }
+        await playsSteadily(model.feedQueue)
         let player = try #require(model.player)
         model.leave()
         #expect(player.rate == 0)
@@ -213,6 +213,24 @@ struct ListFeedTests {
         model.close()
     }
 
+    /// The heart used to look usable and then do nothing.
+    @Test
+    func heart_waitsForTheVideo_unlessItIsAFavorite() async throws {
+        let manager = try makeFavorites(["saved"])
+        let model = try search(["new", "saved", "good"], await library(["new": .never, "saved": .never]), manager)
+        model.play(at: 0)
+        let new = try #require(model.feedQueue.current)
+        #expect(!model.canToggleFavorite(new))
+        model.toggleFavorite()
+        #expect(manager.favorites.map(\.identifier) == ["saved"], "nothing to save yet")
+        model.feedQueue.advance()
+        #expect(model.canToggleFavorite(try #require(model.feedQueue.current)))
+        model.feedQueue.advance()
+        await eventually("playing") { model.feedQueue.isPlayingCurrent }
+        #expect(model.canToggleFavorite(try #require(model.feedQueue.current)))
+        model.close()
+    }
+
     // MARK: - Hearts in Favorites
 
     @Test
@@ -256,7 +274,7 @@ struct ListFeedTests {
     func similarScreen_leavesTheSearchAlone() async throws {
         let manager = try makeFavorites()
         let searching = SearchFeedViewModel(searchManager: SearchManager(), searchViewModel: try search(["a", "b", "c"], await library(), manager))
-        searching.items = searching.searchViewModel.searchResults.map { SearchFeedItem(searchResult: $0, searchViewModel: searching.searchViewModel) }
+        searching.items = searching.searchViewModel.searchResults.map { SearchFeedItem(searchResult: $0) }
         let similar = SimilarView.makeViewModel("a", manager)
         #expect(similar.searchViewModel !== searching.searchViewModel)
         similar.searchViewModel.searchResults = results(["x", "y"])
@@ -279,9 +297,25 @@ struct ListFeedTests {
         await eventually("released") { released == nil }
     }
 
+    /// Issue #163
+    @Test
+    func closedFavoritesPlayer_isReleased() async throws {
+        weak var released: FavoritesViewModel?
+        do {
+            let manager = try makeFavorites()
+            for name in ["a", "b"] { manager.addFavorite(.test(name)) }
+            let model = favorites(manager, try await library())
+            released = model
+            model.play(at: 0)
+            await eventually("playing") { model.feedQueue.isPlayingCurrent }
+            model.close()
+        }
+        await eventually("released") { released == nil }
+    }
+
     // MARK: - #115
 
-    /// The trim view uses the player on screen. It used to get an empty playback manager.
+    /// The trim view plays the download by itself. The feed gets its player back exactly as it was.
     @Test
     func trimming_hasTheVideoOnScreen() async throws {
         let model = try search(["a", "b"], await library())
@@ -292,11 +326,16 @@ struct ListFeedTests {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("trim-\(UUID().uuidString).mp4")
         try FileManager.default.copyItem(at: try await QueueTestClips.shared.clip(seconds: 30), to: file)
         let trim = VideoTrimViewModel(assetURL: file, currentPlaybackTime: CMTime(seconds: 1, preferredTimescale: 600),
-                                      duration: CMTime(seconds: 30, preferredTimescale: 600), playbackManager: model.playbackManager)
+                                      duration: CMTime(seconds: 30, preferredTimescale: 600))
+        let feedPlayer = try #require(model.feedQueue.current?.player)
+        let settings = (feedPlayer.automaticallyWaitsToMinimizeStalling, feedPlayer.actionAtItemEnd, feedPlayer.currentTime())
         await trim.prepareForTrimming()
-        #expect(trim.error == nil && trim.player === model.feedQueue.current?.player)
+        #expect(trim.failure == nil && trim.player !== feedPlayer && trim.player.currentItem != nil)
+        trim.togglePlayback()
         await eventually("thumbnails") { trim.thumbnails.contains { $0 != nil } }
+        #expect(!model.feedQueue.isPlayingCurrent && feedPlayer.currentTime() == settings.2)
         trim.prepareForDismissal()
+        #expect(feedPlayer.automaticallyWaitsToMinimizeStalling == settings.0 && feedPlayer.actionAtItemEnd == settings.1)
         model.feedQueue.setPaused(false, reason: .trim)
         #expect(model.feedQueue.isPlayingCurrent)
         model.close()

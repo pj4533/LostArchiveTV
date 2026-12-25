@@ -1,103 +1,24 @@
 import SwiftUI
 import AVFoundation
 import AVKit
-import OSLog
 
-// MARK: - Coordinator to Manage VideoTrimViewModel Lifecycle
-@MainActor
-class TrimCoordinator: ObservableObject {
-    @Published private(set) var viewModel: VideoTrimViewModel
-    private let logger = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "trimcoordinator")
-
-    private var isInitialized = false
-    private var hasBeenDismissed = false
-    private var initializationInProgress = false
-
-    init(videoURL: URL, currentTime: CMTime, duration: CMTime, playbackManager: VideoPlaybackManager) {
-        self.viewModel = VideoTrimViewModel(
-            assetURL: videoURL,
-            currentPlaybackTime: currentTime,
-            duration: duration,
-            playbackManager: playbackManager
-        )
-        logger.debug("🎬 TRIM_COORDINATOR: Initialized for asset: \(videoURL.lastPathComponent), using existing player")
-
-        // Log important parameters for debugging
-        logger.debug("🎬 TRIM_COORDINATOR: Current time: \(currentTime.seconds)s, duration: \(duration.seconds)s")
-    }
-
-    func prepareIfNeeded() async {
-        // Prevent multiple concurrent initialization attempts
-        guard !isInitialized && !initializationInProgress else {
-            logger.debug("🎬 TRIM_COORDINATOR: Skipping duplicate initialization request")
-            return
-        }
-
-        initializationInProgress = true
-        logger.debug("🎬 TRIM_COORDINATOR: Starting view model preparation")
-
-        do {
-            // Audio session is handled by VideoPlaybackManager, not needed here
-
-            // Prepare the view model (this initializes player and resources)
-            logger.debug("🎬 TRIM_COORDINATOR: Calling view model prepareForTrimming")
-            await viewModel.prepareForTrimming()
-
-            isInitialized = true
-            logger.debug("🎬 TRIM_COORDINATOR: View model successfully initialized")
-        } catch {
-            logger.error("❌ TRIM_COORDINATOR: Initialization failed: \(error.localizedDescription)")
-        }
-
-        // Reset in-progress flag regardless of outcome
-        initializationInProgress = false
-    }
-
-    func cleanup() async {
-        // Only clean up once and only if initialized
-        if !hasBeenDismissed {
-            logger.debug("🧹 TRIM_COORDINATOR: Starting cleanup process")
-
-            // Perform cleanup in view model
-            viewModel.prepareForDismissal()
-
-            // Mark as dismissed to prevent duplicate cleanup
-            hasBeenDismissed = true
-            logger.debug("🧹 TRIM_COORDINATOR: Cleanup complete")
-        } else {
-            logger.debug("🧹 TRIM_COORDINATOR: Cleanup already performed, skipping")
-        }
-    }
-
-    deinit {
-        logger.debug("♻️ TRIM_COORDINATOR: Coordinator being deinitialized")
-        // We don't need to call cleanup here as it must be called explicitly
-        // from the UI layer before dismissal
-    }
-}
-
-// MARK: - Main VideoTrimView
+/// The screen for choosing and saving a clip.
 struct VideoTrimView: View {
-    @StateObject var coordinator: TrimCoordinator
+    // Observed here directly. Inside another object, its errors and progress would not reach the screen.
+    @StateObject private var viewModel: VideoTrimViewModel
     @Environment(\.dismiss) private var dismiss
-    private let logger = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "trimview")
-
-    @State private var showSuccessAlert = false
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
     
-    init(videoURL: URL, currentTime: CMTime, duration: CMTime, playbackManager: VideoPlaybackManager) {
-        _coordinator = StateObject(wrappedValue: TrimCoordinator(
-            videoURL: videoURL,
-            currentTime: currentTime,
-            duration: duration,
-            playbackManager: playbackManager
+    init(videoURL: URL, currentTime: CMTime, duration: CMTime) {
+        _viewModel = StateObject(wrappedValue: VideoTrimViewModel(
+            assetURL: videoURL, currentPlaybackTime: currentTime, duration: duration
         ))
     }
     
     private let thumbnailHeight: CGFloat = 50
     
     var body: some View {
-        let viewModel = coordinator.viewModel
-        
         ZStack {
             // Background
             Color.black.edgesIgnoringSafeArea(.all)
@@ -143,10 +64,7 @@ struct VideoTrimView: View {
                         // Top toolbar
                         HStack {
                             Button("Cancel") {
-                                Task {
-                                    await coordinator.cleanup()
-                                    dismiss()
-                                }
+                                dismiss()
                             }
                             .foregroundColor(.white)
                             
@@ -159,46 +77,43 @@ struct VideoTrimView: View {
                             Spacer()
                             
                             Button("Save") {
-                                Task {
-                                    let success = await viewModel.saveTrimmmedVideo()
-                                    if success {
-                                        showSuccessAlert = true
-                                    }
-                                }
+                                save()
                             }
                             .foregroundColor(.white)
-                            .disabled(viewModel.isLoading || viewModel.isSaving)
+                            .disabled(viewModel.failure?.step == .opening)
                         }
+                        .lineLimit(1)
+                        // Like the bars of the system. Larger letters would cut off the words.
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         .padding()
                         
                         Spacer()
                         
                         // Simple video player with ZStack for stable layout
-                        if let player = viewModel.playbackManager.player {
-                            ZStack {
-                                VideoPlayer(player: player)
-                                    .aspectRatio(contentMode: .fit)
+                        ZStack {
+                            VideoPlayer(player: viewModel.player)
 
-                                // Play button overlay with opacity change to prevent layout shifts
-                                Button(action: {
-                                    viewModel.togglePlayback()
-                                    viewModel.shouldShowPlayButton = false
-                                }) {
-                                    ZStack {
-                                        Circle()
-                                            .fill(Color.black.opacity(0.3))
-                                            .frame(width: 80, height: 80)
+                            // Play button overlay with opacity change to prevent layout shifts
+                            Button(action: {
+                                viewModel.togglePlayback()
+                            }) {
+                                ZStack {
+                                    Circle()
+                                        .fill(Color.black.opacity(0.3))
+                                        .frame(width: 80, height: 80)
 
-                                        Image(systemName: viewModel.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                                            .font(.system(size: 50))
-                                            .foregroundColor(.white)
-                                            .shadow(radius: 3)
-                                    }
+                                    Image(systemName: viewModel.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                                        .font(.system(size: 50))
+                                        .foregroundColor(.white)
+                                        .shadow(radius: 3)
                                 }
-                                .opacity(viewModel.shouldShowPlayButton ? 1.0 : 0.0)
-                                .animation(.easeInOut(duration: 0.2), value: viewModel.shouldShowPlayButton)
                             }
+                            .accessibilityLabel(viewModel.isPlaying ? "Pause" : "Play")
+                            .opacity(viewModel.shouldShowPlayButton ? 1.0 : 0.0)
+                            .animation(.easeInOut(duration: 0.2), value: viewModel.shouldShowPlayButton)
                         }
+                        // Before the empty space around it, which is scarce when the phone is on its side
+                        .layoutPriority(1)
                         
                         Spacer()
                         
@@ -220,6 +135,8 @@ struct VideoTrimView: View {
                                 .font(.caption)
                                 .foregroundColor(.white)
                         }
+                        .lineLimit(1)
+                        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                         .padding(.horizontal)
                         .padding(.bottom, 4)
                         
@@ -239,35 +156,43 @@ struct VideoTrimView: View {
                 }
             }
         }
-        // Error alert
-        .alert("Trim Error", isPresented: Binding<Bool>(
-            get: { viewModel.error != nil },
-            set: { if !$0 { viewModel.error = nil } }
-        )) {
-            Button("OK") {
-                viewModel.error = nil
-            }
-        } message: {
-            Text(viewModel.error?.localizedDescription ?? "Unknown error")
-        }
-        
-        // Success alert
-        .alert("Video Saved", isPresented: $showSuccessAlert) {
-            Button("OK") {
-                Task {
-                    await coordinator.cleanup()
-                    dismiss()
+        .alert(viewModel.failure?.title ?? "", isPresented: isShowingFailure, presenting: viewModel.failure) { failure in
+            switch failure.step {
+            case .opening:
+                Button("Close") { dismiss() }
+            case .saving:
+                Button("Try Again") { save() }
+                Button("Cancel", role: .cancel) {}
+            case .photoAccess:
+                Button("Open Settings") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 }
+                Button("Cancel", role: .cancel) {}
             }
+        } message: { failure in
+            Text(failure.message)
+        }
+        .alert("Video Saved", isPresented: .constant(viewModel.isSaved)) {
+            Button("OK") { dismiss() }
         } message: {
             Text("Your trimmed video has been successfully saved to Photos!")
         }
-        .onAppear {
-            Task(priority: .userInitiated) {
-                await coordinator.prepareIfNeeded()
-                // Play button will be shown by the prepareForTrimming method when loading is complete
-            }
+        .task { await viewModel.prepareForTrimming() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { viewModel.pause() }
         }
+        // A clip that is being saved still needs the file
+        .interactiveDismissDisabled(viewModel.isSaving)
+        // The sheet can also be swiped away
+        .onDisappear { viewModel.prepareForDismissal() }
+    }
+    
+    private var isShowingFailure: Binding<Bool> {
+        Binding(get: { viewModel.failure != nil }, set: { if !$0 { viewModel.failure = nil } })
+    }
+    
+    private func save() {
+        Task { await viewModel.saveTrimmedVideo() }
     }
     
     // Formatter utilities

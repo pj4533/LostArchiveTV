@@ -11,5 +11,6 @@ struct RestartButton: View {
             action: action,
             disabled: disabled
         )
+        .accessibilityLabel("Play from Beginning")
     }
 }

@@ -22,20 +22,6 @@ struct FeedPreset: Identifiable, Codable, Equatable {
     static func == (lhs: FeedPreset, rhs: FeedPreset) -> Bool {
         return lhs.id == rhs.id
     }
-    
-    // Create a preset from current settings
-    static func fromCurrentSettings(
-        name: String, 
-        enabledCollections: [String],
-        savedIdentifiers: [UserSelectedIdentifier]
-    ) -> FeedPreset {
-        return FeedPreset(
-            name: name,
-            enabledCollections: enabledCollections,
-            savedIdentifiers: savedIdentifiers,
-            isSelected: true
-        )
-    }
 }
 
 extension FeedPreset: SalvageDecodable {

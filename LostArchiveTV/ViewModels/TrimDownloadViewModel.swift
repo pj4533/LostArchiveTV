@@ -14,6 +14,7 @@ final class TrimDownloadViewModel: ObservableObject {
     
     private let logger = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "trimming")
     private var download: Task<Void, Never>?
+    private var begin: (() -> Void)?
     
     /// Starts the download, unless it was started before.
     /// - Parameters:
@@ -21,11 +22,25 @@ final class TrimDownloadViewModel: ObservableObject {
     ///   - videoURL: the file that is playing. Without it, the first playable file of the item is used.
     ///   - onComplete: called with the local file. Not called after an error or `cancel()`.
     func start(identifier: String?, videoURL: URL?, onComplete: @escaping (URL) -> Void) {
-        guard download == nil else { return }
-        
+        guard begin == nil else { return }
+        begin = { [weak self] in self?.run(identifier: identifier, videoURL: videoURL, onComplete: onComplete) }
+        begin?()
+    }
+    
+    /// Starts again after an error.
+    func retry() {
+        guard errorMessage != nil else { return }
+        errorMessage = nil
+        progress = 0
+        begin?()
+    }
+    
+    private func run(identifier: String?, videoURL: URL?, onComplete: @escaping (URL) -> Void) {
         download = Task {
             do {
-                let file = try await downloadFile(identifier: identifier, videoURL: videoURL)
+                let file = try await BackgroundTime.extend("Trim download") {
+                    try await downloadFile(identifier: identifier, videoURL: videoURL)
+                }
                 if Task.isCancelled {
                     // It finished just before it was cancelled
                     try? FileManager.default.removeItem(at: file)
@@ -64,9 +79,7 @@ final class TrimDownloadViewModel: ObservableObject {
         }
         
         logger.debug("Downloading for trimming: \(source.lastPathComponent)")
-        let destination = FileManager.default.temporaryDirectory
-            .appendingPathComponent("trim_\(UUID().uuidString)")
-            .appendingPathExtension("mp4")
+        let destination = TrimmedVideoFile.makeDownloadURL()
         do {
             let transfer = try FileTransfer(to: destination) { [weak self] fraction in
                 Task { @MainActor in self?.progress = Float(fraction) }
@@ -102,6 +115,9 @@ final class TrimDownloadViewModel: ObservableObject {
 ///
 /// Unchecked because the session calls the delegate methods one at a time, and the rest is set before it starts.
 private final class FileTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    /// Not the shared session: the app cancels everything in that one when it goes to the background.
+    private static let session = URLSession(configuration: .default)
+    
     private let file: FileHandle
     private let onProgress: @Sendable (Double) -> Void
     /// Has no elements. It remembers how the transfer ended, even if that was before anyone waited for it.
@@ -116,7 +132,7 @@ private final class FileTransfer: NSObject, URLSessionDataDelegate, @unchecked S
     }
     
     func run(_ request: URLRequest) async throws {
-        let task = URLSession.shared.dataTask(with: request)
+        let task = Self.session.dataTask(with: request)
         task.delegate = self
         try await withTaskCancellationHandler {
             task.resume()

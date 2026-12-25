@@ -167,7 +167,7 @@ struct HomeFeedTests {
     @Test
     func trimming_pausesTheFeed_untilItEnds_whateverElseHappens() async throws {
         let model = try await makeModel()
-        await eventually("playing") { model.feedQueue.isPlayingCurrent }
+        await playsSteadily(model.feedQueue)
         model.feedQueue.setPaused(true, reason: .trim)
         #expect(!model.feedQueue.isPlayingCurrent)
         model.setHidden(true)
@@ -181,7 +181,7 @@ struct HomeFeedTests {
     @Test
     func videoPausedByTheUser_staysPaused_afterTheAppWasAway() async throws {
         let model = try await makeModel()
-        await eventually("playing") { model.feedQueue.current?.player?.timeControlStatus == .playing }
+        await playsSteadily(model.feedQueue)
         // Like the system controls, which do not tell the app
         model.player?.pause()
         model.scenePhaseDidChange(.inactive)
@@ -218,6 +218,133 @@ struct HomeFeedTests {
         await eventually("others are coming") { coming.isDisjoint(with: queue.ahead.map(\.id)) && queue.readyAhead(1) }
         #expect(queue.current === current)
         queue.endSession()
+    }
+
+    /// Issue #163
+    @Test
+    func homeFeed_isReleased_afterPlaying() async throws {
+        weak var released: VideoPlayerViewModel?
+        do {
+            let model = try await makeModel()
+            released = model
+            await eventually("playing") { model.feedQueue.isPlayingCurrent && model.feedQueue.readyAhead(1) }
+            model.feedQueue.advance()
+            model.feedQueue.endSession()
+        }
+        await eventually("released") { released == nil }
+    }
+
+    /// A home feed that offers only these videos. The one named "gone" was removed from the Archive.
+    private func makeModel(offering names: [String]) async throws -> VideoPlayerViewModel {
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), ["gone": .fails(.itemUnavailable)])
+        let source = RandomFeedSource(retryDelay: 0.05) { count, _, _ in
+            (0..<count).map { ArchiveIdentifier(identifier: names[$0 % names.count], collection: "test") }
+        }
+        return VideoPlayerViewModel(favoritesManager: try .isolated(), queue: makeQueue(source, library))
+    }
+
+    /// Issue #202: this said that the Internet Archive was not responding.
+    @Test
+    func presetWithOnlyARemovedVideo_saysSo_untilAnotherPresetIsChosen() async throws {
+        let model = try await makeModel(offering: ["gone"])
+        let gone = HomeFeedPool(presetID: "test", identifiers: ["gone"])
+        // The model reads the stored settings once more after it was made, so keep this preset chosen
+        @MainActor func saysSo() -> Bool {
+            model.applySettings(gone)
+            return model.errorMessage?.contains("no longer available") == true
+        }
+        await eventually("says so") { saysSo() }
+        #expect(!model.isInitializing && model.feedQueue.current == nil)
+        await always("stays", for: 1.5) { saysSo() }
+
+        // "Try Again" goes back to the loading screen, and then it says so again
+        model.retry()
+        #expect(model.errorMessage == nil && model.isInitializing)
+        await eventually("says it again") { saysSo() }
+
+        // Another preset ends the message at once
+        model.applySettings(HomeFeedPool(presetID: "other", collections: ["test"]))
+        #expect(model.errorMessage == nil && model.isInitializing)
+        await always("no old message", for: 1.5) { model.errorMessage == nil }
+        model.feedQueue.endSession()
+    }
+
+    @Test
+    func presetWithARemovedVideo_andAnotherOne_playsTheOther() async throws {
+        let model = try await makeModel(offering: ["gone", "fine"])
+        model.applySettings(HomeFeedPool(presetID: "test", identifiers: ["gone", "fine"]))
+        await eventually("plays") { model.feedQueue.isPlayingCurrent }
+        #expect(model.currentIdentifier == "fine" && model.errorMessage == nil && !model.isInitializing)
+        model.feedQueue.endSession()
+    }
+
+    /// Issue #161: the video used to stay paused after its preset was chosen.
+    @Test
+    func savingToAPreset_pausesTheVideo_andGoesOnWithTheSameOne() async throws {
+        let model = try await makeModel()
+        await playsSteadily(model.feedQueue)
+        let current = model.feedQueue.current
+        await model.saveIdentifier()
+        #expect(model.isShowingPresetSelection && model.presetSelectionData?.identifier == current?.identifier)
+        #expect(!model.feedQueue.isPlayingCurrent)
+        model.isShowingPresetSelection = false
+        await model.resumePlayback() // What the closing sheet does
+        #expect(model.feedQueue.isPlayingCurrent && model.feedQueue.current === current)
+        model.feedQueue.endSession()
+    }
+
+    /// Issue #166: the buttons that VoiceOver offers instead of swiping.
+    @Test
+    func nextAndPreviousButtons_moveLikeASwipe() async throws {
+        let model = try await makeModel()
+        let queue = model.feedQueue
+        await eventually("ready") { queue.isPlayingCurrent && queue.next?.isReady == true }
+        let first = queue.current
+        model.showPreviousVideo()
+        #expect(queue.current === first, "there is none before the first")
+        model.setTemporaryPlaybackRate(rate: 2)
+        model.showNextVideo()
+        #expect(queue.current !== first && queue.isPlayingCurrent)
+        #expect(model.currentIdentifier == queue.current?.identifier)
+        model.showPreviousVideo()
+        #expect(queue.current === first && queue.isPlayingCurrent)
+        await eventually("normal speed") { queue.current?.player?.rate == 1 }
+        queue.endSession()
+    }
+
+    @Test
+    func stateOfTheVideo_isSpoken() {
+        func state(_ slot: QueueSlot.State, playing: Bool = false, offline: Bool = false) -> String {
+            VideoAccessibility.state(of: slot, isPlaying: playing, isOffline: offline)
+        }
+        #expect(state(.ready, playing: true, offline: true) == "Playing")
+        #expect(state(.ready) == "Paused")
+        #expect([.idle, .resolving, .buffering, .waiting].map { state($0) } == Array(repeating: "Loading", count: 4))
+        #expect(state(.buffering, offline: true) == "No internet connection")
+        #expect(state(.unavailable(.itemUnavailable), playing: true) == "Not available")
+    }
+
+    /// Issue #77: the settings on the error screen are the way out of a preset without a playable video.
+    @Test
+    func otherPreset_endsTheErrorScreen() async throws {
+        let stuck = Dictionary(uniqueKeysWithValues: (0..<24).map { ("v\($0)", Library.Entry.never) })
+        let model = try await makeModel(stuck)
+        model.errorMessage = "The Internet Archive is not responding. Still trying to load a video."
+        await always("stuck", for: 0.3) { model.feedQueue.current == nil && model.errorMessage != nil }
+        var pool = HomeFeedPool.current()
+        for round in 0..<3 where model.feedQueue.current == nil {
+            pool.presetID = "another \(round)"
+            model.applySettings(pool)
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        await eventually("plays") { model.feedQueue.isPlayingCurrent }
+        #expect(model.errorMessage == nil && !model.isInitializing)
+        // As the settings do while they are open
+        await model.pausePlayback()
+        #expect(!model.feedQueue.isPlayingCurrent)
+        await model.resumePlayback()
+        #expect(model.feedQueue.isPlayingCurrent)
+        model.feedQueue.endSession()
     }
 
     @Test

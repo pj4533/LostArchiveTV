@@ -5,11 +5,10 @@ struct SearchResult: Identifiable, Equatable {
     let identifier: ArchiveIdentifier
     let score: Float
     let metadata: [String: String]
-    var fileCount: Int?
     
     // Computed properties for UI display
-    var title: String { metadata["title"] ?? identifier.identifier }
-    var description: String { metadata["description"] ?? "" }
+    var title: String { metadata["title"].flatMap(DisplayText.title) ?? identifier.identifier }
+    var description: String { metadata["description"].map(DisplayText.clean) ?? "" }
     var year: Int? { 
         guard let yearStr = metadata["year"], let year = Int(yearStr) else { return nil }
         return year
@@ -23,8 +22,7 @@ struct SearchResult: Identifiable, Equatable {
     static func == (lhs: SearchResult, rhs: SearchResult) -> Bool {
         return lhs.identifier == rhs.identifier &&
                lhs.score == rhs.score &&
-               lhs.metadata == rhs.metadata &&
-               lhs.fileCount == rhs.fileCount
+               lhs.metadata == rhs.metadata
     }
 }
 

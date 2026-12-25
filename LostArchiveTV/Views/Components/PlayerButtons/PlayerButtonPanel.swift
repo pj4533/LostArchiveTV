@@ -4,19 +4,20 @@ struct PlayerButtonPanel<Provider: VideoControlProvider>: View {
     @ObservedObject var provider: Provider
     var showSettingsButton: Bool = true
     var settingsAction: (() -> Void)? = nil
-    var backAction: (() -> Void)? = nil
     /// Pauses the video itself, if it can be trimmed.
     var trimAction: (() -> Void)
     let canTrim: Bool
     var identifier: String?
     /// For a page that shows another video than the provider's current one.
     var isFavorite: Bool?
+    var canFavorite = true
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     
     var body: some View {
         HStack {
             Spacer() // This pushes the VStack to the right edge
             
-            VStack(spacing: 12) {
+            VStack(spacing: PlayerLayout.isWide(verticalSizeClass) ? 0 : 12) {
                 // Top button - either Settings or placeholder
                 if showSettingsButton, let settingsAction = settingsAction {
                     SettingsButton(
@@ -40,7 +41,7 @@ struct PlayerButtonPanel<Provider: VideoControlProvider>: View {
                 FavoriteButton(
                     isFavorite: isFavorite ?? provider.isFavorite,
                     action: { provider.toggleFavorite() },
-                    disabled: provider.currentIdentifier == nil
+                    disabled: provider.currentIdentifier == nil || !canFavorite
                 )
 
                 // Save identifier button
@@ -79,13 +80,6 @@ struct PlayerButtonPanel<Provider: VideoControlProvider>: View {
                     action: trimAction,
                     disabled: !canTrim
                 )
-                
-                // Download button with progress indicator
-                // VideoDownloadButton(
-                //     downloadViewModel: provider.downloadViewModel,
-                //     provider: provider,
-                //     disabled: provider.currentIdentifier == nil
-                // )
                 
                 // Archive.org link button
                 ArchiveButton(identifier: identifier ?? provider.currentIdentifier)

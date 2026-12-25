@@ -53,7 +53,7 @@ struct TrimmedVideoFileTests {
         try files.createDirectory(at: directory.appendingPathComponent("trimmed_folder.mp4"), withIntermediateDirectories: true)
         defer { try? files.removeItem(at: directory) }
         let kept = ["my_trimmed_1.mp4", "trim_1.mp4", "trimmed_notes.txt", "trimmed_1.mp4.part", "video.mp4"]
-        for name in kept + ["trimmed_20250627_183000.mp4", "trimmed_20250627_183001.mp4"] {
+        for name in kept + ["trim_\(UUID().uuidString).mp4", "trimmed_20250627_183000.mp4", "trimmed_20250627_183001.mp4"] {
             #expect(files.createFile(atPath: directory.appendingPathComponent(name).path, contents: Data([1])))
         }
         

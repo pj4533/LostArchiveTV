@@ -98,16 +98,6 @@ class PresetManager: ObservableObject {
         return preset.savedIdentifiers
     }
     
-    /// Gets all identifiers from the currently selected preset as ArchiveIdentifiers
-    /// - Returns: Array of ArchiveIdentifiers from the selected preset, or empty array if no preset
-    func getArchiveIdentifiers() -> [ArchiveIdentifier] {
-        guard let preset = getSelectedPreset() else {
-            return []
-        }
-        
-        return preset.savedIdentifiers.map { $0.archiveIdentifier }
-    }
-    
     // MARK: - Identifier Management
     
     /// Adds an identifier to the currently selected preset
@@ -119,27 +109,7 @@ class PresetManager: ObservableObject {
             logger.error("Cannot add identifier - no preset selected")
             return false
         }
-        
-        var updatedPreset = preset
-        
-        // Don't add duplicates
-        guard !updatedPreset.savedIdentifiers.contains(where: { $0.identifier == newIdentifier.identifier }) else {
-            return false
-        }
-        
-        updatedPreset.savedIdentifiers.append(newIdentifier)
-        preferences.updatePreset(updatedPreset)
-        
-        // Update current preset if this is the selected one
-        if updatedPreset.isSelected {
-            currentPreset = updatedPreset
-        }
-        
-        // Send Combine event and update published identifiers
-        presetEvents.send(.identifierAdded(newIdentifier, presetId: preset.id))
-        identifiers = loadIdentifiers()
-        
-        return true
+        return addIdentifier(newIdentifier, toPresetWithId: preset.id)
     }
     
     /// Removes an identifier from the currently selected preset
@@ -151,27 +121,7 @@ class PresetManager: ObservableObject {
             logger.error("Cannot remove identifier - no preset selected")
             return false
         }
-        
-        var updatedPreset = preset
-        
-        // Check if the identifier exists before trying to remove
-        guard updatedPreset.savedIdentifiers.contains(where: { $0.id == id }) else {
-            return false
-        }
-        
-        updatedPreset.savedIdentifiers.removeAll(where: { $0.id == id })
-        preferences.updatePreset(updatedPreset)
-        
-        // Update current preset if this is the selected one
-        if updatedPreset.isSelected {
-            currentPreset = updatedPreset
-        }
-        
-        // Send Combine event and update published identifiers
-        presetEvents.send(.identifierRemoved(id: id, presetId: preset.id))
-        identifiers = loadIdentifiers()
-        
-        return true
+        return removeIdentifier(withId: id, fromPresetWithId: preset.id)
     }
     
     /// Removes an identifier from a specific preset
@@ -198,7 +148,7 @@ class PresetManager: ObservableObject {
         preferences.updatePreset(updatedPreset)
         
         // Update current preset if we're removing from the selected preset
-        if let selected = currentPreset, selected.id == presetId {
+        if updatedPreset.isSelected || currentPreset?.id == presetId {
             currentPreset = updatedPreset
             identifiers = loadIdentifiers()
         }
@@ -235,7 +185,7 @@ class PresetManager: ObservableObject {
         preferences.updatePreset(updatedPreset)
         
         // Update current preset if we're adding to the selected preset
-        if let selected = currentPreset, selected.id == presetId {
+        if updatedPreset.isSelected || currentPreset?.id == presetId {
             currentPreset = updatedPreset
             identifiers = loadIdentifiers()
         }
@@ -256,41 +206,5 @@ class PresetManager: ObservableObject {
         }
         
         return preset.savedIdentifiers
-    }
-    
-    /// Checks if an identifier exists in a specific preset
-    /// - Parameters:
-    ///   - identifier: The identifier string to check
-    ///   - presetId: The ID of the preset to check
-    /// - Returns: True if the identifier exists in the preset
-    func presetContains(identifier: String, inPresetWithId presetId: String) -> Bool {
-        let allPresets = preferences.getAllPresets()
-        guard let preset = allPresets.first(where: { $0.id == presetId }) else {
-            return false
-        }
-        
-        return preset.savedIdentifiers.contains(where: { $0.identifier == identifier })
-    }
-    
-    /// Gets presets that contain a specific identifier
-    /// - Parameter identifier: The identifier string to check
-    /// - Returns: Array of presets that contain the identifier
-    func getPresetsThatContain(identifier: String) -> [FeedPreset] {
-        let allPresets = preferences.getAllPresets()
-        return allPresets.filter { preset in
-            preset.savedIdentifiers.contains(where: { $0.identifier == identifier })
-        }
-    }
-    
-    // MARK: - Legacy Compatibility
-    
-    /// For backward compatibility during migration - refreshes the selected preset
-    /// This should only be called during migration or when we need to force consistency
-    func refreshSelectedPreset() {
-        if let selectedPreset = getSelectedPreset() {
-            preferences.updatePreset(selectedPreset)
-            currentPreset = selectedPreset
-            identifiers = loadIdentifiers()
-        }
     }
 }

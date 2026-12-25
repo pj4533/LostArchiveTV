@@ -207,6 +207,13 @@ extension Color {
 // Custom shape to draw only the edge border
 struct EdgeBorder: Shape {
     let width: CGFloat
+    let cornerRadius: CGFloat
+    
+    @MainActor
+    init(width: CGFloat) {
+        self.width = width
+        cornerRadius = ScreenCorners.radius
+    }
     
     // Add animation support
     var animatableData: CGFloat {
@@ -215,9 +222,6 @@ struct EdgeBorder: Shape {
     }
     
     func path(in rect: CGRect) -> Path {
-        // Get the device corner radius from our service
-        let cornerRadius = ScreenCornerService.shared.cornerRadius
-        
         // Use our helper to create a path with the correct device corner radius
         return DeviceScreenShape.borderPath(in: rect, cornerRadius: cornerRadius, lineWidth: width)
     }

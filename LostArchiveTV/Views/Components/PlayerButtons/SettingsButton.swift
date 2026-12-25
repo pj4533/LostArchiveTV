@@ -10,5 +10,6 @@ struct SettingsButton: View {
             action: action,
             disabled: disabled
         )
+        .accessibilityLabel("Settings")
     }
 }

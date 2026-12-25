@@ -58,7 +58,6 @@ class QueueFeedViewModel: BaseVideoViewModel {
         currentCollection = slot.descriptor.identifier.collection
         currentTitle = text.title ?? slot.identifier
         currentDescription = text.description
-        currentFilename = video?.mp4File.name
         totalFiles = video?.totalFiles ?? 0
     }
 
@@ -80,6 +79,19 @@ class QueueFeedViewModel: BaseVideoViewModel {
 
     override func resumePlayback() async { feedQueue.setPlaying(true) }
 
+    /// The same as swiping, for people who use a button.
+    func showNextVideo() {
+        guard feedQueue.canAdvance else { return }
+        resetPlaybackRate()
+        feedQueue.advance()
+    }
+
+    func showPreviousVideo() {
+        guard feedQueue.canGoBack else { return }
+        resetPlaybackRate()
+        feedQueue.goBack()
+    }
+
     override func restartVideo() { feedQueue.restart() }
 
     // Changing the rate starts a player, which must not happen before its video is ready.
@@ -99,8 +111,8 @@ class QueueFeedViewModel: BaseVideoViewModel {
         let duration: CMTime
     }
 
-    /// Pauses the current video for trimming. Nil, without a pause, when it has not loaded: the trim screen uses its
-    /// player and needs its length.
+    /// Pauses the current video for trimming. Nil, without a pause, when it has not loaded: then nobody knows yet
+    /// where in the video to start.
     func beginTrimming() -> TrimStart? {
         guard feedQueue.current?.isReady == true, let time = currentVideoTime, let duration = currentVideoDuration,
               time.isNumeric, duration.isNumeric else { return nil }
@@ -129,6 +141,10 @@ class QueueFeedViewModel: BaseVideoViewModel {
     override var isFavorite: Bool { feedQueue.current.map(isFavorite) ?? false }
 
     func isFavorite(_ slot: QueueSlot) -> Bool { favoritesManager.isFavoriteIdentifier(slot.identifier) }
+
+    /// A favorite is a certain file of the item, which is known once the video has been looked up. One can always be
+    /// removed.
+    func canToggleFavorite(_ slot: QueueSlot) -> Bool { slot.video != nil || isFavorite(slot) }
 
     /// Saves the very file and start position on screen. A favorite can be removed even if its video does not load.
     override func toggleFavorite() {

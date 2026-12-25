@@ -16,8 +16,6 @@ class SearchViewModel: ListFeedViewModel {
     }
 
     private let list: ResultList
-    let archiveService: ArchiveService
-
     @Published var searchResults: [SearchResult] = [] {
         didSet {
             list.results = searchResults
@@ -29,21 +27,13 @@ class SearchViewModel: ListFeedViewModel {
         didSet { list.feed = linkedFeedViewModel }
     }
 
-    // File count cache to avoid repeated API calls
-    // Using dual approach: nonisolated storage for synchronous reads + Published for UI updates
-    internal nonisolated(unsafe) var _fileCountCache: [String: Int] = [:]
-    @Published var fileCountCacheVersion: Int = 0
-
     init(favoritesManager: FavoritesManager, feedName: String = "SearchViewModel",
          configuration: PlaybackQueue.Configuration = .init(), connectivity: AsyncStream<NetworkConditions>? = nil,
          resolve: PlaybackQueue.Resolver? = nil) {
         let list = ResultList()
-        // The same service that counts the files of the results, so that their metadata is known when one is opened
-        let archiveService = ArchiveService()
-        let resolver = VideoResolver(archiveService: archiveService)
+        let resolver = VideoResolver(archiveService: ArchiveService())
         let lookUp = resolve ?? { try await resolver.resolve($0) }
         self.list = list
-        self.archiveService = archiveService
         super.init(feedName: feedName,
                    source: ListFeedSource(items: { list.results.map(\.identifier) },
                                           hasMore: { list.feed?.hasMoreItems ?? false },

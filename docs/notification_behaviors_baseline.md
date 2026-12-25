@@ -1,4 +1,4 @@
-> **Note.** The video cache, transition and buffering classes named here have been removed. See [preloading_and_cacheing.md](preloading_and_cacheing.md) for how loading works now.
+> **Historic.** This describes the app before the move to Combine. Most of these notifications have been removed. See [preloading_and_cacheing.md](preloading_and_cacheing.md) for how loading works now.
 
 # Notification Behaviors Baseline Documentation
 
