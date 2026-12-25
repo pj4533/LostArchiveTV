@@ -3,7 +3,8 @@
 #   scripts/testflight.sh             archive + export only (no upload)
 #   scripts/testflight.sh --upload    archive + export + upload to TestFlight
 # Needs an App Store Connect team key (Admin) configured in $CONF, and the five API values in the
-# gitignored LostArchiveTV-Dev scheme. Uses only Apple tools. Never prints secret values.
+# gitignored LostArchiveTV-Dev scheme. Uses only Apple tools, and scripts/packager/build.sh, which loads
+# source code and build tools with fixed checksums. Never prints secret values.
 set -euo pipefail
 set +x; umask 077
 
@@ -34,6 +35,12 @@ OUT="${LATV_OUT:-$HOME/Library/Logs/LostArchiveTV-release/$(date +%Y%m%d-%H%M%S)
 mkdir "$WORK/src"
 git -C "$REPO" archive HEAD | tar -x -C "$WORK/src"
 
+# The library with FFmpeg is not in git. It is built from HEAD's recipe; finished parts are kept in the checkout's
+# .build folder, so only the first release takes the few minutes. Without it there is no release.
+echo "Building the packager library"
+PACKAGER_WORK="${PACKAGER_WORK:-$REPO/.build/packager}" "$WORK/src/scripts/packager/build.sh" \
+  || { echo "No release without Packager.xcframework." >&2; exit 1; }
+
 # Fill the placeholders in the temp copy of SecretsTemplate.swift itself: one Secrets struct, no collision.
 /usr/bin/python3 -I - "$SECRETS_SCHEME" "$WORK/src/LostArchiveTV/SecretsTemplate.swift" <<'PY'
 import sys, xml.etree.ElementTree as ET
@@ -59,6 +66,7 @@ echo "Building HEAD $(git -C "$REPO" rev-parse --short HEAD), build number: $BUI
 
 xcodebuild archive -project "$WORK/src/LostArchiveTV.xcodeproj" -scheme "$SCHEME" -configuration Release \
   -destination 'generic/platform=iOS' -derivedDataPath "$WORK/dd" -archivePath "$WORK/LATV.xcarchive" \
+  'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) PACKAGER_REQUIRED' \
   CURRENT_PROJECT_VERSION="$BUILD" "${AUTH[@]}" >"$OUT/archive.log" 2>&1 \
   || { grep -E 'error:|FAILED' "$OUT/archive.log" >&2; echo "Log: $OUT/archive.log" >&2; exit 1; }
 
