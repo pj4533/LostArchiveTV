@@ -72,6 +72,7 @@ extension PlaybackQueue {
         slot.failures = [:]
         slot.failedLookups = 0
         slot.isSlow = false
+        slot.shortages = 0
     }
 
     // MARK: - Lookup
@@ -292,6 +293,7 @@ extension PlaybackQueue {
 
     private func loadSucceeded(_ slot: QueueSlot) {
         slot.isSlow = false
+        slot.shortages = 0
         slot.loadBegan = nil
         failureStreak = 0
         planHold = nil
@@ -362,9 +364,12 @@ extension PlaybackQueue {
     func playbackFailed(_ slot: QueueSlot, _ failure: PlaybackFailure) {
         guard slot.player != nil else { return }
         rememberPosition(slot)
+        // Loaded with few other players around
+        let hadRoom = shortageBegan.map { slot.loadStarted > $0 } ?? false
         slot.releasePlayer()
         slot.isPrimed = false
         slot.attempts += 1
+        if failure == .noResources || (failure == .decodeFailed && !hadRoom) { return waitForResources(slot, failure) }
         if network.isSatisfied { slot.isSlow = true }
         logRetry(slot, failure, step: "play")
         if !network.isSatisfied {
@@ -388,6 +393,21 @@ extension PlaybackQueue {
                 useNextSource(slot)
             }
         }
+        publish()
+        scheduleUpdate()
+    }
+
+    /// The device has no decoder or memory left, or may have none, which says nothing about the video. A phone decodes
+    /// only so many at once. The neighbours give up their players, and this video is tried again from the same source.
+    private func waitForResources(_ slot: QueueSlot, _ failure: PlaybackFailure) {
+        slot.shortages += 1
+        // Others may go first when that did not help
+        if slot.shortages > 1 { slot.isSlow = true }
+        logRetry(slot, failure, step: "resources")
+        shortageBegan = now
+        slot.state = .waiting
+        let delay = configuration.backoff.isEmpty ? 1 : configuration.backoff[min(slot.shortages, configuration.backoff.count) - 1]
+        slot.retryAt = now + (slot === current ? min(delay, 1) : delay)
         publish()
         scheduleUpdate()
     }

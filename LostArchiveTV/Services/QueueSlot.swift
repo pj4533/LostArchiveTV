@@ -101,6 +101,8 @@ final class QueueSlot: ObservableObject, Identifiable {
     var failures: [URL: PlaybackFailure] = [:]
     /// Lookups in a row that gave a lasting reason not to play.
     var failedLookups = 0
+    /// Times in a row that the device had no decoder or memory left for it.
+    var shortages = 0
 
     private static var count = 0
 

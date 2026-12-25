@@ -249,5 +249,49 @@ struct PrimingTests {
         await eventually("a new asset, primed") { slot.isSwipeReady && slot.video?.asset !== asset }
         queue.endSession()
     }
+
+    // MARK: - Short of decoders
+
+    @Test
+    func deviceWithoutDecoders_freesItsNeighbours_andNeverGivesTheVideoUp() async throws {
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.shortageQuiet = 1.5
+        let url = try await QueueTestClips.shared.clip(seconds: 30)
+        let queue = makeQueue(list(), Library(good: url), configuration)
+        queue.start()
+        await eventually("stocked") { queue.readyAhead(3) && queue.ahead.prefix(12).allSatisfy(\.isSwipeReady) }
+        let next = try #require(queue.next)
+        for _ in 0..<8 {
+            await eventually("has a player") { next.player != nil }
+            queue.playbackFailed(next, .noResources)
+            #expect(!next.isUnavailable && next.failures.isEmpty)
+            await eventually("made room") { queue.livePlayers <= 2 }
+        }
+        #expect(queue.next === next && queue.ahead[5].isPrimed, "the stock needs no decoders")
+        await eventually("plays after all") { next.isReady }
+        #expect(next.video?.videoURL == url)
+        await eventually("full again") { queue.readyAhead(3) }
+        queue.endSession()
+    }
+
+    /// Decoding can also fail because the file is broken. That shows when it fails with few other players around.
+    @Test
+    func failedDecoding_countsAgainstTheVideo_onlyWithRoomToDecode() async throws {
+        let queue = makeQueue(list(), Library(good: try await QueueTestClips.shared.clip(seconds: 30)))
+        queue.start()
+        await eventually("ready") { queue.readyAhead(3) }
+        let next = try #require(queue.next), second = queue.ahead[1]
+        // Both fail in the same moment, from the same shortage
+        queue.playbackFailed(next, .decodeFailed)
+        queue.playbackFailed(second, .decodeFailed)
+        #expect(next.failures.isEmpty && second.failures.isEmpty)
+        for _ in 0..<12 where !next.isUnavailable {
+            await eventually("tried again") { next.player != nil || next.isUnavailable }
+            queue.playbackFailed(next, .decodeFailed)
+        }
+        #expect(next.state == .unavailable(.decodeFailed))
+        await eventually("the other one is fine") { second.isReady }
+        queue.endSession()
+    }
 }
 }

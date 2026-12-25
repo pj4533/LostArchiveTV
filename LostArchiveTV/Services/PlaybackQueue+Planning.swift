@@ -172,8 +172,10 @@ extension PlaybackQueue {
 
     /// Decides which videos hold a player now, and starts what is missing, the most urgent first.
     private func load() {
-        let lookahead = min(network.lookahead(maximum: configuration.lookahead), memory == .tight ? 2 : .max)
-        let trailing = configuration.trailing
+        // Only until the shortage is over
+        let most = memory == .tight ? 2 : .max, few = shortageBegan == nil ? Int.max : 1
+        let lookahead = min(network.lookahead(maximum: configuration.lookahead), most, few)
+        let trailing = min(configuration.trailing, few)
         let isForward = direction == .forward
         // The side the user is moving to gets more. The other side never gets less than what a turn needs.
         let next = window(ahead, count: isForward ? lookahead : min(lookahead, trailing))
@@ -183,7 +185,7 @@ extension PlaybackQueue {
 
         let upcoming = isForward ? ahead : behind.reversed(), passed = isForward ? behind.reversed() : ahead
         let depth = primeDepth
-        let stock = interleave(stockWindow(upcoming, depth.travel), stockWindow(passed, depth.other))
+        let stock = shortageBegan != nil ? [] : interleave(stockWindow(upcoming, depth.travel), stockWindow(passed, depth.other))
             .filter { !liveIDs.contains($0.id) }
         // Further than new data is loaded for, because what is downloaded costs nothing more
         let spare = configuration.primeDepth + configuration.flickExtra
@@ -195,7 +197,7 @@ extension PlaybackQueue {
         let lookups = upcoming.prefix(max(leading.load.count, depth.travel) + configuration.extraResolved)
         let lookedUp = Set((lookups + stock).map(\.id))
         for slot in behind + ahead where !liveIDs.contains(slot.id) {
-            let mayFinish = network.isGenerous && keptData.contains(slot.id)
+            let mayFinish = shortageBegan == nil && network.isGenerous && keptData.contains(slot.id)
             let isPriming = mayFinish && slot.state == .buffering && !slot.isPrimed
             if slot.player != nil && !isPriming || slot.state == .resolving && !lookedUp.contains(slot.id) { park(slot) }
         }
@@ -289,9 +291,9 @@ extension PlaybackQueue {
     private func window(_ slots: [QueueSlot], count: Int) -> (load: [QueueSlot], keep: [QueueSlot]) {
         let playable = slots.filter { !$0.isUnavailable }
         let healthy = playable.filter { !$0.isSlow }
-        let kept = healthy.prefix(memory == .tight ? count : max(count, configuration.keep))
+        let kept = healthy.prefix(memory == .tight || shortageBegan != nil ? count : max(count, configuration.keep))
         // The ones that are loading go on. Free places go to the ones that have waited longest, so all get a turn.
-        let places = min(configuration.slowPlayers, network.lookahead(maximum: configuration.slowPlayers))
+        let places = min(configuration.slowPlayers, network.lookahead(maximum: configuration.slowPlayers), shortageBegan == nil ? .max : 1)
         // Where videos are primed, only a slow one that is next in line loads here. Further away it has time to load
         // enough. Taken in early, it counted as ready with a second of video, and its picture came late.
         let reach = primeDepth.travel > 0 ? count : configuration.lookahead + configuration.extraPlanned

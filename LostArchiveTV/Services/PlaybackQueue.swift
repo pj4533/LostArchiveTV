@@ -101,6 +101,8 @@ final class PlaybackQueue: ObservableObject {
         var backoff = [1.0, 2, 4, 8, 15]
         /// How long after a memory warning the first limits end. The others last twice as long.
         var memoryQuiet = 60.0
+        /// How long the queue holds fewer players after the device ran out of decoders.
+        var shortageQuiet = 30.0
         var tick = 0.25
         /// Forward buffer of videos that are not on screen.
         var neighbourBuffer = 10.0
@@ -169,6 +171,8 @@ final class PlaybackQueue: ObservableObject {
     private var place = 0
     /// The slots that hold a player until the user has moved away from them. Any other slot with a player is priming.
     var liveIDs: Set<UUID> = []
+    /// When the device last ran out of decoders. Nil once that is long enough ago.
+    var shortageBegan: Double?
 
     /// Identifiers planned in an unordered feed, oldest first.
     var recent: [String] = []
@@ -577,6 +581,10 @@ final class PlaybackQueue: ObservableObject {
             let before = memory
             updateMemory()
             if memory != before { update() }
+        }
+        if let shortageBegan, now - shortageBegan > configuration.shortageQuiet {
+            self.shortageBegan = nil
+            update()
         }
         if let planHold, now >= planHold {
             self.planHold = nil

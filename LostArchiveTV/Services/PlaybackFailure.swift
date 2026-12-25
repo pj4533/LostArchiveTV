@@ -5,6 +5,7 @@
 
 import AVFoundation
 import Foundation
+import VideoToolbox
 
 /// Why a video could not be loaded or played. The single classifier for every error the queue sees.
 enum PlaybackFailure: Error, Equatable {
@@ -15,6 +16,10 @@ enum PlaybackFailure: Error, Equatable {
     /// The server has no such file.
     case fileMissing
     case undecodable
+    /// Decoding failed. Either the file is broken, or the device had no decoder left and did not say so.
+    case decodeFailed
+    /// The device has no decoder or memory left. That is never the video's fault.
+    case noResources
     /// The file opens, but holds no picture that iOS can show: an unknown kind of video, or only sound.
     case noPicture
     /// Metadata or the first video data did not arrive in time.
@@ -27,11 +32,11 @@ enum PlaybackFailure: Error, Equatable {
 
     enum Recovery { case skip, retry }
 
-    /// Network trouble can pass, so it is worth retrying. Anything else will fail again.
+    /// Trouble with the network or the device can pass, so it is worth retrying. Anything else will fail again.
     var recovery: Recovery {
         switch self {
-        case .itemUnavailable, .noPlayableFile, .fileMissing, .undecodable, .noPicture: return .skip
-        case .timedOut, .offline, .server, .badAnswer, .unknown: return .retry
+        case .itemUnavailable, .noPlayableFile, .fileMissing, .undecodable, .decodeFailed, .noPicture: return .skip
+        case .timedOut, .offline, .server, .badAnswer, .noResources, .unknown: return .retry
         }
     }
 
@@ -87,11 +92,13 @@ enum PlaybackFailure: Error, Equatable {
 
     private static func classify(_ error: NSError, depth: Int) -> PlaybackFailure {
         if let status = error.userInfo["HTTPStatusCode"] as? Int { return classify(httpStatus: status) }
-        if let known = classifyCode(error) { return known }
+        let known = classifyCode(error)
+        if let known, known != .decodeFailed { return known }
         if depth < 5, let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError {
             let inner = classify(underlying, depth: depth + 1)
             if case .unknown = inner {} else { return inner }
         }
+        if let known { return known }
         // AVFoundation reports a page that is not a video as a bad format or a badly configured server. Check the
         // underlying error first, because it can name the real cause, such as a missing file.
         if error.domain == AVFoundationErrorDomain,
@@ -118,10 +125,20 @@ enum PlaybackFailure: Error, Equatable {
             return error.code == Int(ENOENT) ? .fileMissing : nil
         case AVFoundationErrorDomain:
             switch error.code {
-            case AVError.decoderNotFound.rawValue, AVError.decodeFailed.rawValue, AVError.failedToParse.rawValue,
+            case AVError.decodeFailed.rawValue: return .decodeFailed
+            case AVError.decoderTemporarilyUnavailable.rawValue, AVError.outOfMemory.rawValue,
+                 AVError.mediaServicesWereReset.rawValue, AVError.operationInterrupted.rawValue:
+                return .noResources
+            case AVError.decoderNotFound.rawValue, AVError.failedToParse.rawValue,
                  AVError.fileFailedToParse.rawValue,
                  AVError.undecodableMediaData.rawValue, AVError.fileTypeDoesNotSupportSampleReferences.rawValue:
                 return .undecodable
+            default: return nil
+            }
+        case NSOSStatusErrorDomain:
+            switch OSStatus(truncatingIfNeeded: error.code) {
+            case kVTVideoDecoderNotAvailableNowErr, kVTAllocationFailedErr, kVTVideoDecoderRemovedErr: return .noResources
+            case kVTVideoDecoderBadDataErr, kVTVideoDecoderUnsupportedDataFormatErr: return .undecodable
             default: return nil
             }
         case "CoreMediaErrorDomain":

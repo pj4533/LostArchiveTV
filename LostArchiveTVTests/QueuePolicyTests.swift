@@ -8,6 +8,7 @@
 import AVFoundation
 import Foundation
 import Testing
+import VideoToolbox
 @testable import LATV
 
 struct SlotReadinessTests {
@@ -81,16 +82,32 @@ struct PlaybackFailureTests {
 
     @Test
     func lastingFaults_areNotRetriedForever() {
-        #expect(PlaybackFailure(avError(.decodeFailed)) == .undecodable)
+        #expect(PlaybackFailure(avError(.failedToParse)) == .undecodable)
+        #expect(PlaybackFailure(avError(.decodeFailed)) == .decodeFailed)
+        #expect(PlaybackFailure(avError(.decodeFailed, underlying: status(kVTVideoDecoderBadDataErr))) == .undecodable)
         #expect(PlaybackFailure(avError(.fileFormatNotRecognized)) == .undecodable)
         #expect(PlaybackFailure(avError(.unknown, underlying: NSError(domain: "CoreMediaErrorDomain", code: -12938))) == .fileMissing)
         #expect(PlaybackFailure(avError(.serverIncorrectlyConfigured,
                                         underlying: NSError(domain: "CoreMediaErrorDomain", code: -12938))) == .fileMissing)
         #expect(PlaybackFailure(NetworkError.serverError(statusCode: 404, message: "")) == .fileMissing)
         #expect(PlaybackFailure(NetworkError.serverError(statusCode: 403, message: "")) == .itemUnavailable)
-        for failure in [PlaybackFailure.undecodable, .fileMissing, .itemUnavailable, .noPlayableFile] {
+        for failure in [PlaybackFailure.undecodable, .decodeFailed, .fileMissing, .itemUnavailable, .noPlayableFile] {
             #expect(failure.recovery == .skip)
         }
+    }
+
+    private func status(_ code: OSStatus) -> NSError { NSError(domain: NSOSStatusErrorDomain, code: Int(code)) }
+
+    /// A phone that runs out of decoders must not cost the user a good video.
+    @Test
+    func shortagesOfTheDevice_areNotTheVideosFault() {
+        let failures = [
+            PlaybackFailure(avError(.decoderTemporarilyUnavailable)), PlaybackFailure(avError(.outOfMemory)),
+            PlaybackFailure(avError(.mediaServicesWereReset)),
+            PlaybackFailure(avError(.decodeFailed, underlying: status(kVTVideoDecoderNotAvailableNowErr))),
+            PlaybackFailure(avError(.unknown, underlying: status(kVTAllocationFailedErr))),
+        ]
+        for failure in failures { #expect(failure == .noResources && failure.recovery == .retry && !failure.isCertain) }
     }
 
     @Test

@@ -66,6 +66,9 @@ checks the tracks of every opened video, tries other copies of it, and otherwise
   are remembered with their position.
 - After a memory warning only the nearest videos stay loaded. The usual number of players comes back after a quiet
   minute, and the data of videos without a player after another one.
+- When the device runs out of decoders (`noResources`), only one video on each side keeps a player for half a minute, and
+  the video that failed is tried again. `decodeFailed` can mean the same, so it counts against a video only when it
+  happens again with that much room.
 
 `PlaybackQueue.Configuration` holds these numbers and all deadlines.
 
