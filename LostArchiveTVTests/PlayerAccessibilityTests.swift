@@ -78,6 +78,16 @@ struct PlayerAccessibilityTests {
             title()?.accessibilityDecrement()
             await eventually("moved back") { queue.current === first && title() != nil }
 
+            // Pages that were on screen before are not read either
+            for _ in 0..<2 {
+                let last = queue.current
+                #expect(element("Next Video")?.accessibilityActivate() == true)
+                await eventually("moved on") { queue.current !== last && title()?.accessibilityValue == "Playing" }
+            }
+            let left = queue.deck.pages.map(\.slot.identifier).filter { $0 != queue.current?.identifier }
+            await eventually("only the current one") { left.allSatisfy { !labels().contains($0) } }
+            #expect(labels().filter { $0 == "Next Video" }.count == 1 && labels().filter(buttons.contains) == buttons)
+
             await model.pausePlayback()
             await eventually("says so") { title()?.accessibilityValue == "Paused" }
         }
