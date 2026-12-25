@@ -28,6 +28,24 @@ enum ArchiveItem {
         archiveFile("EvolutionOfTheOilIndustry.mp4", "h.264", size: 40_944_308, length: "397.47",
                     original: "EvolutionOfTheOilIndustry.m4v"),
     ]
+    /// Computer Chronicles: besides the copies the Archive made, three that came with the upload, with all sound
+    /// behind all pictures. `_edit` is the largest of them.
+    static let bestOfComdex = [
+        archiveFile("BestofCo99.mp4", "h.264", size: 178_781_956, length: "1715.38", original: "BestofCo99.mpeg"),
+        archiveFile("BestofCo99.mpeg", "MPEG2", size: 709_613_772, length: "1715.34"),
+        archiveFile("BestofCo99_256kb.mp4", "256Kb MPEG4", size: 74_928_557, length: "1715.31"),
+        archiveFile("BestofCo99_512kb.mp4", "512Kb MPEG4", size: 124_743_811, length: "1715.38", original: "BestofCo99.mpeg"),
+        archiveFile("BestofCo99_64kb.mp4", "64Kb MPEG4", size: 33_325_939, length: "1715.31"),
+        archiveFile("BestofCo99_edit.mp4", "HiRes MPEG4", size: 274_024_580, length: "1715.31"),
+    ]
+    static let schoolSoftware = [
+        archiveFile("schoolsw.mp4", "h.264", size: 177_799_220, length: "1721.25", original: "schoolsw.mpeg"),
+        archiveFile("schoolsw.mpeg", "MPEG2", size: 1_140_325_196, length: "1721.18"),
+        archiveFile("schoolsw_256kb.mp4", "256Kb MPEG4", size: 75_122_498, length: "1721.19"),
+        archiveFile("schoolsw_512kb.mp4", "512Kb MPEG4", size: 125_045_494, length: "1721.22", original: "schoolsw.mpeg"),
+        archiveFile("schoolsw_64kb.mp4", "64Kb MPEG4", size: 33_346_894, length: "1721.19"),
+        archiveFile("schoolsw_edit.mp4", "HiRes MPEG4", size: 218_258_984, length: "1721.19"),
+    ]
     static let bangers = [
         archiveFile("Bangers & Mash - Voodoo Elvis - 1080p.ia.mp4", "h.264 IA", size: 29_407_521, length: "300.89",
                     original: "Bangers & Mash - Voodoo Elvis - 1080p.mp4"),
@@ -50,6 +68,47 @@ struct PlayableFileSelectorTests {
                      archiveFile("X_512kb.mp4", "512Kb MPEG4")]
         #expect(PlayableFileSelector.videos(in: files).map { $0.map(\.name) }
                 == [["X.ia.mp4", "X.mp4", "X.m4v", "X_512kb.mp4"]])
+    }
+
+    /// The app used to take these for four videos, and picked one of them at random.
+    @Test(arguments: [("BestofCo99", ArchiveItem.bestOfComdex), ("schoolsw", ArchiveItem.schoolSoftware)])
+    func uploadedCopies_areTheSameVideo_andTheLastChoice(name: String, files: [ArchiveFile]) {
+        let videos = PlayableFileSelector.videos(in: files)
+        #expect(videos.count == 1)
+        #expect(videos.first?.map(\.name)
+                == ["", "_512kb", "_64kb", "_256kb", "_edit"].map { "\(name)\($0).mp4" })
+    }
+
+    /// The names mean other things too. Without a file of the plain name they are videos of their own.
+    @Test
+    func uploadMarkers_withoutTheBaseName_stayApart() {
+        let files = [archiveFile("Talk_edit.mp4", "MPEG4"), archiveFile("Set_64kb.mp4", "MPEG4"), archiveFile("Set_256kb.mp4", "MPEG4")]
+        #expect(PlayableFileSelector.selectFiles(from: files).map(\.name) == ["Set_64kb.mp4", "Set_256kb.mp4", "Talk_edit.mp4"])
+    }
+
+    /// The plain name may belong to a file that does not play.
+    @Test
+    func theBaseName_canBeThatOfAnyFile() {
+        let files = [archiveFile("Film.mpeg", "MPEG2"), archiveFile("Film_edit.mp4", "HiRes MPEG4"),
+                     archiveFile("Film_512kb.mp4", "512Kb MPEG4", size: 9_000_000, original: "Film.mpeg")]
+        #expect(PlayableFileSelector.videos(in: files).map { $0.map(\.name) } == [["Film_512kb.mp4", "Film_edit.mp4"]])
+    }
+
+    /// An upload that is slow to start is better than a copy that may not start at all, but not one that broke off.
+    @Test
+    func soundApartCopies_goBehindHugeOnes_andBeforeCutShortOnes() {
+        let huge = archiveFile("Film.mp4", "MPEG4", size: 3_000_000_000, length: "600")
+        let apart = archiveFile("Film_edit.mp4", "HiRes MPEG4", size: 200_000_000, length: "600")
+        let short = archiveFile("Film.ia.mp4", "h.264 IA", size: 4_000_000, length: "60", original: "Film.mp4")
+        #expect(PlayableFileSelector.videos(in: [short, apart, huge]).first?.map(\.name)
+                == ["Film.mp4", "Film_edit.mp4", "Film.ia.mp4"])
+    }
+
+    /// A favorite whose uploaded copy was removed is found again through the other copies.
+    @Test
+    func missingUploadedCopy_isReplacedByTheSameVideo() {
+        let files = ArchiveItem.bestOfComdex.filter { $0.name != "BestofCo99_64kb.mp4" } + ArchiveItem.gasolineAge
+        #expect(VideoResolver.file(ofFavorite: "BestofCo99_64kb.mp4", in: files)?.name == "BestofCo99.mp4")
     }
 
     @Test
@@ -203,6 +262,18 @@ struct MetadataAnswerTests {
         for odd in ["[]", "null", #""none""#, #"{"workable":{}}"#, #"{"workable":[{"server":1}]}"#] {
             #expect(try decode(item + odd + "}").alternates?.workable.isEmpty ?? true, "\(odd)")
         }
+    }
+
+    @Test
+    func replacementMarks_areRead_andNeverMakeAnItemUnreadable() throws {
+        let json = #"{"files":[{"name":"a.mp4","mtime":"1670666998","sha1":"2691659a","source":"derivative"},"#
+            + #"{"name":"b.mp4","mtime":1670666998,"sha1":["x"],"source":null},{"name":"c.mp4"}]}"#
+        let files = try ArchiveService.decodeMetadata(Data(json.utf8)).files
+        #expect(files.map(\.mtime?.value) == ["1670666998", nil, nil])
+        #expect(files.map(\.sha1?.value) == ["2691659a", nil, nil])
+        #expect(files.map(\.source?.value) == ["derivative", nil, nil])
+        // As favorites store it
+        #expect(try JSONDecoder().decode([ArchiveFile].self, from: JSONEncoder().encode(files)).first == files.first)
     }
 
     @Test
