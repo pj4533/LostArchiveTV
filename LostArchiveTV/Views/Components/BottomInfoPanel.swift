@@ -11,6 +11,8 @@ struct BottomInfoPanel: View {
     let totalFiles: Int?
     /// The feed's videos, for the buffer display.
     let queue: PlaybackQueue
+    let accessibility: VideoAccessibility
+    let isTitleFocused: AccessibilityFocusState<Bool>.Binding
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     
@@ -29,9 +31,10 @@ struct BottomInfoPanel: View {
             currentTime: currentTime,
             duration: duration.isFinite ? duration : 0,
             totalFiles: totalFiles,
-            isInPanel: isInPanel
+            isInPanel: isInPanel,
+            accessibility: accessibility,
+            isTitleFocused: isTitleFocused
         )
-        .id(duration) // Force view refresh when duration updates
     }
     
     private var swipeHint: some View {
@@ -39,6 +42,14 @@ struct BottomInfoPanel: View {
             .font(.caption)
             .foregroundColor(.white.opacity(0.7))
             .frame(maxWidth: .infinity)
+            .accessibilityRepresentation {
+                HStack {
+                    Button("Previous Video") { accessibility.previous?() }
+                        .disabled(accessibility.previous == nil)
+                    Button("Next Video") { accessibility.next?() }
+                        .disabled(accessibility.next == nil)
+                }
+            }
     }
     
     /// On the right of the video, left of the buttons.

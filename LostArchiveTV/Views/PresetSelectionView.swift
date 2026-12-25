@@ -40,6 +40,8 @@ struct PresetSelectionView: View {
                         .onTapGesture {
                             saveIdentifierToPreset(preset: preset)
                         }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(preset.isSelected ? [.isButton, .isSelected] : .isButton)
                     }
                     
                     Button(action: {

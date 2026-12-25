@@ -43,6 +43,20 @@ extension VideoTrimViewModel {
         lastDraggedRightHandle = true
     }
     
+    // For VoiceOver, one second at a time
+    
+    func moveStart(by seconds: Double) {
+        pause()
+        timelineManager.moveStart(to: startTrimTime.seconds + seconds)
+        lastDraggedRightHandle = false
+    }
+    
+    func moveEnd(by seconds: Double) {
+        pause()
+        timelineManager.moveEnd(to: endTrimTime.seconds + seconds)
+        lastDraggedRightHandle = true
+    }
+    
     func scrubTimeline(position: CGFloat, timelineWidth: CGFloat) {
         pause()
         timelineManager.scrubTimeline(position: position, timelineWidth: timelineWidth)

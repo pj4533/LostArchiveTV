@@ -49,6 +49,7 @@ struct SearchFeedView: View {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundColor(.gray)
                     }
+                    .accessibilityLabel("Clear search")
                 }
             }
             .padding(8)
@@ -61,6 +62,7 @@ struct SearchFeedView: View {
                 Image(systemName: "line.3.horizontal.decrease.circle")
                     .foregroundColor(.white)
             }
+            .accessibilityLabel("Filters")
         }
         .padding(.horizontal)
     }

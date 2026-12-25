@@ -10,5 +10,6 @@ struct TrimButton: View {
             action: action,
             disabled: disabled
         )
+        .accessibilityLabel("Trim and Save Clip")
     }
 }

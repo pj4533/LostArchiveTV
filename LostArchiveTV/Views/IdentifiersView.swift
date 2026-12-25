@@ -19,6 +19,7 @@ struct IdentifiersView: View {
                         viewModel.searchText = ""
                     }) {
                         Image(systemName: "xmark.circle.fill")
+                                .accessibilityLabel("Clear search")
                             .foregroundColor(.gray)
                             .padding(.trailing, 10)
                     }
@@ -85,6 +86,7 @@ struct IdentifiersView: View {
                                     .foregroundColor(.red)
                             }
                             .buttonStyle(BorderlessButtonStyle())
+                            .accessibilityLabel("Remove \(identifier.title)")
                         }
                         .padding(.vertical, 4)
                     }

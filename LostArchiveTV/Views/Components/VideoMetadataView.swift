@@ -13,6 +13,8 @@ struct VideoMetadataView: View {
     var totalFiles: Int? = nil
     /// In a narrow panel beside the video: more lines, and no buttons to keep clear of.
     var isInPanel = false
+    let accessibility: VideoAccessibility
+    let isTitleFocused: AccessibilityFocusState<Bool>.Binding
     
     private func formatTime(_ seconds: Double) -> String {
         // Check for invalid values (NaN or infinity)
@@ -39,6 +41,17 @@ struct VideoMetadataView: View {
                 .font(.headline)
                 .foregroundColor(.white)
                 .lineLimit(isInPanel ? 3 : 1)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityValue(accessibility.state)
+                // VoiceOver's own gesture for the next or previous of something: swipe up or down on it
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: accessibility.next?()
+                    case .decrement: accessibility.previous?()
+                    @unknown default: break
+                    }
+                }
+                .accessibilityFocused(isTitleFocused)
             
             if let collection = collection {
                 Text("Collection: \(collection)")

@@ -25,5 +25,7 @@ struct ArchiveButton: View {
                     .shadow(color: .black.opacity(0.6), radius: 2, x: 0, y: 1)
             }
         }
+        .accessibilityLabel("Open on Archive.org")
+        .accessibilityAddTraits(.isLink)
     }
 }

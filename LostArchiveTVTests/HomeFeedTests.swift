@@ -220,6 +220,37 @@ struct HomeFeedTests {
         queue.endSession()
     }
 
+    /// Issue #166: the buttons that VoiceOver offers instead of swiping.
+    @Test
+    func nextAndPreviousButtons_moveLikeASwipe() async throws {
+        let model = try await makeModel()
+        let queue = model.feedQueue
+        await eventually("ready") { queue.isPlayingCurrent && queue.next?.isReady == true }
+        let first = queue.current
+        model.showPreviousVideo()
+        #expect(queue.current === first, "there is none before the first")
+        model.setTemporaryPlaybackRate(rate: 2)
+        model.showNextVideo()
+        #expect(queue.current !== first && queue.isPlayingCurrent)
+        #expect(model.currentIdentifier == queue.current?.identifier)
+        model.showPreviousVideo()
+        #expect(queue.current === first && queue.isPlayingCurrent)
+        await eventually("normal speed") { queue.current?.player?.rate == 1 }
+        queue.endSession()
+    }
+
+    @Test
+    func stateOfTheVideo_isSpoken() {
+        func state(_ slot: QueueSlot.State, playing: Bool = false, offline: Bool = false) -> String {
+            VideoAccessibility.state(of: slot, isPlaying: playing, isOffline: offline)
+        }
+        #expect(state(.ready, playing: true, offline: true) == "Playing")
+        #expect(state(.ready) == "Paused")
+        #expect([.idle, .resolving, .buffering, .waiting].map { state($0) } == Array(repeating: "Loading", count: 4))
+        #expect(state(.buffering, offline: true) == "No internet connection")
+        #expect(state(.unavailable(.itemUnavailable), playing: true) == "Not available")
+    }
+
     /// Issue #77: the settings on the error screen are the way out of a preset without a playable video.
     @Test
     func otherPreset_endsTheErrorScreen() async throws {

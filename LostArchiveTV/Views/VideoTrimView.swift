@@ -106,6 +106,7 @@ struct VideoTrimView: View {
                                         .shadow(radius: 3)
                                 }
                             }
+                            .accessibilityLabel(viewModel.isPlaying ? "Pause" : "Play")
                             .opacity(viewModel.shouldShowPlayButton ? 1.0 : 0.0)
                             .animation(.easeInOut(duration: 0.2), value: viewModel.shouldShowPlayButton)
                         }

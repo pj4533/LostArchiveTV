@@ -80,6 +80,10 @@ struct TimelineContent: View {
                 get: { viewModel.isDraggingLeftHandle },
                 set: { _ in }
             ), orientation: .left)
+                .accessibilityElement()
+                .accessibilityLabel("Start of clip")
+                .accessibilityValue(Duration.seconds(viewModel.startTrimTime.seconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide)))
+                .accessibilityAdjustableAction { viewModel.moveStart(by: $0 == .increment ? 1 : -1) }
                 .position(x: startPos, y: thumbnailHeight/2)
                 .gesture(
                     DragGesture(minimumDistance: 0)
@@ -100,6 +104,10 @@ struct TimelineContent: View {
                 get: { viewModel.isDraggingRightHandle },
                 set: { _ in }
             ), orientation: .right)
+                .accessibilityElement()
+                .accessibilityLabel("End of clip")
+                .accessibilityValue(Duration.seconds(viewModel.endTrimTime.seconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide)))
+                .accessibilityAdjustableAction { viewModel.moveEnd(by: $0 == .increment ? 1 : -1) }
                 .position(x: endPos, y: thumbnailHeight/2)
                 .gesture(
                     DragGesture(minimumDistance: 0)

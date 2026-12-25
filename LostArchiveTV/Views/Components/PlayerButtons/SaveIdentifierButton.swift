@@ -15,5 +15,6 @@ struct SaveIdentifierButton: View {
             showShadow: false,
             touchTargetSize: 40
         )
+        .accessibilityLabel("Save to Preset")
     }
 }

@@ -49,6 +49,20 @@ struct VideoTrimViewModelTests {
         #expect(trim.startTrimTime.seconds == 575 && trim.currentTime.seconds == 575)
     }
     
+    /// Issue #166: VoiceOver moves the handles without dragging.
+    @Test
+    func handles_moveByOneSecond_withinTheVideo() {
+        let trim = VideoTrimViewModel(assetURL: URL(fileURLWithPath: "/none.mp4"), currentPlaybackTime: time(0), duration: time(20))
+        trim.moveStart(by: 1)
+        trim.moveEnd(by: -1)
+        #expect(trim.startTrimTime.seconds == 1 && trim.endTrimTime.seconds == 19)
+        trim.moveStart(by: -5)
+        trim.moveEnd(by: 5)
+        #expect(trim.startTrimTime.seconds == 0 && trim.endTrimTime.seconds == 20)
+        trim.moveStart(by: 50)
+        #expect(trim.startTrimTime.seconds == 19)
+    }
+    
     // MARK: - #193
     
     @Test

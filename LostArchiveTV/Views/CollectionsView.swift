@@ -40,6 +40,7 @@ struct CollectionsView: View {
                             viewModel.searchText = ""
                         }) {
                             Image(systemName: "xmark.circle.fill")
+                                .accessibilityLabel("Clear search")
                                 .foregroundColor(.gray)
                                 .padding(.trailing, 10)
                         }

@@ -32,6 +32,28 @@ struct VideoInfoOverlay: View {
         case trimming    // Showing trim interface
     }
     
+    /// VoiceOver goes to the title of a new video. What it was on belongs to the video that has left.
+    @AccessibilityFocusState private var isTitleFocused: Bool
+    
+    private var accessibility: VideoAccessibility {
+        let queue = viewModel.feedQueue
+        return VideoAccessibility(
+            state: VideoAccessibility.state(of: slot.state, isPlaying: isCurrent && playbackManager.isPlaying,
+                                            isOffline: queue.health == .offline),
+            next: queue.canAdvance ? { viewModel.showNextVideo() } : nil,
+            previous: queue.canGoBack ? { viewModel.showPreviousVideo() } : nil
+        )
+    }
+    
+    private func focusTitle() {
+        guard UIAccessibility.isVoiceOverRunning else { return }
+        Task {
+            // The page is still moving
+            try? await Task.sleep(for: .milliseconds(400))
+            if viewModel.feedQueue.current === slot { isTitleFocused = true }
+        }
+    }
+    
     private var time: Double? {
         if isCurrent, playbackManager.player != nil, playbackManager.currentTime > 0 { return playbackManager.currentTime }
         return slot.lastReading?.time ?? slot.resumeTime ?? slot.video?.startPosition
@@ -56,8 +78,13 @@ struct VideoInfoOverlay: View {
                 currentTime: time,
                 duration: duration,
                 totalFiles: slot.video?.totalFiles,
-                queue: viewModel.feedQueue
+                queue: viewModel.feedQueue,
+                accessibility: accessibility,
+                isTitleFocused: $isTitleFocused
             )
+            // Read as a whole, before the buttons beside it
+            .accessibilityElement(children: .contain)
+            .accessibilitySortPriority(1)
             
             // Right-side buttons
             ButtonPanel(
@@ -69,7 +96,15 @@ struct VideoInfoOverlay: View {
                 canTrim: slot.isReady,
                 startTrimFlow: startTrimFlow
             )
+            .accessibilityElement(children: .contain)
             .padding(.trailing, showsSettings || PlayerLayout.isWide(verticalSizeClass) ? 0 : 8)
+        }
+        .onChange(of: isCurrent) { _, isCurrent in
+            if isCurrent { focusTitle() }
+        }
+        .onChange(of: slot.isUnavailable) { _, isUnavailable in
+            guard isCurrent, isUnavailable, UIAccessibility.isVoiceOverRunning else { return }
+            AccessibilityNotification.Announcement("This video is not available").post()
         }
         // Nothing else may use the player or the connection while a video is being trimmed. The two changes always
         // come in this order, however quickly the sheet is closed.

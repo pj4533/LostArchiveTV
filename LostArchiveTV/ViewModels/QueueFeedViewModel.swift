@@ -80,6 +80,19 @@ class QueueFeedViewModel: BaseVideoViewModel {
 
     override func resumePlayback() async { feedQueue.setPlaying(true) }
 
+    /// The same as swiping, for people who use a button.
+    func showNextVideo() {
+        guard feedQueue.canAdvance else { return }
+        resetPlaybackRate()
+        feedQueue.advance()
+    }
+
+    func showPreviousVideo() {
+        guard feedQueue.canGoBack else { return }
+        resetPlaybackRate()
+        feedQueue.goBack()
+    }
+
     override func restartVideo() { feedQueue.restart() }
 
     // Changing the rate starts a player, which must not happen before its video is ready.
