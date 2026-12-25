@@ -224,10 +224,14 @@ extension PlaybackQueue {
 
     private var isFlicking: Bool { now - lastMove < 2 && lastInterval < 1 }
 
-    /// At launch the first video that is ready is shown, so whatever is looked up already takes part, wherever it is in the
-    /// queue. Waiting for the lookups of the first three cost up to a second.
+    /// At launch the first video that is ready is shown, so all that are looked up take part, up to this many. Waiting for the
+    /// lookups of the first three cost up to a second.
+    var raceLength: Int { max(configuration.lookahead, network.parallel(maximum: configuration.parallelLoads)) }
+
     private func racers(instead usual: [QueueSlot]) -> [QueueSlot] {
-        let found = ahead.filter { $0.video != nil && !$0.isUnavailable && !$0.isSlow }
+        // In a small preset a video can be planned twice. The later one would only put the two next to each other.
+        var names = Set<String>()
+        let found = ahead.prefix(raceLength).filter { names.insert($0.identifier).inserted && $0.video != nil && !$0.isUnavailable && !$0.isSlow }
         let others = usual.filter { slot in !found.contains { $0 === slot } }
         return Array((found + others).prefix(max(usual.count, network.parallel(maximum: configuration.parallelLoads))))
     }

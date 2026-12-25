@@ -38,7 +38,7 @@ struct PlaybackQueueMovementTests {
         await eventually("started") { queue.current != nil }
         watch.cancel()
         let first = try #require(before)
-        #expect(first.pages.count == 3)
+        #expect(first.pages.count == 5, "all that take part in the race")
         #expect(first.pages.contains { $0.slot === queue.current }, "whichever is ready first")
         #expect(queue.deck.pages.first?.slot === queue.current)
         queue.endSession()

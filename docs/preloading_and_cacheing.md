@@ -77,7 +77,7 @@ need special care.
 
 - A load takes 2 to 6 seconds and a quick swipe half a second, so quick flicks live on the primed stock. Priming begins when
   the first video plays.
-- At launch the first video that is ready is shown, so all that are looked up take part.
+- At launch the first video that is ready is shown, so the first five all take part.
 - Archive.org often gives each connection only 0.2 MB a second, so after 2 seconds a load makes room for another one. On
   cellular it is only one while the video on screen is still loading.
 - After 6 seconds of loading a video is slow. Others load beyond it, and it goes on loading next to them. In Home, a
@@ -100,7 +100,7 @@ A paused player goes on downloading, up to about 33 MB for each asset. `preferre
 
 ### Memory
 
-- All videos of a queue may hold 190 MB together (`mostBytes`). What an asset holds is about what it has downloaded. The ones
+- All videos of a queue may hold 165 MB together (`mostBytes`). What an asset holds is about what it has downloaded. The ones
   with a player go first, then the nearest. One that is dropped keeps its place, details and position. A quarter
   more is allowed before something is dropped, so that nothing is loaded and dropped in turns.
 - While a list plays, Home keeps one player, and the data of the next and previous videos only when it is little (`rest()`).

@@ -70,7 +70,7 @@ final class PlaybackQueue: ObservableObject {
         /// What all videos may hold together. Those with a player go first, but leave a quarter to the stock. There, the
         /// nearest go first. A video takes 2 to 15 MB, more from a fast server, because the data goes on arriving until its
         /// player is gone. The app needs about 140 MB besides.
-        var mostBytes: Int64 = 190_000_000
+        var mostBytes: Int64 = 165_000_000
         /// A paused player goes on downloading, whatever its forward buffer is set to. With this much, a video that is not
         /// next or previous gives its player up.
         var fullBytes: Int64 = 16_000_000
@@ -698,7 +698,8 @@ final class PlaybackQueue: ObservableObject {
     /// seconds later. For the same reason the first videos of a feed get their pages before one of them is current.
     private func pages() -> [Deck.Page] {
         let before = behind.suffix(configuration.lookahead)
-        return (before + (current.map { [$0] } ?? []) + ahead.prefix(configuration.lookahead)).enumerated().map { index, slot in
+        let count = current == nil && source.isUnordered ? raceLength : configuration.lookahead
+        return (before + (current.map { [$0] } ?? []) + ahead.prefix(count)).enumerated().map { index, slot in
             Deck.Page(slot: slot, place: place - before.count + index)
         }
     }
