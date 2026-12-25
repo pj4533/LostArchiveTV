@@ -3,7 +3,10 @@ import OSLog
 
 // Stores the home feed settings and presets.
 // Separate from HomeFeedSettingsViewModel to avoid async/await compilation issues
-class HomeFeedPreferences {
+//
+// The settings screen changes the presets on the main thread, while the home feed picks videos from them in the background.
+// So everything that touches `presets` holds the lock.
+final class HomeFeedPreferences: @unchecked Sendable {
     static let shared = HomeFeedPreferences(defaults: .app)
     
     private let logger = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "HomeFeedPreferences")
@@ -17,6 +20,8 @@ class HomeFeedPreferences {
     static let hasMigratedLegacyIdentifiersKey = "HasMigratedLegacyIdentifiers"
     
     private let defaults: UserDefaults
+    // Recursive, because saving tells observers right away, and they may read the presets
+    private let lock = NSRecursiveLock()
     private var presets: [FeedPreset] = []
     
     init(defaults: UserDefaults) {
@@ -102,16 +107,22 @@ class HomeFeedPreferences {
     
     // Get all presets
     func getAllPresets() -> [FeedPreset] {
+        lock.lock()
+        defer { lock.unlock() }
         return presets
     }
     
     // Get the currently selected preset
     func getSelectedPreset() -> FeedPreset? {
+        lock.lock()
+        defer { lock.unlock() }
         return presets.first(where: { $0.isSelected })
     }
     
     // Select a preset
     func selectPreset(withId id: String) {
+        lock.lock()
+        defer { lock.unlock() }
         for i in 0..<presets.count {
             presets[i].isSelected = presets[i].id == id
         }
@@ -120,6 +131,8 @@ class HomeFeedPreferences {
     
     // Add a new preset
     func addPreset(_ preset: FeedPreset) {
+        lock.lock()
+        defer { lock.unlock() }
         // Deselect other presets if this one is selected
         if preset.isSelected {
             for i in 0..<presets.count {
@@ -136,6 +149,8 @@ class HomeFeedPreferences {
     
     // Update an existing preset
     func updatePreset(_ preset: FeedPreset) {
+        lock.lock()
+        defer { lock.unlock() }
         guard let index = presets.firstIndex(where: { $0.id == preset.id }) else {
             return
         }
@@ -155,6 +170,8 @@ class HomeFeedPreferences {
     
     // Delete a preset
     func deletePreset(withId id: String) {
+        lock.lock()
+        defer { lock.unlock() }
         presets.removeAll(where: { $0.id == id })
         
         // If the selected preset was deleted, select another one
@@ -214,6 +231,8 @@ class HomeFeedPreferences {
     
     // Adds ALF preset if it hasn't been added before
     private func addALFPresetIfNeeded() {
+        lock.lock()
+        defer { lock.unlock() }
         // If we've already added the ALF preset, do nothing
         if defaults.bool(forKey: Self.hasAddedALFPresetKey) {
             return

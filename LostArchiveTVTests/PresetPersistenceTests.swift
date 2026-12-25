@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import os
 @testable import LATV
 
 /// Issue #138: saved presets must survive when some or all of them can't be read.
@@ -82,5 +83,38 @@ struct PresetPersistenceTests {
         let preferences = HomeFeedPreferences(defaults: storage.defaults)
         
         #expect(preferences.getSelectedPreset()?.savedIdentifiers.map(\.id) == ["A"])
+    }
+
+    /// Settings changes the presets on the main thread, while the home feed picks its videos in the background.
+    @Test
+    func presets_canBeReadWhileSettingsChangesThem() async {
+        let preferences = HomeFeedPreferences(defaults: storage.defaults)
+        let videos = (0..<50).map { UserSelectedIdentifier(id: "v\($0)", identifier: "v\($0)", title: "", collection: "avgeeks", fileCount: 1) }
+        // Many, because selecting one goes through all of them
+        for name in (0..<60).map({ "\($0)" }) + ["A", "B"] {
+            preferences.addPreset(FeedPreset(id: name, name: name, enabledCollections: [name], savedIdentifiers: videos, isSelected: true))
+        }
+        let isDone = OSAllocatedUnfairLock(initialState: false)
+        let readers = (0..<3).map { _ in
+            Task.detached {
+                var wrong = 0, reads = 0
+                while !isDone.withLock({ $0 }) {
+                    let selected = preferences.getAllPresets().filter(\.isSelected)
+                    if selected.count != 1 || preferences.getSelectedPreset()?.savedIdentifiers.count != 50 { wrong += 1 }
+                    reads += 1
+                }
+                return (wrong: wrong, reads: reads)
+            }
+        }
+        for step in 0..<300 {
+            preferences.selectPreset(withId: step.isMultiple(of: 2) ? "A" : "B")
+            preferences.addPreset(FeedPreset(id: "C", name: "C", enabledCollections: [], savedIdentifiers: videos, isSelected: true))
+            preferences.deletePreset(withId: "C")
+        }
+        isDone.withLock { $0 = true }
+        for reader in readers {
+            let result = await reader.value
+            #expect(result.wrong == 0 && result.reads > 0)
+        }
     }
 }
