@@ -14,6 +14,9 @@ struct PlaybackSource: Equatable, Sendable {
     let playURL: URL
     /// The permanent address of the same file, for favorites.
     let downloadURL: URL
+
+    /// Straight from a server that holds the item, without the redirect of the permanent address.
+    var isDirect: Bool { playURL != downloadURL }
 }
 
 /// A video together with every other way to play it.
@@ -35,6 +38,7 @@ extension ResolvedVideo {
         var metadata = ArchiveMetadata(files: own.files, metadata: item)
         metadata.server = own.server
         metadata.dir = own.dir
+        metadata.alternates = own.alternates
         return ResolvedVideo(video: video.replacing(asset: video.asset, startPosition: video.startPosition, metadata: metadata),
                              sources: sources, stillFrames: stillFrames)
     }
@@ -83,8 +87,7 @@ struct VideoResolver: Sendable {
         }
 
         let count = PlayableFileSelector.selectFiles(from: metadata.files).count
-        guard let name, let file = metadata.files.first(where: { $0.name == name })
-                ?? PlayableFileSelector.copies(ofMissing: name, in: metadata.files).first else {
+        guard let file = Self.file(ofFavorite: name, in: metadata.files) else {
             return Self.stored(favorite, name: name, start: start, totalFiles: max(count, 1))
         }
         let current = try Self.resolved(
@@ -94,6 +97,17 @@ struct VideoResolver: Sendable {
             video: favorite.replacing(asset: current.video.asset, startPosition: start, totalFiles: max(count, 1),
                                       videoURL: current.video.videoURL, mp4File: file),
             sources: current.sources, stillFrames: current.stillFrames)
+    }
+
+    /// The stored file, or a copy of the same video when it is gone. If neither exists, an item with one video leaves
+    /// no doubt. With several, any choice could be the wrong video.
+    static func file(ofFavorite name: String?, in files: [ArchiveFile]) -> ArchiveFile? {
+        if let name {
+            if let same = files.first(where: { $0.name == name }) { return same }
+            if let copy = PlayableFileSelector.copies(ofMissing: name, in: files).first { return copy }
+        }
+        let videos = PlayableFileSelector.selectFiles(from: files)
+        return videos.count == 1 ? videos.first : nil
     }
 
     private static func stored(_ favorite: CachedVideo, name: String?, start: Double, totalFiles: Int) -> ResolvedVideo {
@@ -112,7 +126,7 @@ struct VideoResolver: Sendable {
         let others = PlayableFileSelector.copies(of: file.name, in: metadata.files).filter { $0.name != file.name }
         let sources = ([file] + others).flatMap { copy -> [PlaybackSource] in
             guard let download = ArchiveAddress.download(identifier: id, file: copy.name) else { return [] }
-            return [ArchiveAddress.direct(metadata: metadata, file: copy.name), download].compactMap { $0 }
+            return (ArchiveAddress.allDirect(metadata: metadata, file: copy.name) + [download])
                 .map { PlaybackSource(file: copy, playURL: $0, downloadURL: download) }
         }
         guard let first = sources.first else { throw PlaybackFailure.fileMissing }

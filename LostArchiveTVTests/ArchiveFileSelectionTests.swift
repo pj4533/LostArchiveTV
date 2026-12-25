@@ -131,6 +131,17 @@ struct ArchiveAddressTests {
     }
 
     @Test
+    func allDirect_listsEveryServerOnce_andOnlyArchiveHosts() {
+        var item = metadata(server: "dn1.us.archive.org", dir: "/0/items/a")
+        #expect(ArchiveAddress.allDirect(metadata: item, file: "a.mp4").count == 1)
+        item.alternates = .init(workable: [.init(server: "dn1.us.archive.org", dir: "/0/items/a"),
+                                           .init(server: "example.com", dir: "/0/items/a"),
+                                           .init(server: "dn7.ca.archive.org", dir: "/5/items/a")])
+        #expect(ArchiveAddress.allDirect(metadata: item, file: "a 1.mp4").map(\.absoluteString)
+                == ["https://dn1.us.archive.org/0/items/a/a%201.mp4", "https://dn7.ca.archive.org/5/items/a/a%201.mp4"])
+    }
+
+    @Test
     func cookie_goesOnlyToArchiveHostsOverHTTPS() throws {
         for address in ["https://archive.org/download/a/a.mp4", "https://dn800302.us.archive.org/0/items/a/a.mp4"] {
             let url = try #require(URL(string: address))
@@ -171,6 +182,16 @@ struct MetadataAnswerTests {
         for json in ["", "<html>Busy</html>", #"{"files":[{"size":"1"}]}"#, #"{"error":"try again"}"#] {
             let error = #expect(throws: (any Error).self) { try decode(json) }
             #expect(PlaybackFailure(error).recovery == .retry, "\(json)")
+        }
+    }
+
+    @Test
+    func otherServers_areRead_andNeverMakeAnItemUnplayable() throws {
+        let item = #"{"server":"ia1.us.archive.org","dir":"/1/items/a","files":[],"alternate_locations":"#
+        let good = try decode(item + #"{"servers":[],"workable":[{"server":"dn7.ca.archive.org","dir":"/0/items/a"}]}}"#)
+        #expect(good.alternates?.workable == [.init(server: "dn7.ca.archive.org", dir: "/0/items/a")])
+        for odd in ["[]", "null", #""none""#, #"{"workable":{}}"#, #"{"workable":[{"server":1}]}"#] {
+            #expect(try decode(item + odd + "}").alternates?.workable.isEmpty ?? true, "\(odd)")
         }
     }
 

@@ -27,6 +27,17 @@ struct StillFrameSelectorTests {
     }
 }
 
+struct FavoriteFileTests {
+    @Test
+    func missingFile_isReplacedOnlyWhenThereIsNoDoubt() {
+        let one = ArchiveItem.gasolineAge, several = ArchiveItem.gasolineAge + ArchiveItem.bangers
+        #expect(VideoResolver.file(ofFavorite: "GasolineAge.mp4", in: several)?.name == "GasolineAge.mp4")
+        #expect(VideoResolver.file(ofFavorite: "renamed.mp4", in: one) == PlayableFileSelector.selectFiles(from: one).first)
+        #expect(VideoResolver.file(ofFavorite: "renamed.mp4", in: several) == nil)
+        #expect(VideoResolver.file(ofFavorite: "renamed.mp4", in: []) == nil)
+    }
+}
+
 struct VideoResolverTests {
     private let identifier = ArchiveIdentifier(identifier: "GasolineAge", collection: "avgeeks")
     private let metadata = ArchiveMetadata(files: ArchiveItem.gasolineAge, metadata: nil,
@@ -44,6 +55,16 @@ struct VideoResolverTests {
         ])
         #expect(resolved.video.asset.url == resolved.sources.first?.playURL)
         #expect(resolved.stillFrames.map(\.absoluteString) == ["https://archive.org/services/img/GasolineAge"])
+    }
+
+    @Test
+    func sources_includeTheServerWithACopy_beforeThePermanentAddress() throws {
+        var mirrored = metadata
+        mirrored.alternates = .init(workable: [.init(server: "dn7.ca.archive.org", dir: "/5/items/GasolineAge")])
+        let resolved = try VideoResolver.resolved(identifier: identifier, metadata: mirrored, file: ArchiveItem.gasolineAge[1],
+                                                  totalFiles: 1, startPosition: 0)
+        #expect(resolved.sources.prefix(3).map(\.playURL.host) == ["dn800302.us.archive.org", "dn7.ca.archive.org", "archive.org"])
+        #expect(resolved.sources.allSatisfy { $0.downloadURL.host == "archive.org" })
     }
 
     @Test

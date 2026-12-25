@@ -127,8 +127,12 @@ extension PlaybackQueue {
 
     // MARK: - Sources
 
+    private func nextSource(of slot: QueueSlot) -> PlaybackSource? {
+        slot.sources.first { slot.failures[$0.playURL] == nil }
+    }
+
     private func useNextSource(_ slot: QueueSlot) {
-        guard let source = slot.sources.first(where: { slot.failures[$0.playURL] == nil }) else { return endRound(slot) }
+        guard let source = nextSource(of: slot) else { return endRound(slot) }
         slot.source = source
         slot.opening?.cancel()
         slot.opening = nil
@@ -331,6 +335,9 @@ extension PlaybackQueue {
                 // It is the file, wherever it comes from. Only another copy can be better.
                 for other in slot.sources where other.file.name == slot.source?.file.name { slot.failures[other.playURL] = failure }
                 useNextSource(slot)
+            } else if failure == .timedOut, nextSource(of: slot)?.isDirect == true {
+                // The server hangs, and another one holds the same item. Going there at once saves seconds.
+                useNextSource(slot)
             } else if isFirstInRound {
                 // Look the addresses up again before moving on: the item may have moved to another server
                 slot.state = .waiting
@@ -357,7 +364,7 @@ extension PlaybackQueue {
             case .buffering:
                 // Not every kind of progress is announced
                 slot.observer?.report()
-                let isDirect = slot.source.map { $0.playURL != $0.downloadURL } ?? false
+                let isDirect = slot.source?.isDirect ?? false
                 let patience = isDirect && slot.isOpened && slot.round == 0 ? configuration.directStallDeadline
                     : configuration.stallDeadline * Double(min(slot.round + 1, 4))
                 if now - slot.lastProgress > patience { playbackFailed(slot, .timedOut) }

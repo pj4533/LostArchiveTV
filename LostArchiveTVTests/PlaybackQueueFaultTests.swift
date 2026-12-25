@@ -119,6 +119,23 @@ struct PlaybackQueueFaultTests {
         queue.endSession()
     }
 
+    @Test
+    func serverThatHangs_isLeftForTheOneWithACopy_withoutAnotherLookup() async throws {
+        let good = try await QueueTestClips.shared.clip(seconds: 30)
+        let server = try await TestVideoServer.start(serving: good)
+        defer { server.stop() }
+        let library = Library(good: good, ["hangs": .mirrored([try server.url("silent"), try server.url("copy")],
+                                                              fallback: try server.url("ok"))])
+        let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "hangs"] + (0..<9).map { "b\($0)" }) }), library)
+        queue.start()
+        await eventually("ready from the other server") { queue.next?.isReady == true }
+        #expect(server.behavioursSeen == ["silent", "copy"])
+        #expect(await library.lookupCount("hangs") == 1)
+        let permanent = try server.url("ok")
+        #expect(queue.next?.video?.videoURL == permanent, "favorites keep the permanent address")
+        queue.endSession()
+    }
+
     /// AVPlayer claims a silent video is loaded in full as soon as it knows its length.
     @Test
     func silentVideoThatHasNotArrived_isNotReady() async throws {

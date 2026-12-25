@@ -17,7 +17,19 @@ enum ArchiveAddress {
     /// The file on the server that holds it now, which saves the redirect from `/download/`.
     /// Nil when the metadata lacks a server or folder, or names a host outside archive.org.
     static func direct(metadata: ArchiveMetadata, file: String) -> URL? {
-        guard let server = metadata.server, let dir = metadata.dir, dir.hasPrefix("/"), dir.count > 1, !file.isEmpty,
+        guard let server = metadata.server, let dir = metadata.dir else { return nil }
+        return direct(server: server, dir: dir, file: file)
+    }
+
+    /// The file on every server that holds it: the item's own first, then the ones with a copy of the item.
+    static func allDirect(metadata: ArchiveMetadata, file: String) -> [URL] {
+        let others = (metadata.alternates?.workable ?? []).map { direct(server: $0.server, dir: $0.dir, file: file) }
+        return ([direct(metadata: metadata, file: file)] + others).compactMap { $0 }
+            .reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+    }
+
+    private static func direct(server: String, dir: String, file: String) -> URL? {
+        guard dir.hasPrefix("/"), dir.count > 1, !file.isEmpty,
               server.range(of: "^[A-Za-z0-9.-]+$", options: .regularExpression) != nil,
               let url = URL(string: "https://\(server)\(escapePath(dir))/\(escapePath(file))"),
               isArchiveHost(url) else { return nil }

@@ -46,6 +46,8 @@ actor Library {
         case moves(from: URL, to: URL)
         /// Played from the item's own server first, with the permanent address as the fallback.
         case direct(URL, fallback: URL)
+        /// Held by several servers.
+        case mirrored([URL], fallback: URL)
         case fails(PlaybackFailure)
         case never
     }
@@ -78,6 +80,11 @@ actor Library {
             }
             let video = Self.video(descriptor.identifier, [own], startPosition: startPosition).video
             return ResolvedVideo(video: video, sources: sources, stillFrames: [])
+        case .mirrored(let servers, let fallback):
+            let file = ArchiveFile(name: "a.mp4", format: "h.264", size: nil, length: nil)
+            let sources = (servers + [fallback]).map { PlaybackSource(file: file, playURL: $0, downloadURL: fallback) }
+            return ResolvedVideo(video: Self.video(descriptor.identifier, [servers[0]], startPosition: startPosition).video,
+                                 sources: sources, stillFrames: [])
         case .fails(let failure): throw failure
         case .never:
             // Ignores cancellation, like a request that hangs
