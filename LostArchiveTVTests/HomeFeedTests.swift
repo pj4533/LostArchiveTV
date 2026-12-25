@@ -234,6 +234,50 @@ struct HomeFeedTests {
         await eventually("released") { released == nil }
     }
 
+    /// A home feed that offers only these videos. The one named "gone" was removed from the Archive.
+    private func makeModel(offering names: [String]) async throws -> VideoPlayerViewModel {
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), ["gone": .fails(.itemUnavailable)])
+        let source = RandomFeedSource(retryDelay: 0.05) { count, _, _ in
+            (0..<count).map { ArchiveIdentifier(identifier: names[$0 % names.count], collection: "test") }
+        }
+        return VideoPlayerViewModel(favoritesManager: try .isolated(), queue: makeQueue(source, library))
+    }
+
+    /// Issue #202: this said that the Internet Archive was not responding.
+    @Test
+    func presetWithOnlyARemovedVideo_saysSo_untilAnotherPresetIsChosen() async throws {
+        let model = try await makeModel(offering: ["gone"])
+        let gone = HomeFeedPool(presetID: "test", identifiers: ["gone"])
+        // The model reads the stored settings once more after it was made, so keep this preset chosen
+        @MainActor func saysSo() -> Bool {
+            model.applySettings(gone)
+            return model.errorMessage?.contains("no longer available") == true
+        }
+        await eventually("says so") { saysSo() }
+        #expect(!model.isInitializing && model.feedQueue.current == nil)
+        await always("stays", for: 1.5) { saysSo() }
+
+        // "Try Again" goes back to the loading screen, and then it says so again
+        model.retry()
+        #expect(model.errorMessage == nil && model.isInitializing)
+        await eventually("says it again") { saysSo() }
+
+        // Another preset ends the message at once
+        model.applySettings(HomeFeedPool(presetID: "other", collections: ["test"]))
+        #expect(model.errorMessage == nil && model.isInitializing)
+        await always("no old message", for: 1.5) { model.errorMessage == nil }
+        model.feedQueue.endSession()
+    }
+
+    @Test
+    func presetWithARemovedVideo_andAnotherOne_playsTheOther() async throws {
+        let model = try await makeModel(offering: ["gone", "fine"])
+        model.applySettings(HomeFeedPool(presetID: "test", identifiers: ["gone", "fine"]))
+        await eventually("plays") { model.feedQueue.isPlayingCurrent }
+        #expect(model.currentIdentifier == "fine" && model.errorMessage == nil && !model.isInitializing)
+        model.feedQueue.endSession()
+    }
+
     /// Issue #161: the video used to stay paused after its preset was chosen.
     @Test
     func savingToAPreset_pausesTheVideo_andGoesOnWithTheSameOne() async throws {
