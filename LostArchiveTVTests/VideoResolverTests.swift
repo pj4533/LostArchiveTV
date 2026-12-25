@@ -46,7 +46,7 @@ struct VideoResolverTests {
     @Test
     func sources_goFromDirectToPermanentToOtherCopies() throws {
         let resolved = try VideoResolver.resolved(identifier: identifier, metadata: metadata, file: ArchiveItem.gasolineAge[1],
-                                                  totalFiles: 1, startPosition: 0)
+                                                  totalFiles: 1, startPosition: 0, servers: ServerRecord())
         #expect(resolved.sources.map(\.playURL.absoluteString) == [
             "https://dn800302.us.archive.org/0/items/GasolineAge/GasolineAge.mp4",
             "https://archive.org/download/GasolineAge/GasolineAge.mp4",
@@ -58,19 +58,27 @@ struct VideoResolverTests {
     }
 
     @Test
-    func sources_includeTheServerWithACopy_beforeThePermanentAddress() throws {
+    func sources_includeTheServerWithACopy_beforeThePermanentAddress_theFasterOneFirst() throws {
         var mirrored = metadata
         mirrored.alternates = .init(workable: [.init(server: "dn7.ca.archive.org", dir: "/5/items/GasolineAge")])
-        let resolved = try VideoResolver.resolved(identifier: identifier, metadata: mirrored, file: ArchiveItem.gasolineAge[1],
-                                                  totalFiles: 1, startPosition: 0)
-        #expect(resolved.sources.prefix(3).map(\.playURL.host) == ["dn800302.us.archive.org", "dn7.ca.archive.org", "archive.org"])
-        #expect(resolved.sources.allSatisfy { $0.downloadURL.host == "archive.org" })
+        let own = "dn800302.us.archive.org", copy = "dn7.ca.archive.org"
+        for order in [[own, copy], [copy, own]] {
+            let servers = ServerRecord()
+            for (index, host) in order.enumerated() {
+                let url = try #require(URL(string: "https://\(host)/a.mp4"))
+                for _ in 0..<3 { servers.note(url, seconds: Double(1 + index), duration: 60) }
+            }
+            let resolved = try VideoResolver.resolved(identifier: identifier, metadata: mirrored, file: ArchiveItem.gasolineAge[1],
+                                                      totalFiles: 1, startPosition: 0, servers: servers)
+            #expect(resolved.sources.map(\.playURL.host) == order + ["archive.org"] + order + ["archive.org"])
+            #expect(resolved.sources.allSatisfy { $0.downloadURL.host == "archive.org" })
+        }
     }
 
     @Test
     func storedAddress_neverNamesAServer() throws {
         let resolved = try VideoResolver.resolved(identifier: identifier, metadata: metadata, file: ArchiveItem.gasolineAge[1],
-                                                  totalFiles: 1, startPosition: 0)
+                                                  totalFiles: 1, startPosition: 0, servers: ServerRecord())
         for source in resolved.sources {
             #expect(resolved.video.playing(from: source).videoURL.host == "archive.org")
             #expect(resolved.video.playing(from: source).videoURL.path.hasPrefix("/download/GasolineAge/"))
@@ -81,7 +89,7 @@ struct VideoResolverTests {
     func missingServer_playsThePermanentAddress() throws {
         let plain = ArchiveMetadata(files: ArchiveItem.gasolineAge, metadata: nil)
         let resolved = try VideoResolver.resolved(identifier: identifier, metadata: plain, file: ArchiveItem.gasolineAge[1],
-                                                  totalFiles: 1, startPosition: 0)
+                                                  totalFiles: 1, startPosition: 0, servers: ServerRecord())
         #expect(resolved.sources.allSatisfy { $0.playURL == $0.downloadURL })
         #expect(resolved.sources.count == 2)
     }

@@ -254,11 +254,11 @@ struct PlaybackQueueFaultTests {
     }
 
     @Test
-    func onlyVeryLongVideos_getMoreTimeToOpen() {
-        #expect(PlaybackQueue.extraOpeningTime(duration: nil) == 0)
-        #expect(PlaybackQueue.extraOpeningTime(duration: 1800) == 0)
-        #expect(PlaybackQueue.extraOpeningTime(duration: 7200) < 10)
-        #expect(PlaybackQueue.extraOpeningTime(duration: 60500) > 100)
+    func longVideos_getMoreTimeToOpen() {
+        #expect(PlaybackQueue.openingTime(nil) == 8)
+        #expect(PlaybackQueue.openingTime(60) < 9)
+        #expect(PlaybackQueue.openingTime(3600) > 25)
+        #expect(PlaybackQueue.openingTime(60500) > 300)
     }
 
     /// AVPlayer calls such a video ready and runs its clock over a black screen.

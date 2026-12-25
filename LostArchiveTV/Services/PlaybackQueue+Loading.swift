@@ -58,7 +58,7 @@ extension PlaybackQueue {
 
     /// Before the start position is reached, the playhead says nothing about where the user was.
     private func rememberPosition(_ slot: QueueSlot) {
-        if slot.isVisited, slot.isPositioned, let reading = slot.lastReading { slot.resumeTime = reading.time }
+        if slot.isVisited, slot.isPositioned, slot.hadPicture, let reading = slot.lastReading { slot.resumeTime = reading.time }
     }
 
     func discard(_ slot: QueueSlot) {
@@ -73,6 +73,7 @@ extension PlaybackQueue {
         slot.failedLookups = 0
         slot.isSlow = false
         slot.shortages = 0
+        slot.startsOver = false
     }
 
     // MARK: - Lookup
@@ -165,6 +166,9 @@ extension PlaybackQueue {
             return giveUp(slot, failures.first { $0.recovery == .skip } ?? failures.first ?? .unknown("none"))
         }
         slot.round += 1
+        // Unless the servers are in trouble, something is wrong at this place. The beginning is the part of a file that is
+        // most likely to be there.
+        if !slot.hadPicture, failures.contains(where: { !$0.isServerTrouble }) { slot.startsOver = true }
         slot.failures = [:]
         wait(slot)
     }
@@ -215,36 +219,43 @@ extension PlaybackQueue {
         player.isMuted = true
         slot.player = player
         slot.holdsData = true
-        slot.startTime = (slot.isPrimed ? slot.primedTime : nil) ?? slot.resumeTime ?? video.startPosition
+        slot.startTime = (slot.isPrimed ? slot.primedTime : nil) ?? slot.resumeTime ?? (slot.startsOver ? 0 : video.startPosition)
+        slot.observer = PlayerItemObserver(item: item, start: slot.startTime, handler: handler(for: slot, item))
         // Seek before anything is loaded, so that no data is wasted on the beginning of the file
         if slot.startTime > 0 { seek(slot, item) }
-        slot.observer = PlayerItemObserver(item: item, start: slot.startTime) { [weak self, weak slot, number = slot.loadNumber] event in
+        if slot === current { announceCurrentPlayer() }
+    }
+
+    func handler(for slot: QueueSlot, _ item: AVPlayerItem) -> @MainActor (PlayerItemObserver.Event) -> Void {
+        { [weak self, weak slot, number = slot.loadNumber] event in
             guard let self, let slot, slot.loadNumber == number else { return }
             self.handle(event, for: slot, item)
         }
-        if slot === current { announceCurrentPlayer() }
     }
+
+    /// The first start is a random place, so it may as well be a keyframe: less to load and to decode before the first
+    /// picture. The one before may be far away, in some files at the very beginning. Without a limit the player still
+    /// takes the nearest one. With a limit of 10 seconds, videos with rare keyframes counted as loaded long before
+    /// they had a picture.
+    static let firstTolerance = (before: CMTime.positiveInfinity, after: CMTime(seconds: 2, preferredTimescale: 600))
 
     private func seek(_ slot: QueueSlot, _ item: AVPlayerItem) {
         slot.isSeeking = true
         slot.seekAttempts += 1
         // A picture can only be decoded from the keyframe before it, and archive films have one every 3 to 8 seconds.
-        // The first start is a random place, so it may as well be a keyframe: less to load and to decode before the
-        // first picture. When returning to a video, repeating up to a second is better than skipping one. A primed one
-        // has its data at one exact place.
+        // When returning to a video, repeating up to a second is better than skipping one. A primed one has its data at
+        // one exact place.
         let isPrimed = slot.isPrimed && slot.startTime == slot.primedTime
         let isFirst = slot.resumeTime == nil && !isPrimed
         item.seek(to: CMTime(seconds: slot.startTime, preferredTimescale: 600),
-                  toleranceBefore: CMTime(seconds: isFirst ? 10 : isPrimed ? 0 : 1, preferredTimescale: 600),
-                  toleranceAfter: CMTime(seconds: isFirst ? 2 : 0, preferredTimescale: 600)
+                  toleranceBefore: isFirst ? Self.firstTolerance.before : CMTime(seconds: isPrimed ? 0 : 1, preferredTimescale: 600),
+                  toleranceAfter: isFirst ? Self.firstTolerance.after : .zero
         ) { [weak slot, number = slot.loadNumber] finished in
-            let reached = item.currentTime().seconds
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let slot, slot.loadNumber == number else { return }
                     slot.isSeeking = false
                     if finished { slot.isPositioned = true }
-                    if finished, isFirst, reached.isFinite, reached < slot.startTime { slot.startTime = reached }
                     slot.lastReading = nil
                     slot.observer?.playheadMoved(start: slot.startTime)
                 }
@@ -257,7 +268,10 @@ extension PlaybackQueue {
         case .failed(let failure):
             playbackFailed(slot, failure)
         case .changed(let snapshot):
-            if snapshot.totalLoaded > slot.totalLoaded + 0.01 { slot.lastProgress = now }
+            if snapshot.totalLoaded > slot.totalLoaded + 0.01 || isArriving(snapshot, slot) {
+                slot.lastProgress = now
+                slot.progressBytes = snapshot.bytes
+            }
             // Opening the video is progress too: long ones begin with a large index
             if snapshot.status == .readyToPlay, !slot.isOpened {
                 slot.isOpened = true
@@ -269,13 +283,24 @@ extension PlaybackQueue {
             if abs(slot.bufferedAhead - snapshot.bufferedAhead) >= 0.25 || (snapshot.bufferedAhead == 0) != (slot.bufferedAhead == 0) { slot.bufferedAhead = snapshot.bufferedAhead }
             guard slot.state == .buffering, snapshot.status == .readyToPlay, position(slot, item) else { return }
             if slot === current { playCurrentIfPossible() }
+            slot.pictureDue = SlotReadiness.lacksOnlyPicture(snapshot) ? slot.pictureDue ?? now : nil
             guard SlotReadiness.isReady(snapshot) else { return }
+            // The keyframe where it starts is known only now, because the seek "ends" before the file is open
+            if !slot.isVisited { slot.startTime = snapshot.time }
+            firstDataArrived(slot)
             if slot === current || liveIDs.contains(slot.id) {
                 preroll(slot)
             } else if SlotReadiness.isEnoughToPrime(snapshot) || now - slot.lastProgress > Self.primingPatience {
                 finishPriming(slot, snapshot)
             }
         }
+    }
+
+    /// Data that is no use yet. A file can hold its sound far from its pictures, and the player reports nothing as loaded
+    /// until it has both. Less than the video plays in the meantime does not count: some servers send next to nothing.
+    private func isArriving(_ snapshot: SlotReadiness.Snapshot, _ slot: QueueSlot) -> Bool {
+        let perSecond = slot.video?.mp4File.averageBitrate.map { $0 / 8 } ?? 2000
+        return Double(snapshot.bytes - slot.progressBytes) > perSecond * max(0.5, now - slot.lastProgress)
     }
 
     /// The first seconds are in the asset, so the player has done its work. Without one, the video takes no decoder and
@@ -295,6 +320,7 @@ extension PlaybackQueue {
         slot.isSlow = false
         slot.shortages = 0
         slot.loadBegan = nil
+        endRace(slot)
         failureStreak = 0
         planHold = nil
         if slot === current { playCurrentIfPossible() }
@@ -363,6 +389,16 @@ extension PlaybackQueue {
     /// The current source of a slot does not work, or has stopped sending data.
     func playbackFailed(_ slot: QueueSlot, _ failure: PlaybackFailure) {
         guard slot.player != nil else { return }
+        if failure == .noPictureHere { return pictureIsMissing(slot) }
+        // As bad as one that never answers, although it may have failed quickly
+        if network.isSatisfied, failure == .timedOut || failure.isServerTrouble { noteTime(of: slot, atLeast: configuration.stallDeadline) }
+        // The other server is on its way already
+        if network.isSatisfied, failure == .timedOut || failure.isServerTrouble || failure == .fileMissing, let rival = slot.rival, let source = slot.source {
+            slot.attempts += 1
+            logRetry(slot, failure, step: "rival")
+            slot.failures[source.playURL] = failure
+            return use(rival, for: slot)
+        }
         rememberPosition(slot)
         // Loaded with few other players around
         let hadRoom = shortageBegan.map { slot.loadStarted > $0 } ?? false
@@ -397,6 +433,26 @@ extension PlaybackQueue {
         scheduleUpdate()
     }
 
+    /// The file is loaded, but no picture comes. An upload that broke off promises more than it holds, so the beginning
+    /// may still play. When that has no picture either, it is the file. Unless the device has shown no picture at all
+    /// since this one began to load: then it may be the device, and the video gets another try with few players around.
+    private func pictureIsMissing(_ slot: QueueSlot) {
+        if (slot.lastReading?.time ?? slot.startTime) > 0 {
+            slot.releasePlayer()
+            slot.attempts += 1
+            logRetry(slot, .noPictureHere, step: "beginning")
+            slot.isPrimed = false
+            slot.resumeTime = nil
+            slot.startsOver = true
+            slot.state = .idle
+            publish()
+            scheduleUpdate()
+        } else {
+            let couldDecode = lastPicture > slot.loadStarted || shortageBegan.map { slot.loadStarted > $0 } ?? false
+            playbackFailed(slot, couldDecode ? .noPicture : .decodeFailed)
+        }
+    }
+
     /// The device has no decoder or memory left, or may have none, which says nothing about the video. A phone decodes
     /// only so many at once. The neighbours give up their players, and this video is tried again from the same source.
     private func waitForResources(_ slot: QueueSlot, _ failure: PlaybackFailure) {
@@ -414,13 +470,13 @@ extension PlaybackQueue {
 
     // MARK: - Deadlines
 
-    /// The index at the start of a file grows with its length, and the player does not report its progress. That of
-    /// `av-geeks-1000`, 17 hours long, is 96 MB. Starting over every few seconds, it would never load. Films of up to
-    /// an hour get no extra time, because for them silence means that the server is in trouble.
-    static func extraOpeningTime(duration: Double?) -> Double {
-        guard let duration, duration > 3600 else { return 0 }
-        // About 1.6 kB per second of video, at 800 kB a second
-        return (duration - 3600) * 0.002
+    /// How long the player may be silent before it has opened a video. The index at the start of a file grows with its
+    /// length, about 0.8 kB for every second, and the player does not report its progress. That of `av-geeks-1000`,
+    /// 17 hours long, is 96 MB. Starting over every few seconds, it would never load. A server that is down shows
+    /// earlier, by a rival that is ready first.
+    static func openingTime(_ duration: Double?, patience: Double = 8) -> Double {
+        // At 150 kB a second, which is what the slow servers gave each connection
+        patience + max(0, duration ?? 0) * 0.8 / 150
     }
 
     func checkDeadlines() {
@@ -438,8 +494,15 @@ extension PlaybackQueue {
                 let isDirect = slot.source?.isDirect ?? false
                 let patience = isDirect && slot.isOpened && slot.round == 0 ? configuration.directStallDeadline
                     : configuration.stallDeadline * Double(min(slot.round + 1, 4))
-                let opening = slot.isOpened ? 0 : Self.extraOpeningTime(duration: slot.video?.mp4File.duration)
-                if now - slot.lastProgress > patience + opening { playbackFailed(slot, .timedOut) }
+                let limit = slot.isOpened ? patience : Self.openingTime(slot.video?.mp4File.duration, patience: patience)
+                if !slot.hadPicture, let due = slot.pictureDue {
+                    // The server has done its part
+                    if now - due > SlotReadiness.pictureDeadline { playbackFailed(slot, .noPictureHere) }
+                } else if now - slot.lastProgress > limit {
+                    playbackFailed(slot, .timedOut)
+                } else {
+                    startRivalIfLate(slot)
+                }
             case .waiting:
                 if now >= slot.retryAt { isChanged = true }
             case .ready where slot === current:
@@ -484,6 +547,7 @@ extension PlaybackQueue {
             slot.loadStarted = min(now, slot.loadStarted + gap)
             slot.lastProgress = min(now, slot.lastProgress + gap)
             slot.stalledSince = slot.stalledSince.map { min(now, $0 + gap) }
+            slot.pictureDue = slot.pictureDue.map { min(now, $0 + gap) }
         }
     }
 }

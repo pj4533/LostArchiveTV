@@ -70,6 +70,16 @@ final class QueueSlot: ObservableObject, Identifiable {
     /// Changes whenever the slot starts or stops loading. Results that carry an older number are dropped.
     var loadNumber = 0
 
+    /// The same video, loading from another server at the same time.
+    var rival: RivalLoad?
+    /// No picture at the place where it should start, so it starts at the beginning.
+    var startsOver = false
+    /// It has shown a picture, or was ready to.
+    var hadPicture = false
+    /// This load has had a rival, or its time was noted.
+    var hadRival = false
+    var isTimed = false
+
     // Times are system uptimes in seconds
     var loadStarted = 0.0
     /// When this load began, across retries. Nil while there is nothing to wait for.
@@ -77,6 +87,8 @@ final class QueueSlot: ObservableObject, Identifiable {
     var lastProgress = 0.0
     var totalLoaded = 0.0
     var stalledSince: Double?
+    /// Since when enough is loaded, but no picture came out of it.
+    var pictureDue: Double?
     /// The video's asset may hold downloaded data, which outlives the player.
     var holdsData = false
     /// How much, about.
@@ -85,6 +97,8 @@ final class QueueSlot: ObservableObject, Identifiable {
     var opening: Task<Void, Never>?
     /// When the player began to decode the first pictures.
     var prerollStarted: Double?
+    /// What had arrived when progress was last noticed.
+    var progressBytes: Int64 = 0
     /// The player knows the video's length and tracks.
     var isOpened = false
     /// The last reading of the player. Asking the player itself could hold up the main thread.
@@ -147,6 +161,11 @@ final class QueueSlot: ObservableObject, Identifiable {
         loadNumber += 1
         resolveTask?.cancel()
         resolveTask = nil
+        rival?.stop()
+        rival = nil
+        hadRival = false
+        isTimed = false
+        progressBytes = 0
         observer?.invalidate()
         observer = nil
         player?.pause()
@@ -158,6 +177,7 @@ final class QueueSlot: ObservableObject, Identifiable {
         bufferedAhead = 0
         totalLoaded = 0
         stalledSince = nil
+        pictureDue = nil
         prerollStarted = nil
         lastReading = nil
         isOpened = false

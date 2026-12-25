@@ -104,6 +104,15 @@ final class PlaybackQueue: ObservableObject {
         /// How long the queue holds fewer players after the device ran out of decoders.
         var shortageQuiet = 30.0
         var tick = 0.25
+        /// How fast the servers were lately.
+        var servers = ServerRecord.shared
+        /// Videos that may load from two servers at once, besides the one on screen. See `PlaybackQueue+Race`.
+        var rivals = 2
+        /// A load that takes twice as long as usual, but at least this many seconds, gets a rival. For the video on screen
+        /// half of that is enough.
+        var rivalAfter = 3.0
+        /// Data that losing loads may cost, besides a quarter of everything loaded.
+        var rivalBytes: Int64 = 20_000_000
         /// Forward buffer of videos that are not on screen.
         var neighbourBuffer = 10.0
     }
@@ -171,6 +180,11 @@ final class PlaybackQueue: ObservableObject {
     private var place = 0
     /// The slots that hold a player until the user has moved away from them. Any other slot with a player is priming.
     var liveIDs: Set<UUID> = []
+    /// Bytes that loads brought in, and the part of it that was for nothing because another server was first.
+    var usedBytes: Int64 = 0
+    var lostBytes: Int64 = 0
+    /// When a video last showed that the device can decode.
+    var lastPicture = 0.0
     /// When the device last ran out of decoders. Nil once that is long enough ago.
     var shortageBegan: Double?
 

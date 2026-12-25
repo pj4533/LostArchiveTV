@@ -334,7 +334,7 @@ struct ListVideoTests {
     func listTitle_replacesTheItemsTitle_butNothingElse() throws {
         let metadata = ArchiveMetadata(files: ArchiveItem.gasolineAge, metadata: ItemMetadata(identifier: "GasolineAge", title: "Own", description: "Own text"))
         let resolved = try VideoResolver.resolved(identifier: ArchiveIdentifier(identifier: "GasolineAge", collection: "avgeeks"),
-                                                  metadata: metadata, file: ArchiveItem.gasolineAge[1], totalFiles: 3, startPosition: 7)
+                                                  metadata: metadata, file: ArchiveItem.gasolineAge[1], totalFiles: 3, startPosition: 7, servers: ServerRecord())
         let described = resolved.described(title: "Listed", description: nil).video
         #expect(described.title == "Listed" && described.description == "Own text")
         #expect(described.videoURL == resolved.video.videoURL && described.startPosition == 7 && described.totalFiles == 3)

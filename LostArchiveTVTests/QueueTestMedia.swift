@@ -8,12 +8,18 @@
 import AVFoundation
 import Foundation
 import Network
+import Testing
 @testable import LATV
 
 /// Small video files, written once per test run.
 actor QueueTestClips {
     static let shared = QueueTestClips()
     private var clips: [String: Task<URL, Error>] = [:]
+
+    /// A small file of a kind that gave trouble, see docs/clip_types.md.
+    static func file(_ name: String) throws -> URL {
+        try #require(Bundle(for: TestVideoServer.self).url(forResource: name, withExtension: "mp4"), "\(name).mp4")
+    }
 
     /// - Parameter hasSound: many archive films have no sound track, and AVPlayer treats those differently.
     func clip(seconds: Double, hasSound: Bool = true) async throws -> URL {
@@ -113,7 +119,8 @@ actor QueueTestClips {
 
 /// Serves files over HTTP with byte ranges. The first path component picks the behaviour, so one server covers
 /// every case: `/ok/x.mp4`, `/status-503/x.mp4`, `/silent/x.mp4`, `/slow-2/x.mp4`, `/stop-20000/x.mp4`, `/noise/x.mp4`. `/cut-20000/x.mp4` stops only while `isCutOff` is true.
-/// `/paced-300000/x.mp4` sends that many bytes a second.
+/// `/paced-300000/x.mp4` sends that many bytes a second, and `/begins-10000-23000/x.mp4` does so for the first 23000 bytes of
+/// the file only.
 final class TestVideoServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "TestVideoServer")
@@ -220,7 +227,9 @@ final class TestVideoServer: @unchecked Sendable {
                 if !self.cutOff { self.sendFile(lines, self.file, connection) }
             }
         case "paced":
-            sendFile(lines, file, connection, pace: (path, Int(number)))
+            sendFile(lines, file, connection, pace: Pace(path: path, bytes: Int(number)))
+        case "begins":
+            sendFile(lines, file, connection, pace: Pace(path: path, bytes: Int(number), until: parts.count > 2 ? Int(parts[2]) ?? 0 : 0))
         case "stop":
             sendFile(lines, file, connection, limit: Int(number))
         case "cut":
@@ -234,7 +243,7 @@ final class TestVideoServer: @unchecked Sendable {
 
     /// - Parameter limit: no byte of the file after this one is ever sent, and the connection stays open.
     private func sendFile(_ lines: [String], _ content: Data, _ connection: NWConnection, limit: Int? = nil,
-                          pace: (path: String, bytes: Int)? = nil) {
+                          pace: Pace? = nil) {
         var first = 0, last = content.count - 1
         var isPartial = false
         if let header = lines.first(where: { $0.lowercased().hasPrefix("range: bytes=") }) {
@@ -251,19 +260,28 @@ final class TestVideoServer: @unchecked Sendable {
         if isPartial { head += "Content-Range: bytes \(first)-\(last)/\(content.count)\r\n" }
         if let pace {
             send(head + "Connection: close\r\n\r\n", Data(), connection, closes: false)
-            return trickle(content.subdata(in: first..<(last + 1)), pace, connection)
+            return trickle(content, first..<(last + 1), pace, connection)
         }
         let sent = limit.map { max(0, min(last + 1, $0) - first) } ?? (last - first + 1)
         send(head + "Connection: close\r\n\r\n", content.subdata(in: first..<(first + sent)), connection, closes: limit == nil)
     }
 
-    private func trickle(_ rest: Data, _ pace: (path: String, bytes: Int), _ connection: NWConnection) {
-        let part = Data(rest.prefix(pace.bytes / 20)), after = Data(rest.dropFirst(part.count))
-        connection.send(content: part, isComplete: after.isEmpty, completion: .contentProcessed { error in
+    private struct Pace {
+        let path: String
+        /// Per second.
+        let bytes: Int
+        /// The place in the file from which everything comes at once.
+        var until = Int.max
+    }
+
+    private func trickle(_ file: Data, _ range: Range<Int>, _ pace: Pace, _ connection: NWConnection) {
+        let size = range.lowerBound >= pace.until ? range.count : max(1, pace.bytes / 20)
+        let part = range.prefix(size), after = range.dropFirst(size)
+        connection.send(content: file.subdata(in: part), isComplete: after.isEmpty, completion: .contentProcessed { error in
             guard error == nil else { return }
             self.sent[pace.path, default: 0] += part.count
             guard !after.isEmpty else { return }
-            self.queue.asyncAfter(deadline: .now() + 0.05) { self.trickle(after, pace, connection) }
+            self.queue.asyncAfter(deadline: .now() + 0.05) { self.trickle(file, after, pace, connection) }
         })
     }
 

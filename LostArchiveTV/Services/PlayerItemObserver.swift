@@ -18,7 +18,8 @@ final class PlayerItemObserver {
     }
 
     private let item: AVPlayerItem
-    private let handler: @MainActor (Event) -> Void
+    /// Changes hands when a slot takes over a player that somebody else loaded.
+    var handler: @MainActor (Event) -> Void
     private let readQueue = DispatchQueue(label: "com.saygoodnight.LostArchiveTV.playerItem", qos: .userInitiated)
     private var observations: [NSKeyValueObservation] = []
     private var tokens: [NSObjectProtocol] = []
@@ -27,9 +28,15 @@ final class PlayerItemObserver {
     private var start: Double
     private var isReading = false
     private var needsAnotherRead = false
-    /// Once there is a picture, nobody has to look again.
+    /// A picture was decoded at the place where the playhead is. After that, nobody has to look again.
     private var hasPicture = false
+    private var isLooking = false
+    /// Gets the decoded pictures. With it a paused player decodes, with or without a page. It has to be there before the
+    /// first seek: a player that shows its pictures to nobody goes to the exact place, and not to a keyframe nearby. Its
+    /// first picture then has to be decoded from the last keyframe, which can be far away.
+    private var output: AVPlayerItemVideoOutput?
     private var openSince: Double?
+    private var openBytes: Int64?
     /// Snapshots from before the last jump of the playhead say nothing about where it is now.
     private var generation = 0
 
@@ -37,6 +44,7 @@ final class PlayerItemObserver {
         self.item = item
         self.start = start
         self.handler = handler
+        addOutput()
         // KVO can fire on any thread and in the middle of an AVFoundation call, so always hop to a later main turn.
         let notify: @Sendable () -> Void = { [weak self] in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.report() } }
@@ -61,6 +69,7 @@ final class PlayerItemObserver {
 
     func invalidate() {
         isValid = false
+        removeOutput()
         observations.forEach { $0.invalidate() }
         observations = []
         tokens.forEach(NotificationCenter.default.removeObserver)
@@ -73,7 +82,43 @@ final class PlayerItemObserver {
         if let start { self.start = start }
         generation += 1
         isReading = false
+        // The picture may be the one of the old place
+        hasPicture = false
+        isLooking = false
+        addOutput()
         report()
+    }
+
+    private func addOutput() {
+        guard output == nil else { return }
+        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
+        item.add(output)
+        self.output = output
+    }
+
+    private func removeOutput() {
+        output.map(item.remove)
+        output = nil
+    }
+
+    /// Looks for the first picture until there is one. Nothing announces it.
+    private func lookForPicture() {
+        guard isValid, !hasPicture, !isLooking, let output else { return }
+        isLooking = true
+        readQueue.asyncAfter(deadline: .now() + 0.02) { [weak self, item, generation] in
+            let isThere = output.copyPixelBuffer(forItemTime: item.currentTime(), itemTimeForDisplay: nil) != nil
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.generation == generation else { return }
+                    self.isLooking = false
+                    guard isThere else { return self.lookForPicture() }
+                    self.hasPicture = true
+                    // Copying pictures costs time and memory
+                    self.removeOutput()
+                    self.report()
+                }
+            }
+        }
     }
 
     /// Reads the item now, for changes that KVO does not cover. The answer comes a moment later.
@@ -85,27 +130,31 @@ final class PlayerItemObserver {
         }
         isReading = true
         needsAnotherRead = false
-        readQueue.async { [weak self, item, start, generation, hasPicture, openSince] in
+        readQueue.async { [weak self, item, start, generation, hasPicture, openSince, openBytes] in
             let now = ProcessInfo.processInfo.systemUptime
             // Before the picture: an item that opens in between would count as ready without having been checked
-            var snapshot = SlotReadiness.Snapshot(item: item, start: start)
-            let picture = hasPicture ? .shown : SlotReadiness.picture(of: item, openFor: now - (openSince ?? now))
+            var snapshot = SlotReadiness.Snapshot(item: item, start: start, opened: openBytes)
+            let isUnknownKind = !hasPicture && SlotReadiness.isUnknownKind(item, openFor: now - (openSince ?? now))
+            let bytes = snapshot.bytes
             let isOpen = item.status == .readyToPlay
             let event: Event
             if item.status == .failed {
                 event = .failed(PlaybackFailure(item.error))
-            } else if picture == .missing {
+            } else if isUnknownKind {
                 event = .failed(.noPicture)
             } else {
-                snapshot.lacksPicture = picture == .doubtful
+                snapshot.lacksPicture = !hasPicture
                 event = .changed(snapshot)
             }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, self.generation == generation else { return }
                     self.isReading = false
-                    self.hasPicture = picture == .shown
-                    if isOpen, self.openSince == nil { self.openSince = now }
+                    if isOpen, self.openSince == nil {
+                        self.openSince = now
+                        self.openBytes = bytes
+                    }
+                    if isOpen { self.lookForPicture() }
                     self.send(event)
                     if self.needsAnotherRead { self.report() }
                 }

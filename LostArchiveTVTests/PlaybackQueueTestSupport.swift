@@ -42,6 +42,8 @@ func always(_ what: Comment, for seconds: Double, sourceLocation: SourceLocation
 actor Library {
     enum Entry {
         case plays([URL])
+        /// The same with a length in the metadata.
+        case film(URL, seconds: Double)
         /// The first lookup gives one address, and later ones another.
         case moves(from: URL, to: URL)
         /// Played from the item's own server first, with the permanent address as the fallback.
@@ -70,6 +72,13 @@ actor Library {
         lookups.append(descriptor)
         switch entries[descriptor.identifier.identifier] ?? .plays([good]) {
         case .plays(let urls): return Self.video(descriptor.identifier, urls, startPosition: startPosition)
+        case .film(let url, let seconds):
+            // Straight from a server, as most videos are
+            let plain = Self.video(descriptor.identifier, [url], startPosition: startPosition, length: "\(seconds)")
+            let permanent = url.deletingLastPathComponent().appendingPathComponent("permanent.mp4")
+            return ResolvedVideo(video: plain.video, sources: plain.sources.map {
+                PlaybackSource(file: $0.file, playURL: $0.playURL, downloadURL: permanent)
+            })
         case .moves(let old, let new):
             let isFirst = lookupCount(descriptor.identifier.identifier) == 1
             return Self.video(descriptor.identifier, [isFirst ? old : new], startPosition: startPosition)
@@ -95,9 +104,10 @@ actor Library {
         }
     }
 
-    private static func video(_ identifier: ArchiveIdentifier, _ urls: [URL], startPosition: Double) -> ResolvedVideo {
+    private static func video(_ identifier: ArchiveIdentifier, _ urls: [URL], startPosition: Double,
+                              length: String? = nil) -> ResolvedVideo {
         let sources = urls.map { url in
-            PlaybackSource(file: ArchiveFile(name: url.path, format: "h.264", size: nil, length: nil),
+            PlaybackSource(file: ArchiveFile(name: url.path, format: "h.264", size: nil, length: length),
                            playURL: url, downloadURL: url)
         }
         return ResolvedVideo(

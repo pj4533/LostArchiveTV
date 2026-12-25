@@ -50,6 +50,7 @@ extension ResolvedVideo {
 /// permanent `/download/` address: that is what favorites store, and what the queue falls back to.
 struct VideoResolver: Sendable {
     let archiveService: ArchiveService
+    var servers = ServerRecord.shared
     var startsAtBeginning: @Sendable () -> Bool = { PlaybackPreferences.shared.alwaysStartAtBeginning }
 
     /// Picks one video of an item. Items with several videos avoid the ones already in the feed.
@@ -60,7 +61,7 @@ struct VideoResolver: Sendable {
         guard let file = await choose(from: files, for: descriptor) else { throw PlaybackFailure.noPlayableFile }
         let start = StartPositionPolicy.startPosition(duration: file.duration, startsAtBeginning: startsAtBeginning())
         return try Self.resolved(identifier: identifier, metadata: metadata, file: file, totalFiles: files.count,
-                                 startPosition: start)
+                                 startPosition: start, servers: servers)
     }
 
     private func choose(from files: [ArchiveFile], for descriptor: FeedDescriptor) async -> ArchiveFile? {
@@ -92,7 +93,8 @@ struct VideoResolver: Sendable {
         }
         let current = try Self.resolved(
             identifier: ArchiveIdentifier(identifier: identifier, collection: favorite.collection),
-            metadata: metadata, file: file, totalFiles: max(count, 1), startPosition: start)
+            metadata: metadata, file: file, totalFiles: max(count, 1), startPosition: start,
+            servers: servers)
         return ResolvedVideo(
             video: favorite.replacing(asset: current.video.asset, startPosition: start, totalFiles: max(count, 1),
                                       videoURL: current.video.videoURL, mp4File: file),
@@ -119,16 +121,17 @@ struct VideoResolver: Sendable {
             stillFrames: [ArchiveAddress.itemPicture(identifier: favorite.identifier)].compactMap { $0 })
     }
 
-    /// - Parameter file: the copy to play first. The other copies of the same video follow, best first.
+    /// - Parameter file: the copy to play first. The other copies of the same video follow, best first. Each comes from
+    ///   the server that is faster at the moment, then from the other one.
     static func resolved(identifier: ArchiveIdentifier, metadata: ArchiveMetadata, file: ArchiveFile, totalFiles: Int,
-                         startPosition: Double) throws -> ResolvedVideo {
+                         startPosition: Double, servers: ServerRecord) throws -> ResolvedVideo {
         let id = identifier.identifier
         let others = PlayableFileSelector.copies(of: file.name, in: metadata.files).filter { $0.name != file.name }
-        let sources = ([file] + others).flatMap { copy -> [PlaybackSource] in
+        let sources = servers.ordered(([file] + others).flatMap { copy -> [PlaybackSource] in
             guard let download = ArchiveAddress.download(identifier: id, file: copy.name) else { return [] }
             return (ArchiveAddress.allDirect(metadata: metadata, file: copy.name) + [download])
                 .map { PlaybackSource(file: copy, playURL: $0, downloadURL: download) }
-        }
+        })
         guard let first = sources.first else { throw PlaybackFailure.fileMissing }
 
         let frame = StillFrameSelector.frame(of: file, near: startPosition, in: metadata.files).flatMap {
@@ -145,8 +148,9 @@ struct VideoResolver: Sendable {
 
 extension CachedVideo {
     /// The same video from another source. Everything but the address stays as it was.
-    func playing(from source: PlaybackSource) -> CachedVideo {
-        replacing(asset: ArchiveAddress.asset(url: source.playURL), startPosition: startPosition,
+    /// - Parameter asset: when it was opened from that source already.
+    func playing(from source: PlaybackSource, asset: AVURLAsset? = nil) -> CachedVideo {
+        replacing(asset: asset ?? ArchiveAddress.asset(url: source.playURL), startPosition: startPosition,
                   videoURL: source.downloadURL, mp4File: source.file)
     }
 

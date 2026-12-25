@@ -22,6 +22,8 @@ enum PlaybackFailure: Error, Equatable {
     case noResources
     /// The file opens, but holds no picture that iOS can show: an unknown kind of video, or only sound.
     case noPicture
+    /// Everything is loaded, and still there is no picture at this place. There may be one elsewhere in the file.
+    case noPictureHere
     /// Metadata or the first video data did not arrive in time.
     case timedOut
     case offline
@@ -35,7 +37,7 @@ enum PlaybackFailure: Error, Equatable {
     /// Trouble with the network or the device can pass, so it is worth retrying. Anything else will fail again.
     var recovery: Recovery {
         switch self {
-        case .itemUnavailable, .noPlayableFile, .fileMissing, .undecodable, .decodeFailed, .noPicture: return .skip
+        case .itemUnavailable, .noPlayableFile, .fileMissing, .undecodable, .decodeFailed, .noPicture, .noPictureHere: return .skip
         case .timedOut, .offline, .server, .badAnswer, .noResources, .unknown: return .retry
         }
     }
@@ -44,6 +46,14 @@ enum PlaybackFailure: Error, Equatable {
     var isCertain: Bool {
         switch self {
         case .itemUnavailable, .fileMissing, .noPicture: return true
+        default: return false
+        }
+    }
+
+    /// The server or the way to it is in trouble, and not the file or the device.
+    var isServerTrouble: Bool {
+        switch self {
+        case .offline, .server, .badAnswer: return true
         default: return false
         }
     }
