@@ -160,6 +160,8 @@ final class PlaybackQueue: ObservableObject {
     var ahead: [QueueSlot] = []
     var direction = Direction.forward
     var network = NetworkConditions()
+    /// When the network last changed. Nil once every connection from before has been checked.
+    private var networkChanged: Double?
     var isRunning = false
     /// False once the user pauses. Every landing sets it back to true.
     private(set) var wantsPlayback = true
@@ -525,17 +527,20 @@ final class PlaybackQueue: ObservableObject {
         network = conditions
         guard returned || moved else { return update() }
         reconnect(idleFor: 1)
+        networkChanged = now
         if returned { revalidate() } else { update() }
     }
 
     /// Starts over what waits for data on a connection that is probably gone. Waiting for the deadline instead would
     /// cost seconds, and count against a source that works. Takes a new asset, because an asset holds on to its
     /// connection.
-    /// - Parameter seconds: leaves alone what received something within this time.
-    private func reconnect(idleFor seconds: Double) {
-        for slot in allSlots where slot.opening != nil && slot.player == nil { slot.releaseData() }
+    /// - Parameters:
+    ///   - seconds: leaves alone what received something within this time.
+    ///   - time: leaves alone what began to load after this.
+    private func reconnect(idleFor seconds: Double, startedBefore time: Double = .infinity) {
+        for slot in allSlots where slot.opening != nil && slot.player == nil && time == .infinity { slot.releaseData() }
         for slot in allSlots where slot.isLoading || (slot === current && slot.stalledSince != nil) {
-            guard now - slot.lastProgress >= seconds else { continue }
+            guard now - slot.lastProgress >= seconds, slot.loadStarted <= time else { continue }
             park(slot)
             slot.releaseData()
         }
@@ -592,6 +597,12 @@ final class PlaybackQueue: ObservableObject {
         // Without a network nobody is late. Only a video that stops on screen gives way to the offline message.
         if !network.isSatisfied { shiftDeadlines(by: gap + configuration.tick, exceptCurrent: true) }
         checkDeadlines()
+        // Some had received data just before the change. Those that got nothing since are on a connection that is gone.
+        if let changed = networkChanged, network.isSatisfied, now - changed >= 1 {
+            networkChanged = nil
+            reconnect(idleFor: 1, startedBefore: changed)
+            update()
+        }
         if memory != .normal {
             let before = memory
             updateMemory()
