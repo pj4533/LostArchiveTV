@@ -9,6 +9,7 @@ struct VideoInfoOverlay: View {
     /// The home feed has a settings button. Lists have a back button instead.
     var showsSettings = true
     
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var downloadedVideoURL: URL? = nil
     @State private var showSettings = false
     
@@ -68,7 +69,7 @@ struct VideoInfoOverlay: View {
                 canTrim: slot.isReady,
                 startTrimFlow: startTrimFlow
             )
-            .padding(.trailing, showsSettings ? 0 : 8)
+            .padding(.trailing, showsSettings || PlayerLayout.isWide(verticalSizeClass) ? 0 : 8)
         }
         // Nothing else may use the player or the connection while a video is being trimmed. The two changes always
         // come in this order, however quickly the sheet is closed.

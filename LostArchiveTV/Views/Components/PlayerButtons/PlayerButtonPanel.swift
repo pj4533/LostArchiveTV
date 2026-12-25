@@ -11,12 +11,13 @@ struct PlayerButtonPanel<Provider: VideoControlProvider>: View {
     var identifier: String?
     /// For a page that shows another video than the provider's current one.
     var isFavorite: Bool?
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     
     var body: some View {
         HStack {
             Spacer() // This pushes the VStack to the right edge
             
-            VStack(spacing: 12) {
+            VStack(spacing: PlayerLayout.isWide(verticalSizeClass) ? 0 : 12) {
                 // Top button - either Settings or placeholder
                 if showSettingsButton, let settingsAction = settingsAction {
                     SettingsButton(

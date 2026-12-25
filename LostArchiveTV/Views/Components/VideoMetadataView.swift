@@ -11,6 +11,8 @@ struct VideoMetadataView: View {
     var currentTime: Double? = nil
     var duration: Double? = nil
     var totalFiles: Int? = nil
+    /// In a narrow panel beside the video: more lines, and no buttons to keep clear of.
+    var isInPanel = false
     
     private func formatTime(_ seconds: Double) -> String {
         // Check for invalid values (NaN or infinity)
@@ -36,7 +38,7 @@ struct VideoMetadataView: View {
             Text(title ?? identifier ?? "Unknown Title")
                 .font(.headline)
                 .foregroundColor(.white)
-                .lineLimit(1)
+                .lineLimit(isInPanel ? 3 : 1)
             
             if let collection = collection {
                 Text("Collection: \(collection)")
@@ -73,11 +75,11 @@ struct VideoMetadataView: View {
             Text(description ?? "Internet Archive random video clip")
                 .font(.subheadline)
                 .foregroundColor(.gray)
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(isInPanel ? nil : 3)
+                .fixedSize(horizontal: false, vertical: !isInPanel)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 15)
-        .padding(.trailing, 60) // Make room for the buttons on the right
+        .padding(.horizontal, isInPanel ? 0 : 20)
+        .padding(.vertical, isInPanel ? 0 : 15)
+        .padding(.trailing, isInPanel ? 0 : 60) // Make room for the buttons on the right
     }
 }

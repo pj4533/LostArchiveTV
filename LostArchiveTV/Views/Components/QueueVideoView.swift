@@ -11,9 +11,11 @@ struct QueueVideoView: View {
     @ObservedObject var slot: QueueSlot
     let isCurrent: Bool
     var isOffline = false
+    var hasBackButton = false
     /// Offered when the video cannot be played.
     var tryAnother: (() -> Void)?
 
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var pictureOf: ObjectIdentifier?
 
     private var hasPicture: Bool {
@@ -25,10 +27,7 @@ struct QueueVideoView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            VStack(spacing: 0) {
-                // Start below the settings button
-                Spacer().frame(height: 70)
-
+            VideoPlacement(isWide: PlayerLayout.isWide(verticalSizeClass), hasBackButton: hasBackButton) {
                 ZStack {
                     if let player = slot.player {
                         PlayerSurface(player: player, showsControls: isCurrent) { [weak slot] in
@@ -47,11 +46,6 @@ struct QueueVideoView: View {
                         SlotStatusView(slot: slot, isOffline: isOffline, tryAnother: tryAnother)
                     }
                 }
-                .aspectRatio(1, contentMode: .fit)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                // Room for the title and buttons
-                Spacer().frame(height: 210)
             }
         }
     }

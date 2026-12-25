@@ -11,6 +11,7 @@ import SwiftUI
 struct SwipeablePlayerView: View {
     @ObservedObject var viewModel: QueueFeedViewModel
     @ObservedObject private var queue: PlaybackQueue
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @StateObject private var viewState = PlayerViewState()
 
     /// For a player shown on top of a list. Adds a back button.
@@ -29,6 +30,7 @@ struct SwipeablePlayerView: View {
             QueuePagerView(queue: queue, willMove: viewModel.resetPlaybackRate) { slot, isCurrent in
                 ZStack {
                     QueueVideoView(slot: slot, isCurrent: isCurrent, isOffline: queue.health == .offline,
+                                   hasBackButton: isPresented != nil,
                                    tryAnother: queue.canAdvance ? { queue.advance() } : nil)
                     VideoInfoOverlay(slot: slot, isCurrent: isCurrent, showsSettings: isPresented == nil, viewModel: viewModel,
                                      playbackManager: viewModel.playbackManager)
@@ -82,8 +84,8 @@ struct SwipeablePlayerView: View {
                         .background(Circle().fill(Color.black.opacity(0.5)))
                 }
                 .accessibilityLabel("Back")
-                .padding(.top, 50)
-                .padding(.leading, 16)
+                .padding(.top, PlayerLayout.isWide(verticalSizeClass) ? 8 : 50)
+                .padding(.leading, PlayerLayout.isWide(verticalSizeClass) ? 4 : 16)
 
                 Spacer()
             }

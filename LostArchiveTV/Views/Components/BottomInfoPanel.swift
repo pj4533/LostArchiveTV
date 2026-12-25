@@ -12,24 +12,61 @@ struct BottomInfoPanel: View {
     /// The feed's videos, for the buffer display.
     let queue: PlaybackQueue
 
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    
     var body: some View {
+        if PlayerLayout.isWide(verticalSizeClass) { sidePanel } else { bottomPanel }
+    }
+    
+    private func metadata(isInPanel: Bool) -> some View {
+        // Video metadata (title, collection, description, filename)
+        VideoMetadataView(
+            title: title,
+            collection: collection,
+            description: description,
+            identifier: identifier,
+            filename: filename,
+            currentTime: currentTime,
+            duration: duration.isFinite ? duration : 0,
+            totalFiles: totalFiles,
+            isInPanel: isInPanel
+        )
+        .id(duration) // Force view refresh when duration updates
+    }
+    
+    private var swipeHint: some View {
+        Text("Swipe up for next video")
+            .font(.caption)
+            .foregroundColor(.white.opacity(0.7))
+            .frame(maxWidth: .infinity)
+    }
+    
+    /// On the right of the video, left of the buttons.
+    private var sidePanel: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            metadata(isInPanel: true)
+                .frame(maxHeight: .infinity, alignment: .top)
+            if PlaybackPreferences.shared.showBufferIndicators {
+                QueueBufferIndicator(queue: queue)
+            }
+            swipeHint
+        }
+        // Larger letters would leave a word or two of each line
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .padding(.leading, 12)
+        .padding(.vertical, 8)
+        .frame(width: PlayerLayout.panelWidth - PlayerLayout.buttonColumnWidth)
+        .padding(.trailing, PlayerLayout.buttonColumnWidth)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+    
+    private var bottomPanel: some View {
         VStack {
             Spacer()
 
             // Bottom overlay with title and description
             VStack(alignment: .leading, spacing: 8) {
-                // Video metadata (title, collection, description, filename)
-                VideoMetadataView(
-                    title: title,
-                    collection: collection,
-                    description: description,
-                    identifier: identifier,
-                    filename: filename,
-                    currentTime: currentTime,
-                    duration: duration.isFinite ? duration : 0,
-                    totalFiles: totalFiles
-                )
-                .id(duration) // Force view refresh when duration updates
+                metadata(isInPanel: false)
 
                 // Buffering indicators with swipe hint below
                 VStack(spacing: 12) {
@@ -39,10 +76,7 @@ struct BottomInfoPanel: View {
                             .padding(.trailing, 80) // Leave space for right-side buttons
                     }
 
-                    Text("Swipe up for next video")
-                        .font(.caption)
-                        .foregroundColor(.white.opacity(0.7))
-                        .frame(maxWidth: .infinity)
+                    swipeHint
                 }
                 .padding(.bottom, 8)
             }
