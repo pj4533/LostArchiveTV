@@ -363,13 +363,29 @@ final class PlaybackQueue: ObservableObject {
         if isPlaying { playCurrentIfPossible() } else { current?.player?.pause() }
     }
 
+    /// Plays the current video from its beginning.
+    func restart() {
+        guard let slot = current, slot.isReady, let player = slot.player else { return }
+        setPlaying(true)
+        player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak slot, weak player] finished in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    // The beginning may have to load first. Meanwhile the user can swipe on, pause or open a screen.
+                    guard finished, let self, let slot, self.current === slot, let player, slot.player === player else { return }
+                    self.noticeUserPause()
+                    self.playCurrentIfPossible()
+                }
+            }
+        }
+    }
+
     /// Pauses playback and all loading while any reason holds. Reasons can come and go in any order.
     func setPaused(_ paused: Bool, reason: PauseReason) {
         let wasPaused = isPaused
+        if paused { noticeUserPause() }
         if paused { pauseReasons.insert(reason) } else { pauseReasons.remove(reason) }
         guard isPaused != wasPaused else { return }
         if isPaused {
-            noticeUserPause()
             current?.player?.pause()
         } else {
             shiftDeadlines(by: .infinity)
@@ -401,7 +417,11 @@ final class PlaybackQueue: ObservableObject {
 
     private func rateDidChange(_ note: Notification) {
         guard let player = current?.player, note.object as? AVPlayer === player else { return }
-        stopReason = player.rate == 0 ? note.userInfo?[AVPlayer.rateDidChangeReasonKey] as? AVPlayer.RateDidChangeReason : nil
+        let isStopped = player.rate == 0
+        stopReason = isStopped ? note.userInfo?[AVPlayer.rateDidChangeReasonKey] as? AVPlayer.RateDidChangeReason : nil
+        // The queue starts a player only when the user wants it to play. So this was the user, with the player's own
+        // controls. While the queue is paused it can also be the trim screen.
+        if !isStopped, !isPaused { wantsPlayback = true }
     }
 
     /// A phone call or an alarm stops the player. Afterwards the video goes on, unless the user had paused it.

@@ -86,16 +86,6 @@ struct VideoPlaybackManagerTests {
     }
 
     @Test
-    func seekToBeginning_plays() async throws {
-        let player = try await makePlayer()
-        let manager = manager(following: player)
-        _ = await player.seek(to: CMTime(seconds: 15, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-        manager.seekToBeginning()
-        await eventually("plays from the top") { manager.isPlaying && player.currentTime().seconds < 10 }
-        manager.pause()
-    }
-
-    @Test
     func doubleSpeed_endsAtNormalSpeed() async throws {
         let player = try await makePlayer()
         let manager = manager(following: player)

@@ -80,11 +80,7 @@ class QueueFeedViewModel: BaseVideoViewModel {
 
     override func resumePlayback() async { feedQueue.setPlaying(true) }
 
-    override func restartVideo() {
-        guard feedQueue.current?.isReady == true else { return }
-        feedQueue.setPlaying(true)
-        playbackManager.seekToBeginning()
-    }
+    override func restartVideo() { feedQueue.restart() }
 
     // Changing the rate starts a player, which must not happen before its video is ready.
     override func setTemporaryPlaybackRate(rate: Float) {
