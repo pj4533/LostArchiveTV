@@ -185,11 +185,18 @@ struct RandomFeedSourceTests {
             _ = await calls.take(1)
             throw PlaybackFailure.unknown("database")
         }
-        source.onChange = { [unowned source] in _ = source.descriptor(after: nil, context: FeedContext()) }
+        var retries = 0
+        source.onChange = { [unowned source] in
+            retries += 1
+            _ = source.descriptor(after: nil, context: FeedContext())
+        }
+        let began = ContinuousClock.now
         _ = source.descriptor(after: nil, context: FeedContext())
         try await Task.sleep(for: .milliseconds(550))
+        // Other tests can hold up the main thread for longer than that
+        await eventually("asks again") { retries >= 1 }
         let count = Int(await calls.take(1)[0].identifier.dropFirst()) ?? 0
-        #expect(count >= 2 && count <= 7)
+        #expect(count >= 2 && count <= Int(began.duration(to: .now) / .milliseconds(100)) + 2)
         source.onChange = nil
     }
 
