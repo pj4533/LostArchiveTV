@@ -102,10 +102,9 @@ class QueueFeedViewModel: BaseVideoViewModel {
         case .inactive:
             feedQueue.noticeUserPause()
         case .background:
-            feedQueue.setPaused(true, reason: .background)
+            feedQueue.setInBackground(true)
         case .active:
-            feedQueue.setPaused(false, reason: .background)
-            feedQueue.revalidate()
+            feedQueue.setInBackground(false)
         @unknown default:
             break
         }

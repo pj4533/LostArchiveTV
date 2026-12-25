@@ -66,6 +66,8 @@ final class PlaybackQueue: ObservableObject {
         /// nothing, while the permanent address leads to another server that works.
         var directStallDeadline = 4.0
         var lookupDeadline = 12.0
+        /// iOS suspends an app a few seconds after it left the screen.
+        var suspendedAfter = 4.0
         /// Waits between rounds of attempts. The last one repeats.
         var backoff = [1.0, 2, 4, 8, 15]
         var tick = 0.25
@@ -123,7 +125,10 @@ final class PlaybackQueue: ObservableObject {
     private(set) var pauseReasons: Set<PauseReason> = []
     /// After a memory warning, only the nearest videos stay loaded.
     var isMemoryTight = false
+    /// The list or the pool of videos changed, so the ones coming up have to be chosen again.
     var needsReplan = false
+    /// Entries to remove as soon as no finger is on the video.
+    var evicted: Set<String> = []
     /// While the user flicks faster than anyone can watch, only the video on screen loads. Creating and dropping
     /// dozens of players a second can lock up AVFoundation.
     var flickHold: Double?
@@ -143,6 +148,10 @@ final class PlaybackQueue: ObservableObject {
     private var subscriptions: Set<AnyCancellable> = []
     private let connectivity: AsyncStream<NetworkConditions>
     private var lastTick = 0.0
+    private var backgroundSince: Double?
+    /// Why the current player stopped. Nil while it plays.
+    private var stopReason: AVPlayer.RateDidChangeReason?
+    private var resumesAfterInterruption = false
     private var logged: [Direction: (slot: UUID?, player: ObjectIdentifier?, ready: Bool)] = [:]
 
     var isPaused: Bool { !pauseReasons.isEmpty }
@@ -163,6 +172,20 @@ final class PlaybackQueue: ObservableObject {
         NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereResetNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.rebuildPlayers() } }
+            .store(in: &subscriptions)
+        NotificationCenter.default.publisher(for: AVPlayer.rateDidChangeNotification)
+            .sink { [weak self] note in
+                // At once where possible, because the app can leave the screen right after the player stopped
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { self?.rateDidChange(note) }
+                } else {
+                    DispatchQueue.main.async { MainActor.assumeIsolated { self?.rateDidChange(note) } }
+                }
+            }
+            .store(in: &subscriptions)
+        NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] note in MainActor.assumeIsolated { self?.interruptionDidChange(note) } }
             .store(in: &subscriptions)
         networkTask = Task { [weak self, connectivity = self.connectivity] in
             for await conditions in connectivity { self?.networkDidChange(conditions) }
@@ -204,17 +227,23 @@ final class PlaybackQueue: ObservableObject {
         planHold = nil
         // Changes to the list so far do not concern the next session. Planning again would drop the entry it starts with.
         needsReplan = false
+        evicted = []
         publish()
     }
 
-    /// The pool of videos changed. The ones already seen stay, and everything coming up is chosen again.
+    /// The pool of videos changed. The ones already seen stay, and everything coming up is chosen again. The old next
+    /// videos stay until there are new ones, and until no finger is on the video, so there is always one to swipe to.
     func reset(keepingCurrent: Bool) {
         source.reset()
         failureStreak = 0
         planHold = nil
         if keepingCurrent, isRunning {
-            ahead.forEach(discard)
-            ahead = []
+            if current == nil {
+                ahead.forEach(discard)
+                ahead = []
+            } else {
+                needsReplan = true
+            }
             update()
         } else {
             recent = []
@@ -224,10 +253,7 @@ final class PlaybackQueue: ObservableObject {
 
     /// Removes an entry the user no longer wants, except when it is on screen.
     func evict(identifier: String) {
-        let evicted = (behind + ahead).filter { $0.identifier == identifier }
-        behind.removeAll { $0.identifier == identifier }
-        ahead.removeAll { $0.identifier == identifier }
-        evicted.forEach(discard)
+        evicted.insert(identifier)
         source.reset()
         update()
     }
@@ -274,6 +300,7 @@ final class PlaybackQueue: ObservableObject {
     /// Makes a slot current. It plays at once when it is ready, and otherwise as soon as it can.
     func land(on slot: QueueSlot, how: String) {
         current = slot
+        stopReason = nil
         slot.isVisited = true
         wantsPlayback = true
         if slot.state == .waiting { slot.retryAt = now }
@@ -339,11 +366,46 @@ final class PlaybackQueue: ObservableObject {
         }
     }
 
+    /// The app went to the background, or came back. Everything that failed or was cut off meanwhile starts again.
+    func setInBackground(_ isInBackground: Bool) {
+        if isInBackground {
+            backgroundSince = backgroundSince ?? now
+            setPaused(true, reason: .background)
+        } else {
+            // The system closes the connections of an app that it suspends, without telling
+            if let since = backgroundSince, now - since > configuration.suspendedAfter { reconnect(idleFor: 0) }
+            backgroundSince = nil
+            setPaused(false, reason: .background)
+            revalidate()
+        }
+    }
+
     /// The player's own controls pause it without telling the queue. Call this before anything else can pause it, so
     /// that a video the user paused stays paused.
     func noticeUserPause() {
         guard !isPaused, let slot = current, slot.isReady, let player = slot.player else { return }
-        if player.timeControlStatus == .paused { wantsPlayback = false }
+        if player.timeControlStatus == .paused, stopReason == .setRateCalled { wantsPlayback = false }
+    }
+
+    private func rateDidChange(_ note: Notification) {
+        guard let player = current?.player, note.object as? AVPlayer === player else { return }
+        stopReason = player.rate == 0 ? note.userInfo?[AVPlayer.rateDidChangeReasonKey] as? AVPlayer.RateDidChangeReason : nil
+    }
+
+    /// A phone call or an alarm stops the player. Afterwards the video goes on, unless the user had paused it.
+    private func interruptionDidChange(_ note: Notification) {
+        guard let value = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return }
+        switch AVAudioSession.InterruptionType(rawValue: value) {
+        case .began:
+            resumesAfterInterruption = wantsPlayback && stopReason != .setRateCalled
+        case .ended:
+            let options = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            if AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume), resumesAfterInterruption {
+                setPlaying(true)
+            }
+            resumesAfterInterruption = false
+        default: break
+        }
     }
 
     /// While a finger is on the video, the next and previous videos stay what they are.
@@ -380,12 +442,28 @@ final class PlaybackQueue: ObservableObject {
 
     func networkDidChange(_ conditions: NetworkConditions) {
         let returned = !network.isSatisfied && conditions.isSatisfied
+        // From wifi to cellular, for example. Connections do not move along.
+        let moved = network.isExpensive != conditions.isExpensive
         network = conditions
+        guard returned || moved else { return update() }
+        reconnect(idleFor: 1)
         if returned { revalidate() } else { update() }
     }
 
+    /// Starts over what waits for data on a connection that is probably gone. Waiting for the deadline instead would
+    /// cost seconds, and count against a source that works. Takes a new asset, because an asset holds on to its
+    /// connection.
+    /// - Parameter seconds: leaves alone what received something within this time.
+    private func reconnect(idleFor seconds: Double) {
+        for slot in allSlots where slot.isLoading || (slot === current && slot.stalledSince != nil) {
+            guard now - slot.lastProgress >= seconds else { continue }
+            park(slot)
+            slot.releaseData()
+        }
+    }
+
     private func sourceDidChange() {
-        needsReplan = isRunning && !source.isUnordered
+        if isRunning, !source.isUnordered { needsReplan = true }
         update()
     }
 
@@ -396,6 +474,7 @@ final class PlaybackQueue: ObservableObject {
     }
 
     private func rebuildPlayers() {
+        AudioSessionManager().configureForPlayback()
         for slot in allSlots where slot.player != nil { park(slot) }
         update()
     }
@@ -419,6 +498,8 @@ final class PlaybackQueue: ObservableObject {
         lastTick = now
         if gap > 1 { shiftDeadlines(by: gap) }
         guard isRunning, !isPaused else { return }
+        // Without a network nobody is late. Only a video that stops on screen gives way to the offline message.
+        if !network.isSatisfied { shiftDeadlines(by: gap + configuration.tick, exceptCurrent: true) }
         checkDeadlines()
         if let planHold, now >= planHold {
             self.planHold = nil

@@ -133,13 +133,8 @@ struct VideoInfoOverlay: View {
         logger.debug("Current video time: \(String(describing: viewModel.currentVideoTime))")
         logger.debug("Current video duration: \(String(describing: viewModel.currentVideoDuration))")
         
-        // Pause playback
-        Task {
-            await viewModel.pausePlayback()
-            
-            // Start the trim workflow with the download step
-            trimStep = .downloading
-        }
+        // In one step, so that nothing can come between the tap and the pause
+        viewModel.feedQueue.setPlaying(false)
+        trimStep = .downloading
     }
-    
 }

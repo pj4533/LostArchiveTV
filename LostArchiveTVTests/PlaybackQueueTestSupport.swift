@@ -109,6 +109,7 @@ extension PlaybackQueue.Configuration {
         configuration.slowAfter = 0.6
         configuration.stallDeadline = 1
         configuration.lookupDeadline = 1
+        configuration.suspendedAfter = 0.2
         configuration.backoff = [0.1, 0.2, 0.3]
         configuration.tick = 0.05
         return configuration

@@ -40,10 +40,13 @@ extension PlaybackQueue {
 
     /// Changes that move videos around. They must not happen under the user's finger.
     private func settle() {
-        if needsReplan {
-            needsReplan = false
-            replan()
+        if !evicted.isEmpty {
+            (behind + ahead).filter { evicted.contains($0.identifier) }.forEach(discard)
+            behind.removeAll { evicted.contains($0.identifier) }
+            ahead.removeAll { evicted.contains($0.identifier) }
+            evicted = []
         }
+        if needsReplan { needsReplan = !replan() }
         guard source.isUnordered else { return }
 
         for slot in behind + ahead where slot.isUnavailable { discard(slot) }
@@ -79,7 +82,8 @@ extension PlaybackQueue {
 
     /// Adds entries until there are enough on both sides.
     func plan() {
-        guard isRunning else { return }
+        // Entries from a changed pool must not end up behind the old ones
+        guard isRunning, !needsReplan || ahead.isEmpty || !source.isUnordered else { return }
         let wanted = configuration.lookahead + configuration.extraPlanned
         let isEnough: ([QueueSlot]) -> Bool = { slots in
             slots.count >= wanted * 2 || slots.filter { !$0.isSlow && !$0.isUnavailable }.count >= wanted
@@ -103,12 +107,21 @@ extension PlaybackQueue {
         if recent.count > Self.recentLimit { recent.removeFirst(recent.count - Self.recentLimit) }
     }
 
-    /// The list changed. Rebuilds both sides in the new order, reusing every slot that is still in it.
-    private func replan() {
+    /// The list or the pool changed. A list is rebuilt on both sides in the new order, reusing every slot that is
+    /// still in it. In an unordered feed everything coming up is replaced.
+    /// - Returns: false when the feed has no new entry yet, and everything stays as it is.
+    private func replan() -> Bool {
         guard let current, let old = current.descriptor.position else {
+            guard source.isUnordered, self.current != nil else {
+                ahead.forEach(discard)
+                ahead = []
+                return true
+            }
+            guard let first = source.descriptor(after: nil, context: context) else { return false }
             ahead.forEach(discard)
-            ahead = []
-            return
+            ahead = [QueueSlot(descriptor: first)]
+            remember(first.identifier.identifier)
+            return true
         }
         let anchor = source.descriptor(at: old)?.position ?? old
         current.descriptor.position = anchor
@@ -136,6 +149,7 @@ extension PlaybackQueue {
             behind.insert(take(descriptor), at: 0)
         }
         pool.forEach(discard)
+        return true
     }
 
     // MARK: - Loading order

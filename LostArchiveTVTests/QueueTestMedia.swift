@@ -95,13 +95,20 @@ actor QueueTestClips {
 }
 
 /// Serves files over HTTP with byte ranges. The first path component picks the behaviour, so one server covers
-/// every case: `/ok/x.mp4`, `/status-503/x.mp4`, `/silent/x.mp4`, `/slow-2/x.mp4`, `/stop-20000/x.mp4`, `/noise/x.mp4`.
+/// every case: `/ok/x.mp4`, `/status-503/x.mp4`, `/silent/x.mp4`, `/slow-2/x.mp4`, `/stop-20000/x.mp4`, `/noise/x.mp4`. `/cut-20000/x.mp4` stops only while `isCutOff` is true.
 final class TestVideoServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "TestVideoServer")
     private let file: Data
     private var requestLog: [String] = []
     private var connections: [NWConnection] = []
+    private var cutOff = false
+
+    /// Like a lost network: data stops, and a request made meanwhile is never answered, not even later.
+    var isCutOff: Bool {
+        get { queue.sync { cutOff } }
+        set { queue.sync { cutOff = newValue } }
+    }
 
     static func start(serving url: URL) async throws -> TestVideoServer {
         let server = try TestVideoServer(file: Data(contentsOf: url))
@@ -190,6 +197,8 @@ final class TestVideoServer: @unchecked Sendable {
             queue.asyncAfter(deadline: .now() + number) { self.sendFile(lines, self.file, connection) }
         case "stop":
             sendFile(lines, file, connection, limit: Int(number))
+        case "cut":
+            sendFile(lines, file, connection, limit: cutOff ? Int(number) : nil)
         case "noise":
             sendFile(lines, Data((0..<50_000).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ 7) }), connection)
         default:

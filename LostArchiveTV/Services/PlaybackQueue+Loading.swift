@@ -90,7 +90,7 @@ extension PlaybackQueue {
     private func lookupFailed(_ slot: QueueSlot, _ failure: PlaybackFailure) {
         slot.releasePlayer()
         slot.attempts += 1
-        slot.isSlow = true
+        if network.isSatisfied { slot.isSlow = true }
         logRetry(slot, failure, step: "lookup")
         guard network.isSatisfied else { return wait(slot) }
 
@@ -301,7 +301,7 @@ extension PlaybackQueue {
         rememberPosition(slot)
         slot.releasePlayer()
         slot.attempts += 1
-        slot.isSlow = true
+        if network.isSatisfied { slot.isSlow = true }
         logRetry(slot, failure, step: "play")
         if !network.isSatisfied {
             wait(slot)
@@ -374,8 +374,8 @@ extension PlaybackQueue {
     }
 
     /// Time in which no data could arrive does not count.
-    func shiftDeadlines(by gap: Double) {
-        for slot in allSlots {
+    func shiftDeadlines(by gap: Double, exceptCurrent: Bool = false) {
+        for slot in allSlots where !(exceptCurrent && slot === current) {
             slot.loadStarted = min(now, slot.loadStarted + gap)
             slot.lastProgress = min(now, slot.lastProgress + gap)
             slot.stalledSince = slot.stalledSince.map { min(now, $0 + gap) }
