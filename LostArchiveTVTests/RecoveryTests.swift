@@ -180,6 +180,8 @@ struct RecoveryTests {
         queue.endSession()
     }
 
+    /// Where data costs money, the next video gives its player up once it has loaded and nobody has swiped for two seconds. By
+    /// then that is so here, and it was "ready" for a few milliseconds only. The test failed when it looked at another moment.
     @Test
     func fromWifiToCellular_connectionsAreMadeAnew_andFewerVideosLoad() async throws {
         let good = try await QueueTestClips.shared.clip(seconds: 30)
@@ -192,10 +194,13 @@ struct RecoveryTests {
         queue.start()
         await eventually("others ready") { queue.isPlayingCurrent && queue.ahead.count > 2 && queue.ahead[1].isReady }
         try await Task.sleep(for: .seconds(1.2))
-        #expect(queue.next?.isReady == false)
+        #expect(queue.next?.isSwipeReady == false && queue.livePlayers > 2)
+        let requests = server.requestCount("cut-20000")
         server.isCutOff = false
         set(NetworkConditions(isExpensive: true))
-        await eventually("ready on the new network", within: 3) { queue.next?.isReady == true }
+        await eventually("loaded on the new network", within: 3) { queue.next?.isSwipeReady == true }
+        #expect(queue.next?.identifier == "b" && queue.next?.attempts == 0 && server.requestCount("cut-20000") > requests)
+        await eventually("only the video on screen keeps its player", within: 3) { queue.livePlayers == 1 }
         queue.endSession()
     }
 
