@@ -170,6 +170,19 @@ struct PlaybackQueueFaultTests {
         queue.endSession()
     }
 
+    /// A maintenance page or an error message, with HTTP 200. Four of them used to count as proof against the video.
+    @Test
+    func lookupsWithBadAnswers_areRepeatedUntilTheServerRecovers() async throws {
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), ["bad": .fails(.badAnswer)])
+        let queue = makeQueue(countingSource(first: ["v0", "bad"]), library)
+        queue.start()
+        await eventually("asked often") { queue.allSlots.contains { $0.identifier == "bad" && $0.attempts >= 7 } }
+        #expect(queue.unplayable.isEmpty && queue.failureStreak == 0)
+        await library.set("bad", .plays([library.good]))
+        await eventually("loads") { queue.allSlots.contains { $0.identifier == "bad" && $0.isReady } }
+        queue.endSession()
+    }
+
     @Test
     func lookupsThatFailOrHang_areRepeated() async throws {
         let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30),
