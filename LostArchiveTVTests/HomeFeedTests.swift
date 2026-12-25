@@ -387,5 +387,20 @@ struct HomeFeedTests {
         #expect(queue.ahead.filter(\.holdsData).count <= queue.configuration.primeDepth)
         queue.endSession()
     }
+
+    /// Somebody is looking at the loading screen, so the first video that has loaded is shown, wherever it was in the queue.
+    @Test
+    func launch_doesNotWaitForSlowLookups() async throws {
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.slowAfter = 10
+        configuration.lookupDeadline = 10
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), ["v0": .never, "v1": .never, "v2": .never])
+        let queue = makeQueue(countingSource(), library, configuration)
+        queue.start()
+        await eventually("starts", within: 2) { queue.isPlayingCurrent }
+        #expect(["v3", "v4"].contains(queue.current?.identifier))
+        #expect(["v0", "v1", "v2"].allSatisfy { name in queue.ahead.contains { $0.identifier == name } }, "not dropped")
+        queue.endSession()
+    }
 }
 }

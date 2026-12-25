@@ -178,7 +178,8 @@ extension PlaybackQueue {
         let trailing = min(configuration.trailing, few)
         let isForward = direction == .forward
         // The side the user is moving to gets more. The other side never gets less than what a turn needs.
-        let next = window(ahead, count: isForward ? lookahead : min(lookahead, trailing))
+        var next = window(ahead, count: isForward ? lookahead : min(lookahead, trailing))
+        if current == nil, source.isUnordered, memory == .normal { next.load = racers(instead: next.load) }
         let previous = window(behind.reversed(), count: isForward ? trailing : max(lookahead, trailing))
         let (leading, following) = isForward ? (next, previous) : (previous, next)
         liveIDs = Set((next.keep + previous.keep + next.load + previous.load + allSlots.filter { $0 === current }).map(\.id))
@@ -227,6 +228,14 @@ extension PlaybackQueue {
     }
 
     private var isFlicking: Bool { now - lastMove < 2 && lastInterval < 1 }
+
+    /// At launch the first video that is ready is shown, so whatever is looked up already takes part, wherever it is in the
+    /// queue. Waiting for the lookups of the first three cost up to a second.
+    private func racers(instead usual: [QueueSlot]) -> [QueueSlot] {
+        let found = ahead.filter { $0.video != nil && !$0.isUnavailable && !$0.isSlow }
+        let others = usual.filter { slot in !found.contains { $0 === slot } }
+        return Array((found + others).prefix(max(usual.count, network.parallel(maximum: configuration.parallelLoads))))
+    }
 
     /// How far to prime, counted from the current video.
     private var primeDepth: (travel: Int, other: Int) {
