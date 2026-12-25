@@ -118,6 +118,7 @@ xcodebuild -scheme LostArchiveTV -destination 'platform=iOS Simulator,name=iPhon
 
 ### Core Feature Documentation
 - **docs/preloading_and_cacheing.md** - The playback queue: preloading, retries and recovery
+- **docs/clip_types.md** - Kinds of video files that need special care, their tests, and how to add one
 - **docs/avurlasset_preloading_management.md** - (historic) AVURLAsset preloading implementation details
 - **docs/app_launch_video_loading.md** - (historic) App launch video loading sequence and patterns
 - **docs/how_to_implement_buffering_indicator.md** - (historic) Buffering indicator UI implementation guide

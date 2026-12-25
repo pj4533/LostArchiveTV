@@ -21,7 +21,9 @@ The rules it follows:
 | `FeedSource` | Where entries come from. `RandomFeedSource` for Home, `ListFeedSource` for the lists |
 | `VideoResolver` | From identifier to playable video: file choice, addresses, start position |
 | `SlotReadiness` | The one rule for "ready" |
-| `PlayerItemObserver` | Watches one player item |
+| `PlayerItemObserver` | Watches one player item, and looks for its first picture |
+| `ServerRecord` | Which servers were faster lately |
+| `PlaybackQueue+Race`, `RivalLoad` | A second source for a load that is late |
 | `RowPreparer` | Looks up and opens the videos of the list rows on screen, before one is tapped |
 | `ConnectivityMonitor` | Network conditions as a stream, so tests can supply their own |
 | `QueueFeedViewModel` | Connects a queue to the app. Subclasses: `VideoPlayerViewModel`, `ListFeedViewModel` |
@@ -40,11 +42,22 @@ less than about 5 seconds, it has to wait for the server again.
 - `unavailable`: proven unplayable, for example removed from the Archive. Home drops it. A list shows a message.
 
 A slot is ready when its item can play, it is at its start position, at least 3 seconds are loaded (or AVPlayer says
-it will keep up), and the first pictures are decoded. A player decodes only while it is part of a page, so the first
-pages exist under the loading screen, before any video is current.
+it will keep up), and a picture was decoded at that position. The same holds for a slot that gets primed. Loaded data alone
+is no proof: an upload that broke off counts as loaded beyond its end, and with rare keyframes the picture can need data
+from minutes before.
 
-AVPlayer reports no error for a file whose picture it cannot decode: the clock runs over a black screen. The queue
-checks the tracks of every opened video, tries other copies of it, and otherwise calls it unavailable (`noPicture`).
+The observer attaches a video output to the item before the first seek. It makes a paused player decode without a page.
+It also makes the seek go to a keyframe: a player that shows its pictures to nobody goes to the exact place instead, and
+then the picture comes late.
+
+It comes off again once there is a picture. With it the player counts two seconds less as loaded, and copying pictures
+costs processor time. It must not come off during a seek: that seek never calls back, and whoever waits for it hangs. So the
+queue seeks through the observer while a video loads, and calls `handOver()` before the trim screen takes the player.
+
+AVPlayer reports no error for a file whose picture it cannot decode: the clock runs over a black screen. When everything is
+loaded and no picture comes for 3 seconds, the queue starts the video at its beginning. Without a picture there, it tries
+other copies, and otherwise calls it unavailable (`noPicture`). [clip_types.md](clip_types.md) lists the kinds of files that
+need special care.
 
 ## What is loaded
 
@@ -74,11 +87,16 @@ checks the tracks of every opened video, tries other copies of it, and otherwise
 
 ## Addresses and retries
 
-A video streams from the item's own server when the metadata names one. Next comes the server with a copy of the item
-(`alternate_locations`). The permanent `archive.org/download/` address is the last one for each file, because its
-redirects are slow, and the only one that is ever stored (favorites). A server that hangs is left for the other one at
-once. In other cases the queue first looks the item up again. When every source has failed, it waits and starts another
-round. Position and place are kept. Videos longer than an hour get more time to open, because their index is large.
+Most items are on two servers, their own and one with a copy (`alternate_locations`). A video streams from the group of
+servers that was faster in the last minutes, then from the other. A load that takes twice as long as usual, and at least 3
+seconds, gets a rival from the other server. The first that can play is used. [clip_types.md](clip_types.md) has the numbers
+and limits. The permanent `archive.org/download/` address is the last one for each file, because its redirects are slow,
+and the only one that is ever stored (favorites).
+
+A server that hangs is left for the other one at once. In other cases the queue first looks the item up again. When every
+source has failed, it waits and starts another round, from the beginning of the video if it never showed a picture. Position
+and place are kept otherwise. Long videos get more time to open, because their index is large, and arriving bytes count as
+progress even when nothing can be played yet.
 
 The login cookie goes only to archive.org hosts over HTTPS, see `ArchiveAddress`.
 
@@ -104,13 +122,13 @@ The login cookie goes only to archive.org hosts over HTTPS, see `ArchiveAddress`
 ## Checking it
 
 `SwipeMetrics` logs lines that start with `EVT` in the `metrics` category: `landed`, `playing`, `ready`, `slot_slow`,
-`slot_retry`, `slot_failed` and others. `scripts/swipetest.py` drives the app in the simulator and summarises them:
+`slot_retry`, `slot_failed`, `rival_start`, `rival_end` and others. `scripts/swipetest.py` drives the app in the simulator and summarises them:
 
 ```bash
 scripts/swipetest.py build
 scripts/swipetest.py run --feed home --plan "n*30 p*10" --mode pace --every 2
 ```
 
-The unit tests are in `PlaybackQueue*Tests`, `RecoveryTests`, `HomeFeedTests`, `ListFeedTests` and
+The unit tests are in `PlaybackQueue*Tests`, `ClipTypeTests`, `ServerRaceTests`, `RecoveryTests`, `HomeFeedTests`, `ListFeedTests` and
 `RowPreparerTests`. They use real
 players and a small local server that can be slow, silent or cut off.
