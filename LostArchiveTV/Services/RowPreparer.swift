@@ -26,6 +26,7 @@ final class RowPreparer {
         var opened: ResolvedVideo?
         var primer: AssetPrimer?
         var primed: PrimedStart?
+        var picture: Data?
     }
 
     /// Rows prepared at the same time. Most of the work is waiting for servers.
@@ -110,6 +111,7 @@ final class RowPreparer {
         entries[name] = nil
         entry.primer?.stop()
         prepared.primed = entry.primed
+        prepared.primed?.picture = entry.picture
         return prepared
     }
 
@@ -126,6 +128,7 @@ final class RowPreparer {
         entry?.primer?.stop()
         if let entry, !descriptor.isRetry, isValid(entry), var prepared = try? await entry.lookup.value {
             prepared.primed = entry.primed
+            prepared.primed?.picture = entry.picture
             if fits(prepared, descriptor) { return prepared }
         }
         try Task.checkCancellation()
@@ -180,11 +183,15 @@ final class RowPreparer {
     private func prime(_ resolved: ResolvedVideo, _ name: String, _ id: UUID) async {
         guard entries[name]?.id == id else { return }
         entries[name]?.opened = resolved
-        guard !isSuspended, visible.contains(where: { $0.identifier == name }),
-              entries.values.filter({ $0.primer != nil }).count < Self.primedLimit else { return }
+        let nearest = visible.map(\.identifier).enumerated().sorted { (place($0.element) ?? .max, $0.offset) < (place($1.element) ?? .max, $1.offset) }
+        guard !isSuspended, nearest.prefix(Self.primedLimit).contains(where: { $0.element == name }),
+              entries.values.filter({ $0.primer != nil }).count < Self.limit else { return }
         let primer = AssetPrimer(resolved.video)
         entries[name]?.primer = primer
-        let primed = await primer.run()
+        let primed = await primer.run { [weak self] picture in
+            guard let self, self.entries[name]?.id == id else { return }
+            self.entries[name]?.picture = picture
+        }
         guard entries[name]?.id == id else { return }
         entries[name]?.primed = primed
         // The queue deals with the reason, with a new asset

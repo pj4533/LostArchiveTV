@@ -92,10 +92,12 @@ private struct PlayerSurface: UIViewControllerRepresentable {
     }
 }
 
-/// A small picture of the video, softened because it is only about 160 points wide.
+/// The picture that the video starts with, when it is known. Otherwise a small one of the same video, softened because it is
+/// only about 160 points wide.
 private struct StillFrameView: View {
     @ObservedObject var slot: QueueSlot
     @State private var image: UIImage?
+    @State private var first: (data: Data, image: UIImage)?
 
     /// The best picture that is already in memory, so that a page never appears empty without need.
     private var picture: UIImage? {
@@ -105,7 +107,11 @@ private struct StillFrameView: View {
     var body: some View {
         ZStack {
             Color.black
-            if let picture {
+            if let first, first.data == slot.picture {
+                Image(uiImage: first.image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+            } else if let picture {
                 Image(uiImage: picture)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
@@ -114,6 +120,12 @@ private struct StillFrameView: View {
             }
         }
         .accessibilityHidden(true)
+        .task(id: slot.picture) {
+            guard let data = slot.picture else { return first = nil }
+            // Decoded in the background, long before it is needed
+            let image = await UIImage(data: data)?.byPreparingForDisplay()
+            if !Task.isCancelled { first = image.map { (data, $0) } }
+        }
         .task(id: slot.stillFrames) {
             for url in slot.stillFrames {
                 if let loaded = await StillFrameLoader.shared.image(for: url) {

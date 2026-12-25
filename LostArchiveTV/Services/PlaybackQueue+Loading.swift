@@ -27,22 +27,6 @@ extension PlaybackQueue {
         }
     }
 
-    /// Reads the index of a video that has no player yet. Connecting and reading the index take longer than loading the
-    /// first seconds, so the video is ready in half the time once it gets its player.
-    func openAhead(_ slot: QueueSlot) {
-        guard slot.state == .idle, slot.player == nil, !slot.holdsData, let asset = slot.video?.asset else { return }
-        slot.holdsData = true
-        slot.opening = Task { [weak slot] in
-            let isOpen = (try? await asset.load(.tracks, .duration)) != nil
-            guard let slot, slot.video?.asset === asset else { return }
-            slot.opening = nil
-            guard !isOpen, slot.player == nil else { return }
-            // An asset that failed stays that way. The player starts with a new one, and deals with the reason.
-            slot.releaseData()
-            slot.holdsData = true
-        }
-    }
-
     /// Stops loading but keeps the slot's place, its video and its position.
     func park(_ slot: QueueSlot) {
         if slot === current { noticeUserPause() }
@@ -119,6 +103,7 @@ extension PlaybackQueue {
                 slot.holdsData = true
                 slot.heldBytes = primed.bytes
                 markPrimed(slot, at: primed.time)
+                slot.picture = primed.picture
             }
         } else {
             useNextSource(slot)
@@ -156,8 +141,6 @@ extension PlaybackQueue {
     private func useNextSource(_ slot: QueueSlot) {
         guard let source = nextSource(of: slot) else { return endRound(slot) }
         slot.source = source
-        slot.opening?.cancel()
-        slot.opening = nil
         slot.video = slot.video?.playing(from: source)
         slot.forgetData()
         slot.state = .idle
@@ -231,12 +214,20 @@ extension PlaybackQueue {
         slot.holdsData = true
         slot.startTime = (slot.isPrimed ? slot.primedTime : nil) ?? slot.resumeTime ?? (slot.startsOver ? 0 : video.startPosition)
         slot.observer = PlayerItemObserver(item: item, start: slot.startTime, handler: handler(for: slot, item))
+        if slot.picture == nil { slot.observer?.onPicture = pictureHandler(for: slot) }
         // Seek before anything is loaded, so that no data is wasted on the beginning of the file
         if slot.startTime > 0 { seek(slot) }
         guard slot === current else { return }
         announceCurrentPlayer()
         // Somebody has just tapped on it. It takes a moment, and even less without five others beside it.
         if lastMove == 0, slot.isPrimed { flickHold = now + 0.5 }
+    }
+
+    /// The one on screen moves on, so its picture would be the wrong one later.
+    func pictureHandler(for slot: QueueSlot) -> @MainActor (Data) -> Void {
+        { [weak self, weak slot] picture in
+            if let self, let slot, slot !== self.current { slot.picture = picture }
+        }
     }
 
     func handler(for slot: QueueSlot, _ item: AVPlayerItem) -> @MainActor (PlayerItemObserver.Event) -> Void {

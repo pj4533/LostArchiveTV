@@ -21,15 +21,19 @@ struct NetworkConditions: Equatable, Sendable {
         return maximum
     }
 
-    /// How many videos beyond those to open, so that they load quickly later. That costs about 1 MB each.
-    func extraOpened(maximum: Int) -> Int {
+    /// How many videos to prime, see `PlaybackQueue`. Most cost about 3 MB, so only a few where data costs money.
+    func primed(maximum: Int) -> Int {
         if isConstrained { return 0 }
-        if isExpensive { return min(1, maximum) }
+        if isExpensive { return min(4, maximum) }
         return maximum
     }
 
-    /// How many videos to prime, see `PlaybackQueue`. Most cost about 3 MB, so only where data is free.
-    func primed(maximum: Int) -> Int { isGenerous ? maximum : 0 }
+    /// Seconds without a swipe after which the next and previous videos stop downloading. Never on wifi: each stops by
+    /// itself at about 33 MB, and one with a player starts a little faster than one that has to get it back.
+    func dwell(_ usual: Double) -> Double {
+        if isConstrained { return 0 }
+        return isExpensive ? usual : .infinity
+    }
 
     /// How many videos may load at the same time.
     func parallel(maximum: Int) -> Int {
@@ -46,6 +50,13 @@ enum ConnectivityMonitor {
     /// The current conditions, then every change, until the stream is dropped.
     static func conditions() -> AsyncStream<NetworkConditions> {
         AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            #if DEBUG
+            // The simulator is always on wifi. See `--network` in scripts/swipetest.py.
+            if let name = ProcessInfo.processInfo.environment["SIMULATED_NETWORK"] {
+                continuation.yield(NetworkConditions(isExpensive: name == "cellular", isConstrained: name == "low"))
+                return
+            }
+            #endif
             let monitor = NWPathMonitor()
             monitor.pathUpdateHandler = { path in
                 continuation.yield(NetworkConditions(isSatisfied: path.status == .satisfied,

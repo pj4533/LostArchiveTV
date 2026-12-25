@@ -250,6 +250,87 @@ struct PrimingTests {
         queue.endSession()
     }
 
+    // MARK: - While the user watches
+
+    private func cellular() -> AsyncStream<NetworkConditions> { AsyncStream { $0.yield(NetworkConditions(isExpensive: true)) } }
+
+    /// Four neighbours used to download as much as they could get, up to 33 MB each, while one video was watched.
+    @Test
+    func cellular_neighboursStopLoadingAfterTheDwell_andATouchWakesThem() async throws {
+        let clip = try await QueueTestClips.shared.clip(seconds: 120)
+        let size = try Data(contentsOf: clip).count
+        let server = try await TestVideoServer.start(serving: clip)
+        defer { server.stop() }
+        let queue = makeQueue(list(), try await library(server, "paced-400000"), patient, connectivity: cellular())
+        await eventually("network known") { queue.network.isExpensive }
+        queue.start()
+        func sent(_ name: String) -> Int { server.sentBytes(path: "/paced-400000/\(name).mp4") }
+        for step in 0..<2 {
+            await eventually("primed") { queue.current?.isReady == true && queue.ahead.prefix(3).allSatisfy(\.isSwipeReady) }
+            if step == 0 { queue.advance() }
+        }
+        await eventually("no players but the one on screen", within: 6) {
+            queue.livePlayers == 1 && queue.ahead.prefix(4).allSatisfy(\.isPrimed) && queue.previous?.isPrimed == true
+        }
+        // The connections close about a second later
+        try await Task.sleep(for: .seconds(2))
+        let names = ["p0", "p2", "p3", "p4", "p5"], before = names.map(sent)
+        await always("quiet", for: 1.5) { names.map(sent) == before }
+        // The first one was on screen for a while
+        #expect(before.dropFirst().allSatisfy { $0 > 0 && $0 < size / 2 }, "\(before) of \(size)")
+
+        let next = try #require(queue.next), previous = try #require(queue.previous)
+        queue.setInteracting(true)
+        #expect(next.player != nil && previous.player != nil && queue.livePlayers == 3)
+        await eventually("ready before the finger is gone", within: 0.4) { next.isReady && previous.isReady }
+        #expect(queue.advance() === next && queue.isPlayingCurrent)
+        queue.setInteracting(false)
+        await eventually("quiet again", within: 6) { queue.livePlayers == 1 }
+        queue.endSession()
+    }
+
+    /// Data is free here, and a swipe needs these two first.
+    @Test
+    func wifi_nextAndPreviousKeepTheirPlayers() async throws {
+        let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 120))
+        defer { server.stop() }
+        var configuration = patient
+        configuration.fullBytes = 1_000_000
+        configuration.dwellAfter = 0.2
+        let queue = makeQueue(list(), try await library(server, "ok"), configuration)
+        queue.start()
+        await eventually("ready") { queue.isPlayingCurrent && queue.next?.isReady == true }
+        queue.advance()
+        await eventually("full, and the others rest") { queue.next?.isReady == true && (queue.next?.heldBytes ?? 0) > 1_000_000 && queue.ahead[1].player == nil && queue.ahead[1].isPrimed }
+        await always("both ready", for: 1.5) { queue.next?.isReady == true && queue.previous?.isReady == true }
+        queue.endSession()
+    }
+
+    /// Without a player there is nothing to see but this picture, so it has to be the very one the video goes on with.
+    @Test
+    func restingVideos_showThePictureTheyWillStartWith() async throws {
+        let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 120))
+        defer { server.stop() }
+        let queue = makeQueue(list(), try await library(server, "ok", start: 12), patient, connectivity: cellular())
+        await eventually("network known") { queue.network.isExpensive }
+        queue.start()
+        await eventually("ready") { queue.isPlayingCurrent && queue.next?.isSwipeReady == true }
+        queue.advance()
+        await eventually("previous rests", within: 6) { queue.previous?.isPrimed == true && queue.previous?.player == nil }
+        let previous = try #require(queue.previous), place = try #require(previous.resumeTime)
+        #expect(previous.primedTime == place)
+        await eventually("pictured", within: 1) { previous.picture != nil }
+        #expect(previous.picture.flatMap { UIImage(data: $0) }?.size == CGSize(width: 160, height: 120))
+        await eventually("the ones ahead too") { queue.ahead.prefix(4).allSatisfy { $0.isPrimed && $0.picture != nil } }
+        queue.setInteracting(true)
+        await eventually("ready", within: 0.4) { previous.isReady }
+        #expect(abs((previous.lastReading?.time ?? 0) - place) < 0.05)
+        #expect(queue.goBack() === previous && queue.isPlayingCurrent)
+        #expect(previous.picture == nil, "it moves on from there")
+        queue.setInteracting(false)
+        queue.endSession()
+    }
+
     /// Six favorites come round every six swipes.
     @Test
     func shortList_loadsEachVideoOnce() async throws {

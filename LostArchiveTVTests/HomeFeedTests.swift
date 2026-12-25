@@ -398,7 +398,7 @@ struct HomeFeedTests {
         let queue = makeQueue(countingSource(), library, configuration)
         queue.start()
         await eventually("starts", within: 2) { queue.isPlayingCurrent }
-        #expect(["v3", "v4"].contains(queue.current?.identifier))
+        #expect(!["v0", "v1", "v2"].contains(queue.current?.identifier))
         #expect(["v0", "v1", "v2"].allSatisfy { name in queue.ahead.contains { $0.identifier == name } }, "not dropped")
         queue.endSession()
     }

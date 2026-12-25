@@ -40,6 +40,9 @@ final class QueueSlot: ObservableObject, Identifiable {
     /// Pictures of this video to show until it plays, best first.
     @Published var stillFrames: [URL]
 
+    /// The very picture that the video starts with, for while it has no player.
+    @Published var picture: Data?
+
     /// The asset holds the first seconds from the place where the video starts. With a player it is ready in a
     /// few tenths of a second, without waiting for the server. Stays true while it gets that player.
     @Published var isPrimed = false
@@ -58,6 +61,8 @@ final class QueueSlot: ObservableObject, Identifiable {
     let number: Int
     /// The user has seen this slot, so its place in the feed is fixed.
     var isVisited = false
+    /// The place where the user left has been pictured, or cannot be.
+    var isPictured = false
     /// Where the user left the video. Nil until the first landing: play from the video's start position.
     var resumeTime: Double?
     /// Where the current player has to start, and whether its playhead is there.
@@ -95,8 +100,6 @@ final class QueueSlot: ObservableObject, Identifiable {
     var heldBytes: Int64 = 0
     /// How much it held when it was let go, for the decision whether it fits in again.
     var knownBytes: Int64?
-    /// Reads the file's index before there is a player.
-    var opening: Task<Void, Never>?
     /// When the player began to decode the first pictures.
     var prerollStarted: Double?
     /// What had arrived when progress was last noticed.
@@ -132,8 +135,6 @@ final class QueueSlot: ObservableObject, Identifiable {
     /// Lets go of the downloaded data, which only a new asset can do.
     func releaseData() {
         guard holdsData, player == nil, let source else { return }
-        opening?.cancel()
-        opening = nil
         if isPrimed, heldBytes > 0 { knownBytes = heldBytes }
         video = video?.playing(from: source)
         forgetData()
@@ -153,6 +154,7 @@ final class QueueSlot: ObservableObject, Identifiable {
         holdsData = true
         heldBytes = other.heldBytes
         primedTime = time
+        picture = other.isPrimed ? other.picture : nil
         isPrimed = true
     }
 
@@ -161,6 +163,7 @@ final class QueueSlot: ObservableObject, Identifiable {
         holdsData = false
         heldBytes = 0
         primedTime = nil
+        if picture != nil { picture = nil }
         if isPrimed { isPrimed = false }
     }
 

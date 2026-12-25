@@ -74,13 +74,16 @@ final class PlaybackQueue: ObservableObject {
         /// A paused player goes on downloading, whatever its forward buffer is set to. With this much, a video that is not
         /// next or previous gives its player up.
         var fullBytes: Int64 = 16_000_000
+        /// Where data costs money, the next and previous videos do so after this many seconds without a swipe, until a
+        /// finger touches the video.
+        var dwellAfter = 2.0
         /// The app asks itself for less, as after a memory warning, when it uses more than this or when no more than that is
         /// left. In MB.
         var footprintLimit = 600
         var availableLimit = 300
         /// Entries planned beyond the loaded ones, so that quick flicks always have somewhere to go.
         var extraPlanned = 3
-        /// Planned entries whose addresses are looked up in advance. On cellular their files are opened too.
+        /// Planned entries whose addresses are looked up in advance.
         var extraResolved = 2
         /// Videos that may fill their first buffer at the same time. Most of a load is waiting for the server, so
         /// several at once take about as long as one. Cellular and Low Data Mode reduce it.
@@ -191,6 +194,8 @@ final class PlaybackQueue: ObservableObject {
     /// dozens of players a second can lock up AVFoundation.
     var flickHold: Double?
     var lastMove = 0.0
+    /// The last swipe or touch.
+    private(set) var lastActivity = 0.0
     /// Seconds between the last two moves.
     var lastInterval = Double.infinity
     private var place = 0
@@ -375,6 +380,9 @@ final class PlaybackQueue: ObservableObject {
     /// Makes a slot current. It plays at once when it is ready, and otherwise as soon as it can.
     func land(on slot: QueueSlot, how: String) {
         current = slot
+        lastActivity = now
+        slot.picture = nil
+        slot.isPictured = false
         stopReason = nil
         slot.isVisited = true
         wantsPlayback = true
@@ -410,6 +418,7 @@ final class PlaybackQueue: ObservableObject {
         guard let slot = current, let player = slot.player, slot.isPositioned, wantsPlayback, !isPaused else { return }
         player.isMuted = false
         guard player.rate == 0 || player.timeControlStatus == .waitingToPlayAtSpecifiedRate else { return }
+        slot.observer?.playbackStarts()
         // A primed one has its first seconds, even though this player has not said so yet
         if slot.isReady || (slot.isPrimed && player.currentItem?.status == .readyToPlay) {
             // `play()` would wait until the player expects to get through the whole video without a pause. On a slow
@@ -511,8 +520,9 @@ final class PlaybackQueue: ObservableObject {
     func setInteracting(_ interacting: Bool) {
         guard isInteracting != interacting else { return }
         isInteracting = interacting
+        lastActivity = now
         // Later, so that loading work does not delay the start of the page animation
-        if !interacting { scheduleUpdate() }
+        if interacting { wakeNeighbours() } else { scheduleUpdate() }
     }
 
     /// Tries everything that failed again now: the network returned, or the app came to the foreground.
@@ -559,7 +569,6 @@ final class PlaybackQueue: ObservableObject {
     ///   - seconds: leaves alone what received something within this time.
     ///   - time: leaves alone what began to load after this.
     private func reconnect(idleFor seconds: Double, startedBefore time: Double = .infinity) {
-        for slot in allSlots where slot.opening != nil && slot.player == nil && time == .infinity { slot.releaseData() }
         for slot in allSlots where slot.isLoading || (slot === current && slot.stalledSince != nil) {
             guard now - slot.lastProgress >= seconds, slot.loadStarted <= time else { continue }
             park(slot)

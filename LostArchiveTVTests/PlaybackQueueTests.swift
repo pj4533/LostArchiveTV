@@ -283,22 +283,23 @@ struct PlaybackQueueControlTests {
         let good = try await QueueTestClips.shared.clip(seconds: 30)
         var configuration = PlaybackQueue.Configuration.quick
         configuration.slowAfter = 10
-        for (conditions, expected) in [(NetworkConditions(isExpensive: true), 2), (NetworkConditions(isConstrained: true), 1)] {
+        for (conditions, expected) in [(NetworkConditions(isExpensive: true), 4), (NetworkConditions(isConstrained: true), 1)] {
             let queue = makeQueue(countingSource(), Library(good: good), configuration, connectivity: AsyncStream { $0.yield(conditions) })
             queue.networkDidChange(conditions)
             queue.start()
-            await eventually("ready") { queue.current != nil && queue.readyAhead(expected) }
+            await eventually("ready") { queue.current != nil && queue.ahead.prefix(expected).allSatisfy(\.isSwipeReady) }
+            await eventually("nothing downloads but the one on screen", within: 4) { queue.livePlayers == 1 }
             await always("no more than allowed", for: 0.5) {
-                queue.ahead.filter { $0.player != nil }.count == expected && !queue.ahead.contains { $0.isPrimed }
+                queue.livePlayers == 1 && queue.ahead.filter(\.isSwipeReady).count == expected && queue.ahead.filter(\.holdsData).count == expected
             }
             #expect(queue.canAdvance)
             queue.endSession()
         }
     }
 
-    /// Opening the file is most of the wait, so it happens before a video gets its player.
-    @Test(arguments: [(NetworkConditions(), 12), (NetworkConditions(isExpensive: true), 3), (NetworkConditions(isConstrained: true), 1)])
-    func filesOfTheNextVideos_areOpenedInAdvance(conditions: NetworkConditions, opened: Int) async throws {
+    /// Data costs money on some networks, so fewer videos load in advance there.
+    @Test(arguments: [(NetworkConditions(), 12), (NetworkConditions(isExpensive: true), 4), (NetworkConditions(isConstrained: true), 1)])
+    func nextVideos_loadInAdvance_asFarAsTheNetworkAllows(conditions: NetworkConditions, opened: Int) async throws {
         let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 30))
         defer { server.stop() }
         var entries: [String: Library.Entry] = [:]
@@ -309,14 +310,15 @@ struct PlaybackQueueControlTests {
         await eventually("network known") { queue.network == conditions }
         queue.start()
         await eventually("opened") { (0...opened).allSatisfy { server.requestCount("v\($0)") > 0 } }
-        await eventually("neighbours ready") { queue.readyAhead(conditions.lookahead(maximum: 3)) }
+        await eventually("ready") { queue.ahead.prefix(opened).allSatisfy(\.isSwipeReady) }
+        if conditions.isGenerous { await eventually("neighbours ready") { queue.readyAhead(3) } }
         await always("no more than that", for: 0.5) { server.requestCount("v\(opened + 1)") == 0 }
         let requests = (0...opened).map { server.requestCount("v\($0)") }
         for _ in 0..<5 { queue.update() }
         try await Task.sleep(for: .milliseconds(300))
         #expect((0...opened).map { server.requestCount("v\($0)") } == requests, "opened once")
         #expect(queue.ahead.dropFirst(conditions.lookahead(maximum: 3)).allSatisfy { $0.player == nil })
-        #expect(queue.ahead.filter(\.isPrimed).count == (conditions.isGenerous ? 9 : 0))
+        #expect(queue.ahead.filter(\.isSwipeReady).count == opened)
         queue.endSession()
     }
 

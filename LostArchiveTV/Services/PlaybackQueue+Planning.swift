@@ -182,7 +182,9 @@ extension PlaybackQueue {
         if current == nil, source.isUnordered, memory == .normal { next.load = racers(instead: next.load) }
         let previous = window(behind.reversed(), count: isForward ? trailing : max(lookahead, trailing))
         let (leading, following) = isForward ? (next, previous) : (previous, next)
-        liveIDs = Set((next.keep + previous.keep + next.load + previous.load + allSlots.filter { $0 === current }).map(\.id))
+        // Those that may only keep a player belong to the stock when they have none
+        let kept = (next.keep + previous.keep).filter { $0.player != nil }
+        liveIDs = Set((kept + next.load + previous.load + allSlots.filter { $0 === current }).map(\.id))
 
         let upcoming = isForward ? ahead : behind.reversed(), passed = isForward ? behind.reversed() : ahead
         let depth = primeDepth
@@ -194,16 +196,12 @@ extension PlaybackQueue {
         let lookups = upcoming.prefix(max(leading.load.count, depth.travel) + configuration.extraResolved)
         let lookedUp = Set((lookups + stock).map(\.id))
         for slot in behind + ahead where !liveIDs.contains(slot.id) {
-            let mayFinish = shortageBegan == nil && network.isGenerous && keptData.contains(slot.id)
+            let mayFinish = shortageBegan == nil && depth.travel > 0 && keptData.contains(slot.id)
             let isPriming = mayFinish && slot.state == .buffering && !slot.isPrimed
             if slot.player != nil && !isPriming || slot.state == .resolving && !lookedUp.contains(slot.id) { park(slot) }
         }
 
-        let extra = memory != .normal ? 0 : network.extraOpened(maximum: configuration.extraResolved)
-        let opened = Set(upcoming.prefix(leading.load.count + extra).map(\.id))
-        for slot in behind + ahead where !keptData.contains(slot.id) && !opened.contains(slot.id) && !liveIDs.contains(slot.id) {
-            slot.releaseData()
-        }
+        for slot in behind + ahead where !keptData.contains(slot.id) && !liveIDs.contains(slot.id) { slot.releaseData() }
 
         if let current { startLoading(current) }
         guard flickHold == nil else { return }
@@ -222,9 +220,6 @@ extension PlaybackQueue {
         for slot in lookups where allSlots.filter({ $0.state == .resolving }).count < configuration.parallelLookups {
             startLoading(slot, mayCreatePlayer: false)
         }
-        // Where nothing is primed, reading the index in advance is the cheap half of it
-        guard !network.isGenerous else { return }
-        for slot in neighbours + lookups.filter({ opened.contains($0.id) }) { openAhead(slot) }
     }
 
     private var isFlicking: Bool { now - lastMove < 2 && lastInterval < 1 }
@@ -295,20 +290,42 @@ extension PlaybackQueue {
         stock.filter { $0.player != nil }.suffix(surplus).forEach(park)
     }
 
-    /// Whether a neighbour has loaded enough and needs no player until it is next or previous.
+    /// Nobody has swiped or touched the video for a while.
+    private var isDwelling: Bool { !isInteracting && now - lastActivity >= network.dwell(configuration.dwellAfter) }
+
+    /// Whether a neighbour has loaded enough and does without a player for now. It would download for minutes, up to 33 MB.
+    /// Its picture stays, and a touch brings the players of the next and previous videos back.
     func rests(_ slot: QueueSlot) -> Bool {
-        guard slot.isPrimed || slot.isReady, slot !== current, slot !== ahead.first, slot !== behind.last else { return false }
+        guard slot.isPrimed || slot.isReady, slot !== current else { return false }
+        let isEnough = !network.isGenerous || slot.heldBytes > configuration.fullBytes
+        if slot === ahead.first || slot === behind.last { return isEnough && isDwelling }
         // Within a second it can be next and gone again
-        return slot.heldBytes > configuration.fullBytes && !isFlicking
+        return isEnough && !isFlicking
     }
 
     /// Takes the players away from the neighbours that have loaded enough.
     func restNeighbours() {
-        let full = allSlots.filter { slot in
-            slot.isReady && slot.player != nil && rests(slot) && slot.lastReading.map(SlotReadiness.isEnoughToPrime) == true
+        guard !isInteracting else { return }
+        var isChanged = false
+        for slot in behind + ahead where slot.isReady && slot.player != nil && rests(slot) {
+            guard let reading = slot.lastReading, SlotReadiness.isEnoughToPrime(reading) else { continue }
+            if slot.isVisited, slot.picture == nil, !slot.isPictured {
+                // One tick is enough for that
+                slot.isPictured = true
+                slot.observer?.takePicture()
+                continue
+            }
+            park(slot)
+            isChanged = true
         }
-        full.forEach(park)
-        if !full.isEmpty { publish() }
+        if isChanged { publish() }
+    }
+
+    /// A finger is on the video. By the time it lets go, the next and previous videos are about ready.
+    func wakeNeighbours() {
+        guard isRunning, !isPaused, shortageBegan == nil else { return }
+        for slot in [ahead.first, behind.last].compactMap({ $0 }) where slot.isPrimed && slot.state == .idle { startLoading(slot) }
+        publish()
     }
 
     /// A list that is shorter than the stock comes round again, so its videos are in the queue more than once. They load

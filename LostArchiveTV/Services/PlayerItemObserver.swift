@@ -20,6 +20,8 @@ final class PlayerItemObserver {
     private let item: AVPlayerItem
     /// Changes hands when a slot takes over a player that somebody else loaded.
     var handler: @MainActor (Event) -> Void
+    /// Gets the first picture of the place where loading began, a moment after it was found.
+    var onPicture: (@MainActor (Data) -> Void)?
     private let readQueue = DispatchQueue(label: "com.saygoodnight.LostArchiveTV.playerItem", qos: .userInitiated)
     private var observations: [NSKeyValueObservation] = []
     private var tokens: [NSObjectProtocol] = []
@@ -37,8 +39,11 @@ final class PlayerItemObserver {
     ///
     /// It is taken off again once there is a picture: with it the player counts two seconds less as loaded, and copying
     /// pictures costs processor time. But never during a seek, because then the seek does not call back.
+    ///
+    /// Also not while playback starts: the player then begins again, which costs up to 0.3 s.
     private var output: AVPlayerItemVideoOutput?
     private var seeks = 0
+    private var isStarting = false
     private var openSince: Double?
     private var openBytes: Int64?
     /// Snapshots from before the last jump of the playhead say nothing about where it is now.
@@ -99,6 +104,7 @@ final class PlayerItemObserver {
     /// its picture any more.
     func handOver() {
         hasPicture = true
+        isStarting = false
         removeOutput()
     }
 
@@ -122,8 +128,19 @@ final class PlayerItemObserver {
         self.output = output
     }
 
+    /// Call before `play()`. The output stays for the moment that takes.
+    func playbackStarts() {
+        guard output != nil, !isStarting else { return }
+        isStarting = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self else { return }
+            self.isStarting = false
+            if self.hasPicture { self.removeOutput() }
+        }
+    }
+
     private func removeOutput() {
-        guard seeks == 0 else { return }
+        guard seeks == 0, !isStarting || !isValid else { return }
         output.map(item.remove)
         output = nil
     }
@@ -133,18 +150,44 @@ final class PlayerItemObserver {
         guard isValid, !hasPicture, !isLooking, let output else { return }
         isLooking = true
         readQueue.asyncAfter(deadline: .now() + 0.02) { [weak self, item, generation] in
-            let isThere = output.copyPixelBuffer(forItemTime: item.currentTime(), itemTimeForDisplay: nil) != nil
+            let buffer = output.copyPixelBuffer(forItemTime: item.currentTime(), itemTimeForDisplay: nil)
+            let isThere = buffer != nil
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, self.generation == generation else { return }
                     self.isLooking = false
                     guard isThere else { return self.lookForPicture() }
                     self.hasPicture = true
+                    if let buffer, let onPicture = self.onPicture { Self.pass(on: buffer, of: item, to: onPicture) }
                     // Copying pictures costs time and memory
                     self.removeOutput()
                     self.report()
                 }
             }
+        }
+    }
+
+    /// The player may be gone by the time the picture is done, which is when it is needed.
+    private static func pass(on buffer: CVPixelBuffer, of item: AVPlayerItem, to handler: @escaping @MainActor (Data) -> Void) {
+        DispatchQueue.global(qos: .utility).async {
+            guard let data = VideoPicture.data(from: buffer, shownAs: item.presentationSize) else { return }
+            DispatchQueue.main.async { MainActor.assumeIsolated { handler(data) } }
+        }
+    }
+
+    /// Takes a picture of a paused video for `onPicture`, wherever the user left it.
+    func takePicture() {
+        guard isValid, output == nil, seeks == 0 else { return }
+        hasPicture = false
+        addOutput()
+        lookForPicture()
+        let taken = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self, self.generation == taken, !self.hasPicture else { return }
+            // It was ready before, so it still is
+            self.hasPicture = true
+            self.removeOutput()
+            self.report()
         }
     }
 

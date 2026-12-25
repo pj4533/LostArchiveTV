@@ -11,6 +11,8 @@ struct PrimedStart: Equatable, Sendable {
     let time: Double
     /// Downloaded so far.
     let bytes: Int64
+    /// What the video starts with.
+    var picture: Data?
 }
 
 /// Loads the first seconds of a video for a list row, as `PlaybackQueue` does for the videos further away. The player is
@@ -35,11 +37,13 @@ final class AssetPrimer {
         observer = PlayerItemObserver(item: item, start: start) { _ in }
     }
 
+    /// - Parameter picture: gets what the video starts with. It can come a moment after the result.
     /// - Returns: nil when the video cannot play, or `stop` came first.
-    func run() async -> PrimedStart? {
+    func run(picture: @escaping @MainActor (Data) -> Void = { _ in }) async -> PrimedStart? {
         guard !isStopped else { return nil }
         return await withCheckedContinuation { continuation in
             result = continuation
+            observer.onPicture = picture
             observer.handler = { [weak self] event in self?.handle(event) }
             if !isPositioned {
                 // The place that the queue would choose too

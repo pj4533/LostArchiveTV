@@ -22,6 +22,7 @@ run options:
                                  favorites get these items (default: a small known-good set).
                                  For favorites, id/file.mp4 uses that exact file, so id/none.mp4 is a 404
   --keep                         do not uninstall first (default is a clean install every run)
+  --network cellular|low         make the app believe it is on cellular or in Low Data Mode (Debug builds only)
   --video                        record the screen to run.mp4, to look at the page animation
 
 The run turns the app's own buffer display on, so the screenshots can be compared with the report: previous, current
@@ -41,7 +42,8 @@ What the report means (every figure is split into next and prev):
   start_picture_ms     from the first landing (the end of the loading screen, or the tap on a list entry) until it moves
   launch_to_picture_s  the same from the start of the app, for home
   left_waiting         landings the user left before the video moved, with the time waited
-  ready_s              landing until the video on that side was ready
+  ready_s              landing until the video on that side was ready or primed. A neighbour that has loaded enough gives
+                       its player up and counts as primed, until a finger touches the video
   failed               videos the app gave up on, with the reason: check each one on archive.org
 
 Needs Xcode, and axe 2.x (brew install cameroncooke/axe/axe; 1.2.1 cannot drive Xcode 27). Set AXE to
@@ -102,7 +104,7 @@ def build(udid):
     print("build ok")
 
 
-def launch(udid, fresh=False, defaults=()):
+def launch(udid, fresh=False, defaults=(), network=None):
     bundle = sh("/usr/libexec/PlistBuddy", "-c", "Print CFBundleIdentifier", f"{APP}/Info.plist").strip()
     subprocess.run(["xcrun", "simctl", "boot", udid], capture_output=True)
     sh("xcrun", "simctl", "bootstatus", udid, "-b")
@@ -119,6 +121,8 @@ def launch(udid, fresh=False, defaults=()):
             if var.get("key") in KEYS and var.get("value") and var.get("isEnabled") == "YES":
                 env["SIMCTL_CHILD_" + var.get("key")] = var.get("value")
                 passed.append(var.get("key"))
+    if network:
+        env["SIMCTL_CHILD_SIMULATED_NETWORK"] = network
     r = subprocess.run(["xcrun", "simctl", "launch", "--terminate-running-process", udid, bundle], env=env, capture_output=True)
     if r.returncode:
         sys.exit("launch failed")  # stderr withheld: the environment holds secrets
@@ -216,8 +220,12 @@ def for_feed(events, feed):
     return [e for e in events if e["evt"] == "swipe" or e.get("feed", FEEDS[feed]) == FEEDS[feed]]
 
 
+def swipes_at_once(e):
+    return e["value"] == "true" or e.get("primed") == "true"
+
+
 def is_ready(events, direction):
-    return next((e["value"] == "true" for e in reversed(events) if e["evt"] == "ready" and e["dir"] == direction), False)
+    return next((swipes_at_once(e) for e in reversed(events) if e["evt"] == "ready" and e["dir"] == direction), False)
 
 
 def run(args):
@@ -225,7 +233,7 @@ def run(args):
     out = args.out or tempfile.mkdtemp(prefix="swipetest-")
     os.makedirs(out, exist_ok=True)
     ids = args.ids or (GOOD_IDS if args.feed == "favorites" else None)
-    launch(udid, not args.keep, (seed_defaults(args.feed, ids) if ids else []) + [("ShowBufferIndicators", "-bool", "YES")])
+    launch(udid, not args.keep, (seed_defaults(args.feed, ids) if ids else []) + [("ShowBufferIndicators", "-bool", "YES")], args.network)
     launched = time.time()
     drv = Driver(udid, out, args.feed)
     try:
@@ -372,7 +380,7 @@ def report(out):
             (e["n"] for e in window if e["evt"] == "ready" and e["dir"] == "next" and e["value"] == "false"), land["n"])
 
         def first_ready(d):
-            t = next((e["t"] for e in window if e["evt"] == "ready" and e["dir"] == d and e["value"] == "true"
+            t = next((e["t"] for e in window if e["evt"] == "ready" and e["dir"] == d and swipes_at_once(e)
                       and (e["n"] >= reset or d == "prev")), None)
             return None if t is None else round(t - land["t"], 2)
         drag = land.get("swipe")
@@ -451,6 +459,7 @@ def main():
     p.add_argument("--out")
     p.add_argument("--query", default="train")
     p.add_argument("--ids")
+    p.add_argument("--network", choices=["cellular", "low"])
     p.add_argument("--keep", action="store_true")
     p.add_argument("--video", action="store_true")
     args = p.parse_args()

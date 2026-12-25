@@ -103,6 +103,7 @@ extension PlaybackQueue {
         slot.lastProgress = now
         slot.observer = rival.observer
         rival.observer.handler = handler(for: slot, item)
+        rival.observer.onPicture = pictureHandler(for: slot)
         rival.stop(keepsPlayer: true)
         if slot === current { announceCurrentPlayer() }
         publish()
