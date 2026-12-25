@@ -36,7 +36,7 @@ struct StoredDataCompatibilityTests {
         #expect(favorites.map(\.identifier) == ["Newest-Item", "000526", "old-no-date"])
         #expect(favorites.map(\.collection) == ["prelinger", "avgeeks", "prelinger"])
         #expect(favorites.map(\.title) == ["Newest", "Café \"Ad\" 📺", "Saved before dates"])
-        #expect(favorites.map(\.description) == ["", "Line 1\nLine 2 <b>bold</b>", "D"])
+        #expect(favorites.map { $0.metadata.metadata?.description } == ["", "Line 1\nLine 2 <b>bold</b>", "D"])
         #expect(favorites.map(\.videoURL.absoluteString) == [
             "https://archive.org/download/Newest-Item/Part%201%20%231.mp4",
             "https://archive.org/download/000526/000526.ia.mp4",

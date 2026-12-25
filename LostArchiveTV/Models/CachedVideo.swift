@@ -22,11 +22,11 @@ struct CachedVideo: Identifiable, Equatable {
     var id: String { identifier }
     
     var title: String {
-        metadata.metadata?.title ?? identifier
+        metadata.metadata?.title.map(DisplayText.title) ?? identifier
     }
     
     var description: String {
-        metadata.metadata?.description ?? "Internet Archive random video clip"
+        metadata.metadata?.description.map(DisplayText.clean) ?? "Internet Archive random video clip"
     }
     
     var thumbnailURL: URL? {

@@ -39,8 +39,9 @@ extension ResolvedVideo {
         metadata.server = own.server
         metadata.dir = own.dir
         metadata.alternates = own.alternates
-        return ResolvedVideo(video: video.replacing(asset: video.asset, startPosition: video.startPosition, metadata: metadata),
-                             sources: sources, stillFrames: stillFrames)
+        let described = video.replacing(asset: video.asset, startPosition: video.startPosition, metadata: metadata)
+        described.prepareText()
+        return ResolvedVideo(video: described, sources: sources, stillFrames: stillFrames)
     }
 }
 
@@ -138,6 +139,7 @@ struct VideoResolver: Sendable {
                                 mp4File: first.file, videoURL: first.downloadURL,
                                 asset: ArchiveAddress.asset(url: first.playURL), startPosition: startPosition,
                                 addedToFavoritesAt: nil, totalFiles: totalFiles)
+        video.prepareText()
         return ResolvedVideo(video: video, sources: sources,
                              stillFrames: [frame, ArchiveAddress.itemPicture(identifier: id)].compactMap { $0 })
     }
@@ -149,6 +151,9 @@ extension CachedVideo {
         replacing(asset: ArchiveAddress.asset(url: source.playURL), startPosition: startPosition,
                   videoURL: source.downloadURL, mp4File: source.file)
     }
+
+    /// Cleans the title and description up now, in the background. The main thread finds them ready.
+    fileprivate func prepareText() { _ = (title, description) }
 
     fileprivate func replacing(asset: AVURLAsset, startPosition: Double, totalFiles: Int? = nil, videoURL: URL? = nil,
                                mp4File: ArchiveFile? = nil, metadata: ArchiveMetadata? = nil) -> CachedVideo {

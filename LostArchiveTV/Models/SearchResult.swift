@@ -8,8 +8,8 @@ struct SearchResult: Identifiable, Equatable {
     var fileCount: Int?
     
     // Computed properties for UI display
-    var title: String { metadata["title"] ?? identifier.identifier }
-    var description: String { metadata["description"] ?? "" }
+    var title: String { metadata["title"].map(DisplayText.title) ?? identifier.identifier }
+    var description: String { metadata["description"].map(DisplayText.clean) ?? "" }
     var year: Int? { 
         guard let yearStr = metadata["year"], let year = Int(yearStr) else { return nil }
         return year

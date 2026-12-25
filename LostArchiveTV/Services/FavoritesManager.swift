@@ -122,8 +122,9 @@ class FavoritesManager: ObservableObject {
             StoredFavorite(
                 identifier: video.identifier,
                 collection: video.collection,
-                title: video.title,
-                description: video.description,
+                // As the Archive wrote them. Views clean them up for display.
+                title: video.metadata.metadata?.title ?? video.title,
+                description: video.metadata.metadata?.description ?? video.description,
                 videoURLString: video.videoURL.absoluteString,
                 // JSON can't hold NaN or infinity, and one bad number would stop every favorite from being saved
                 startPosition: video.startPosition.isFinite ? video.startPosition : 0,
