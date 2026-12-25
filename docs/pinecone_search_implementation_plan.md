@@ -1,4 +1,4 @@
-> **Note.** The video cache, transition and buffering classes named here have been removed. See [preloading_and_cacheing.md](preloading_and_cacheing.md) for how loading works now.
+> **Historic.** This was a plan, and it is finished. See [pinecone_search.md](pinecone_search.md) for how search works now.
 
 # Pinecone Search Implementation Plan
 
