@@ -140,7 +140,9 @@ static packager_result fill_pictures(packager_session *s, double begin, int *cou
 
 packager_result fill_piece(packager_session *s, int piece, double shown_to, int *pictures, int *sounds) {
     double begin = s->places.starts[piece].time;
-    bool is_final = piece + 1 >= s->places.count;
+    // Also when the film breaks off here, whatever its length was said to be
+    bool is_final = piece + 1 >= s->places.count
+        || (s->run.has_ended && s->pictures.count == *pictures && s->sounds.count == *sounds);
     packager_result result = *pictures ? PACKAGER_OK : fill_pictures(s, begin, pictures);
     if (result != PACKAGER_OK || s->sound.index < 0) return result;
     // The last piece ends where its pictures do

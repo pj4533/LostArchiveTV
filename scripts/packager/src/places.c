@@ -199,6 +199,7 @@ static packager_result search(packager_session *s, double time, double tolerance
         if (result == PACKAGER_END) {       // no keyframe behind this byte
             if (byte == 0) return fail(s, PACKAGER_BROKEN, "no keyframe in the film");
             remember(places, byte, s->seconds + 1);
+            is_rough = false;               // the last keyframe is before the place
         } else {
             remember(places, byte, found);
             double early = time - found;
@@ -233,7 +234,13 @@ static packager_result go(packager_session *s, double time, double tolerance, bo
         result = search(s, time, tolerance, is_rough);
     } else if (places->way == BY_SHARE) {
         double share = s->seconds > 0 ? av_clipd(time / s->seconds, 0, 1) : 0, found;
-        result = time_at(s, (int64_t)(share * s->source.outside.size), time, &found);
+        int64_t byte = (int64_t)(share * s->source.outside.size);
+        result = time_at(s, byte, time, &found);
+        // Behind the last keyframe
+        for (int64_t back = s->source.outside.size / 256 + 1; result == PACKAGER_END && byte > 0; back *= 2) {
+            byte = FFMAX(0, byte - back);
+            result = time_at(s, byte, time, &found);
+        }
     } else {
         double earlier = 0;
         for (int round = 0;; round++) {
@@ -308,14 +315,14 @@ static bool lay_out_by_index(packager_session *s, double shown, double piece) {
         double off = shown - film_seconds(s, entry->timestamp, &s->picture);
         if (entry->flags & AVINDEX_KEYFRAME && fabs(off) < fabs(nearest)) nearest = delta = off;
     }
-    bool has_shown = false;
+    bool has_shown = shown < 0.05;      // the film is played from its beginning
     for (int i = 0; i < count; i++) {
         const AVIndexEntry *entry = avformat_index_get_entry(picture, i);
         double time = film_seconds(s, entry->timestamp, &s->picture) + delta;
-        if (!(entry->flags & AVINDEX_KEYFRAME) || !(time > 0) || time >= s->seconds) continue;
+        if (!(entry->flags & AVINDEX_KEYFRAME) || !(time > -0.05) || time >= s->seconds) continue;
         bool is_shown = !has_shown && time > shown - 0.001;
         double gap = time - places->starts[places->count - 1].time;
-        if (time < 0.05) { places->starts[0].has_keyframe = true; has_shown = has_shown || is_shown; continue; }
+        if (time < 0.05) { places->starts[0].has_keyframe = true; continue; }
         if (is_shown && gap < piece * 0.75 && places->count > 1) {
             places->count--;        // the start of playing is more important than the one just before
             gap = time - places->starts[places->count - 1].time;
