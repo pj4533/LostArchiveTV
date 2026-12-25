@@ -3,7 +3,9 @@
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## Project Overview
-LostArchiveTV is an iPhone and iPad app (iOS 18 and later) that plays random videos from the Internet Archive with a TikTok-style swipeable interface. Its name on the home screen, and the module that tests import, is `LATV`.
+LostArchiveTV is an iPhone and iPad app (iOS 26 and later) that plays random videos from the Internet Archive with a TikTok-style swipeable interface. Its name on the home screen, and the module that tests import, is `LATV`.
+
+It supports the current iOS and one version back, now 27 and 26. When a new iOS comes out, raise the minimum in the project file and remove code and tests that only the oldest version needed. Tests run on both versions.
 
 ### Core Features
 - **Home**: random videos from the default feed or from a preset, which holds collections and single videos
@@ -35,6 +37,7 @@ xcodebuild -scheme LostArchiveTV -destination 'platform=iOS Simulator,name=iPhon
 1. **Use an agent for builds**: it runs the build command and reports back only errors and warnings
 2. **Fix errors with agents**: when fixing build errors or warnings, use an agent to handle the fixes
 3. **Keep context clean**: build logs must not fill the primary context window
+4. **Do not get stuck**: work that has failed twice goes to a stronger model, with everything that is known about it
 
 ### Checking Swipes in the Simulator
 `scripts/swipetest.py` installs the app, swipes through a feed and reports how quickly the videos appeared. Its help text explains every option and figure. It needs Xcode and [axe](https://github.com/cameroncooke/AXe) 2.x.
@@ -77,7 +80,7 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - `LostArchiveTVApp.swift` - App entry point
 - `identifiers.sqlite` - SQLite database with the collections and their video identifiers
 - `SecretsTemplate.swift` - Placeholders for the API values. Never put real values in it
-- **NEVER modify the .xcodeproj file** - Uses folder references for automatic file inclusion
+- `LostArchiveTV.xcodeproj` - Uses folder references, so new files need no change in it. It may be changed when that is the better way, for example to add a library. Record each change with its reason in issue #205
 
 ## Key Services and Components
 
@@ -112,7 +115,8 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 
 ## Testing Requirements
 - **Use Swift Testing framework** (not XCTest)
-- **No mock objects** - use actual implementations
+- **Tests must run the app's real code**, with real media, players and local servers where possible. Test doubles are allowed to force an error or a timing that cannot be produced reliably. A test that only checks a double proves nothing
+- See each new test fail without the change it covers
 - Follow `[ServiceName]Tests.swift` naming convention
 - Structure tests with clear Arrange/Act/Assert pattern
 - Never use `UserDefaults.standard` in a test. `TestDefaults` gives each test an empty domain of its own
@@ -125,7 +129,7 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 3. **Always use Codable** for data models
 4. **Always handle errors explicitly** with try/catch
 5. **Always run build command** after making changes
-6. **Never modify .xcodeproj file**
+6. **Change the .xcodeproj file only when it is the better way**, and record it in issue #205
 7. **Never use force unwrapping** - use optional chaining
 8. **Use OSLog** for structured logging
 9. **Follow Swift naming conventions** (camelCase)

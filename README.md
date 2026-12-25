@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://apps.apple.com/us/app/lostarchivetv/id6744857333"><img src="https://img.shields.io/badge/App_Store-Download-blue?style=flat-square&logo=apple" alt="Download on App Store"></a>
   <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT License">
-  <img src="https://img.shields.io/badge/iOS-18.0+-orange?style=flat-square&logo=apple" alt="iOS 18.0+">
+  <img src="https://img.shields.io/badge/iOS-26.0+-orange?style=flat-square&logo=apple" alt="iOS 26.0+">
   <img src="https://img.shields.io/badge/iPhone_and_iPad-lightgrey?style=flat-square&logo=apple" alt="iPhone and iPad">
 </p>
 
@@ -52,7 +52,7 @@ LostArchiveTV reimagines how we explore the vast [Internet Archive](https://arch
 
 ## 📱 Requirements
 
-- iPhone or iPad with iOS 18.0 or later
+- iPhone or iPad with iOS 26.0 or later
 - Xcode to build it (the current version is built with Xcode 27)
 - API keys for OpenAI and Pinecone, only for search and similar videos (see [Setup](#-setup))
 
