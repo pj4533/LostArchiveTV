@@ -63,47 +63,23 @@ class VideoTrimManager {
                 ])
             }
             
-            // Configure export
-            exportSession.outputURL = outputURL
-            exportSession.outputFileType = .mp4
             exportSession.timeRange = CMTimeRange(start: startTime, duration: rangeDuration)
             
             // Log detailed export information
             self.logger.info("Starting export: start=\(startTime.seconds)s, end=\(endTime.seconds)s, duration=\(rangeDuration.seconds)s")
             
-            // Export and wait for completion
-            try await exportSession.export()
+            // Export and wait for completion. Failure and cancellation throw.
+            try await exportSession.export(to: outputURL, as: .mp4)
             
-            // Validate export was successful
-            if exportSession.status == .completed {
-                if FileManager.default.fileExists(atPath: outputURL.path) {
-                    // Get file size for logging
-                    let attributes = try FileManager.default.attributesOfItem(atPath: outputURL.path)
-                    let fileSize = attributes[.size] as? UInt64 ?? 0
-                    self.logger.info("Export completed successfully. File size: \(fileSize) bytes")
-                    return
-                } else {
-                    throw NSError(domain: "VideoTrimManager", code: 5, userInfo: [
-                        NSLocalizedDescriptionKey: "Export completed but file not found"
-                    ])
-                }
-            } else if exportSession.status == .cancelled {
-                throw NSError(domain: "VideoTrimManager", code: 6, userInfo: [
-                    NSLocalizedDescriptionKey: "Export cancelled"
-                ])
-            } else if exportSession.status == .failed {
-                if let error = exportSession.error {
-                    throw error
-                } else {
-                    throw NSError(domain: "VideoTrimManager", code: 7, userInfo: [
-                        NSLocalizedDescriptionKey: "Export failed with unknown error"
-                    ])
-                }
-            } else {
-                throw NSError(domain: "VideoTrimManager", code: 8, userInfo: [
-                    NSLocalizedDescriptionKey: "Export ended with unexpected status: \(exportSession.status.rawValue)"
+            guard FileManager.default.fileExists(atPath: outputURL.path) else {
+                throw NSError(domain: "VideoTrimManager", code: 5, userInfo: [
+                    NSLocalizedDescriptionKey: "Export completed but file not found"
                 ])
             }
+            // Get file size for logging
+            let attributes = try FileManager.default.attributesOfItem(atPath: outputURL.path)
+            let fileSize = attributes[.size] as? UInt64 ?? 0
+            self.logger.info("Export completed successfully. File size: \(fileSize) bytes")
         } catch {
             self.logger.error("Trim operation failed: \(error.localizedDescription)")
             throw error

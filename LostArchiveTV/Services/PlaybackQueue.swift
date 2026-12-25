@@ -229,6 +229,8 @@ final class PlaybackQueue: ObservableObject {
     /// Why the current player stopped. Nil while it plays.
     private var stopReason: AVPlayer.RateDidChangeReason?
     private var resumesAfterInterruption = false
+    /// When `setPlaying(false)` last paused the video.
+    private var pausedAt: Double?
     private var logged: [Direction: (slot: UUID?, player: ObjectIdentifier?, ready: Bool)] = [:]
 
     var isPaused: Bool { !pauseReasons.isEmpty }
@@ -435,6 +437,7 @@ final class PlaybackQueue: ObservableObject {
     /// The user paused or resumed the current video.
     func setPlaying(_ isPlaying: Bool) {
         wantsPlayback = isPlaying
+        pausedAt = isPlaying ? nil : now
         if isPlaying { playCurrentIfPossible() } else { current?.player?.pause() }
     }
 
@@ -465,6 +468,8 @@ final class PlaybackQueue: ObservableObject {
             current?.player?.pause()
         } else {
             shiftDeadlines(by: .infinity)
+            // Whatever stopped the player meanwhile was not the user. A wish to stay paused was noted before.
+            stopReason = nil
             playCurrentIfPossible()
             update()
         }
@@ -498,7 +503,9 @@ final class PlaybackQueue: ObservableObject {
         stopReason = isStopped ? note.userInfo?[AVPlayer.rateDidChangeReasonKey] as? AVPlayer.RateDidChangeReason : nil
         // The queue starts a player only when the user wants it to play. So this was the user, with the player's own
         // controls. While the queue is paused it can also be the trim screen.
-        if !isStopped, !isPaused { wantsPlayback = true }
+        // Unless it was just paused: iOS 26 can start a player once more, for a moment, when it is paused right after it
+        // started, and says so after the pause.
+        if !isStopped, !isPaused, pausedAt.map({ now - $0 > 0.3 }) ?? true { wantsPlayback = true }
     }
 
     /// A phone call or an alarm stops the player. Afterwards the video goes on, unless the user had paused it.

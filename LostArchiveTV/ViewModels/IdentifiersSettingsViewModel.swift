@@ -32,14 +32,14 @@ class IdentifiersSettingsViewModel: ObservableObject {
     }
     
     // Default init for currently selected preset's identifiers
-    init(presetManager: PresetManager = .shared) {
-        self.presetManager = presetManager
+    init(presetManager: PresetManager? = nil) {
+        self.presetManager = presetManager ?? .shared
         loadIdentifiers()
     }
     
     // Init with a specific preset reference
-    init(preset: FeedPreset, presetManager: PresetManager = .shared) {
-        self.presetManager = presetManager
+    init(preset: FeedPreset, presetManager: PresetManager? = nil) {
+        self.presetManager = presetManager ?? .shared
         self.preset = preset
         self.identifiers = preset.savedIdentifiers
     }

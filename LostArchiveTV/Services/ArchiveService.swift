@@ -18,14 +18,14 @@ actor ArchiveService {
         // Try to initialize database and collections
         do {
             try dbService.openDatabase()
-            try loadCollections()
+            // Loaded once, and cached in DatabaseService
+            collections = try dbService.loadCollections()
         } catch {
             Logger.metadata.error("Failed to initialize SQLite database: \(error.localizedDescription)")
         }
     }
 
     private func loadCollections() throws {
-        // Load collections once during initialization - they'll be cached in DatabaseService
         collections = try dbService.loadCollections()
     }
 

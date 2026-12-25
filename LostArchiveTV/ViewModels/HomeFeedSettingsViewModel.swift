@@ -29,9 +29,9 @@ class HomeFeedSettingsViewModel: ObservableObject {
         }
     }
     
-    init(databaseService: DatabaseService, presetManager: PresetManager = .shared) {
+    init(databaseService: DatabaseService, presetManager: PresetManager? = nil) {
         self.databaseService = databaseService
-        self.presetManager = presetManager
+        self.presetManager = presetManager ?? .shared
         loadSettings()
         subscribeToPresetChanges()
     }
@@ -266,7 +266,7 @@ class HomeFeedSettingsViewModel: ObservableObject {
                     self.presets = preferences.getAllPresets()
                     self.syncCollectionsWithSelectedPreset()
                     
-                case .collectionsUpdated(let collections, let presetId):
+                case .collectionsUpdated(_, let presetId):
                     // If the update is for our selected preset, sync the UI
                     if let selectedPreset = self.selectedPreset, selectedPreset.id == presetId {
                         self.syncCollectionsWithSelectedPreset()

@@ -83,10 +83,19 @@ extension SlotReadiness {
         let tracks = item.tracks.compactMap(\.assetTrack)
         guard !tracks.isEmpty, !tracks.contains(where: { $0.mediaType == .audio }) else { return nil }
         let bytes = downloadedBytes(of: item)
-        let bitrate = tracks.reduce(0.0) { $0 + Double($1.estimatedDataRate) }
+        let bitrate = tracks.reduce(0.0) { $0 + Double(($1 as LoadedTrack).estimatedDataRate) }
         return seconds(inBytes: bytes, bitrate: bitrate, duration: item.duration.seconds, opened: opened)
     }
 }
+
+/// Properties of a track of an item that is ready to play, which are read without waiting. Apple's replacement is
+/// asynchronous, and these checks are not, so this reads them in a way that the compiler does not warn about.
+private protocol LoadedTrack {
+    var estimatedDataRate: Float { get }
+    var isDecodable: Bool { get }
+}
+
+extension AVAssetTrack: LoadedTrack {}
 
 extension SlotReadiness {
     /// Whether an opened item holds no kind of picture that the player knows. AVPlayer reports no error for that: the
@@ -98,7 +107,7 @@ extension SlotReadiness {
         guard item.status == .readyToPlay, seconds >= kindDeadline else { return false }
         let tracks = item.tracks.compactMap(\.assetTrack)
         guard !tracks.isEmpty else { return false }
-        return item.presentationSize == .zero && !tracks.contains { $0.mediaType == .video && $0.isDecodable }
+        return item.presentationSize == .zero && !tracks.contains { $0.mediaType == .video && ($0 as LoadedTrack).isDecodable }
     }
 
     /// The size of the picture can follow a moment after the item has opened.
