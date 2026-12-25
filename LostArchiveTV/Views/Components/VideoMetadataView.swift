@@ -13,8 +13,10 @@ struct VideoMetadataView: View {
     var totalFiles: Int? = nil
     /// In a narrow panel beside the video: more lines, and no buttons to keep clear of.
     var isInPanel = false
+    var details = VideoDetails.all
     let accessibility: VideoAccessibility
     let isTitleFocused: AccessibilityFocusState<Bool>.Binding
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     
     private func formatTime(_ seconds: Double) -> String {
         // Check for invalid values (NaN or infinity)
@@ -53,14 +55,14 @@ struct VideoMetadataView: View {
                 }
                 .accessibilityFocused(isTitleFocused)
             
-            if let collection = collection {
+            if let collection = collection, details >= .collection {
                 Text("Collection: \(collection)")
                     .font(.footnote)
                     .foregroundColor(.white.opacity(0.8))
                     .lineLimit(1)
             }
             
-            if let filename = filename {
+            if let filename = filename, details >= .file {
                 if let totalFiles = totalFiles, totalFiles > 1 {
                     Text("\(totalFiles) Files: \(filename)")
                         .font(.footnote)
@@ -78,18 +80,23 @@ struct VideoMetadataView: View {
                 }
             }
             
-            if let currentTime = currentTime, let duration = duration {
+            if let currentTime = currentTime, let duration = duration, details >= .time {
                 Text("Time: \(formatTime(currentTime)) / \(formatTime(duration))")
                     .font(.footnote)
                     .foregroundColor(.white.opacity(0.8))
                     .lineLimit(1)
+                    .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 0.6 : 1)
+                    // Smaller only when it is too wide
+                    .fixedSize(horizontal: false, vertical: true)
             }
             
-            Text(description ?? "Internet Archive random video clip")
-                .font(.subheadline)
-                .foregroundColor(.gray)
-                .lineLimit(isInPanel ? nil : 3)
-                .fixedSize(horizontal: false, vertical: !isInPanel)
+            if details.descriptionLines > 0 {
+                Text(description ?? "Internet Archive random video clip")
+                    .font(.subheadline)
+                    .foregroundColor(.gray)
+                    .lineLimit(isInPanel ? nil : details.descriptionLines)
+                    .fixedSize(horizontal: false, vertical: !isInPanel)
+            }
         }
         .padding(.horizontal, isInPanel ? 0 : 20)
         .padding(.vertical, isInPanel ? 0 : 15)

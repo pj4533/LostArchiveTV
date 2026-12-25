@@ -30,6 +30,23 @@ enum PlayerLayout {
         let side = min(area.width, area.height)
         return CGRect(x: area.midX - side / 2, y: area.midY - side / 2, width: side, height: side)
     }
+
+    /// The most that the details below the video may take of an upright page, so that they do not cover the picture.
+    /// Nearly all videos are 4:3 or wider.
+    static func detailsHeight(in size: CGSize) -> CGFloat {
+        let video = videoFrame(in: size, isWide: false, hasBackButton: false)
+        return max(0, size.height - (video.midY + video.width * 3 / 8))
+    }
+}
+
+/// How much is told about a video. Large letters leave no room for everything.
+enum VideoDetails: Int, CaseIterable, Comparable {
+    case title, time, collection, file, oneLine, twoLines, all
+
+    static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
+
+    /// Lines of the description.
+    var descriptionLines: Int { max(0, rawValue - Self.file.rawValue) }
 }
 
 /// Puts the video in its place. One layout for both orientations, so that the player stays as it is when the phone turns.

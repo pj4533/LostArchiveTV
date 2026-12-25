@@ -33,4 +33,54 @@ struct PlayerLayoutTests {
     func onlyALowScreen_isWide() {
         #expect(PlayerLayout.isWide(.compact) && !PlayerLayout.isWide(.regular) && !PlayerLayout.isWide(nil))
     }
+
+    /// Upright pages of an iPhone 18 Pro and an iPhone SE, above the tab bar.
+    private static let uprightPages = [CGSize(width: 402, height: 729), CGSize(width: 375, height: 598)]
+
+    /// With the largest letters, the details covered the lower half of the picture.
+    @MainActor
+    @Test(arguments: uprightPages, [DynamicTypeSize.large, .xxxLarge, .accessibility1, .accessibility3, .accessibility5])
+    func upright_theDetailsStayBelowThePicture(page: CGSize, letters: DynamicTypeSize) throws {
+        let top = try #require(try Self.topOfDetails(page: page, letters: letters))
+        #expect(top >= page.height - PlayerLayout.detailsHeight(in: page))
+        #expect(top < page.height - 100, "the title is still there")
+    }
+
+    /// The page as it is for most people: everything is told, as before.
+    @MainActor
+    @Test(arguments: uprightPages)
+    func upright_normalLetters_leaveNothingOut(page: CGSize) throws {
+        let top = try #require(try Self.topOfDetails(page: page, letters: .large))
+        #expect(page.height - top > 185)
+    }
+
+    /// The highest line in which the panel draws anything visible.
+    @MainActor
+    private static func topOfDetails(page: CGSize, letters: DynamicTypeSize) throws -> CGFloat? {
+        let queue = PlaybackQueue(source: ListFeedSource(items: { [] }), resolve: { _ in throw CancellationError() })
+        let renderer = ImageRenderer(content: Panel(queue: queue).frame(width: page.width, height: page.height)
+            .environment(\.dynamicTypeSize, letters).environment(\.verticalSizeClass, .regular))
+        let image = try #require(renderer.cgImage)
+        #expect(image.width == Int(page.width) && image.height == Int(page.height))
+        var alpha = [UInt8](repeating: 0, count: image.width * image.height)
+        let context = try #require(CGContext(data: &alpha, width: image.width, height: image.height, bitsPerComponent: 8,
+                                             bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(),
+                                             bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue))
+        context.draw(image, in: CGRect(origin: .zero, size: page))
+        // The first pixel row is the top. The dark background fades in below this.
+        return alpha.firstIndex { $0 > 200 }.map { CGFloat($0 / image.width) }
+    }
+
+    private struct Panel: View {
+        let queue: PlaybackQueue
+        @AccessibilityFocusState private var isTitleFocused: Bool
+
+        var body: some View {
+            BottomInfoPanel(title: "Manned Spacecraft Center Where Tomorrow Begins", collection: "avgeeks",
+                            description: String(repeating: "Depicts the role of the NASA Manned Spacecraft Center. ", count: 5),
+                            identifier: "id", filename: "manned_spacecraft_center.mp4", currentTime: 1470, duration: 1800,
+                            totalFiles: 1, queue: queue, accessibility: VideoAccessibility(state: "Playing"),
+                            isTitleFocused: $isTitleFocused)
+        }
+    }
 }

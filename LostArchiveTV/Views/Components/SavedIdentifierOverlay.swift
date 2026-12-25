@@ -50,6 +50,8 @@ struct SavedIdentifierOverlay: View {
             .cornerRadius(12)
             .shadow(radius: 5)
         }
+        // It would cover the whole video
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .padding(.horizontal)
         .onAppear {
             // It is gone before VoiceOver would get to it

@@ -82,6 +82,9 @@ struct VideoTrimView: View {
                             .foregroundColor(.white)
                             .disabled(viewModel.failure?.step == .opening)
                         }
+                        .lineLimit(1)
+                        // Like the bars of the system. Larger letters would cut off the words.
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         .padding()
                         
                         Spacer()
@@ -132,6 +135,9 @@ struct VideoTrimView: View {
                                 .font(.caption)
                                 .foregroundColor(.white)
                         }
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
                         .padding(.horizontal)
                         .padding(.bottom, 4)
                         
