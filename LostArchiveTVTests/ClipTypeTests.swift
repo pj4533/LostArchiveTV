@@ -163,5 +163,34 @@ struct ClipTypeTests {
         #expect(await hasPicture(odd, within: 0.2))
         queue.endSession()
     }
+
+    /// Looking for the first picture must not disturb a seek. One that never calls back leaves the trim screen waiting.
+    @Test
+    func seekWhileThePictureIsLookedFor_alwaysCallsBack() async throws {
+        var finished = 0
+        for round in 0..<30 {
+            let item = AVPlayerItem(asset: AVURLAsset(url: try QueueTestClips.file("ordinary")))
+            let player = AVPlayer(playerItem: item)
+            player.isMuted = true
+            var isOpen = false
+            let observer = PlayerItemObserver(item: item, start: 0) { event in
+                if case .changed(let snapshot) = event, snapshot.status == .readyToPlay { isOpen = true }
+            }
+            var ownEnded = false
+            observer.seek(to: 3, toleranceBefore: .positiveInfinity, toleranceAfter: .zero) { _ in ownEnded = true }
+            await eventually("open") { isOpen }
+            await eventually("own seek ended", within: 2) { ownEnded }
+            try await Task.sleep(for: .milliseconds(round))
+            let before = finished
+            observer.handOver()
+            player.seek(to: CMTime(seconds: 7, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { _ in
+                DispatchQueue.main.async { MainActor.assumeIsolated { finished += 1 } }
+            }
+            await eventually("called back", within: 2) { finished > before }
+            observer.invalidate()
+            player.replaceCurrentItem(with: nil)
+        }
+        #expect(finished == 30)
+    }
 }
 }

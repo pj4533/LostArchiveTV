@@ -222,7 +222,7 @@ extension PlaybackQueue {
         slot.startTime = (slot.isPrimed ? slot.primedTime : nil) ?? slot.resumeTime ?? (slot.startsOver ? 0 : video.startPosition)
         slot.observer = PlayerItemObserver(item: item, start: slot.startTime, handler: handler(for: slot, item))
         // Seek before anything is loaded, so that no data is wasted on the beginning of the file
-        if slot.startTime > 0 { seek(slot, item) }
+        if slot.startTime > 0 { seek(slot) }
         if slot === current { announceCurrentPlayer() }
     }
 
@@ -239,7 +239,7 @@ extension PlaybackQueue {
     /// they had a picture.
     static let firstTolerance = (before: CMTime.positiveInfinity, after: CMTime(seconds: 2, preferredTimescale: 600))
 
-    private func seek(_ slot: QueueSlot, _ item: AVPlayerItem) {
+    private func seek(_ slot: QueueSlot) {
         slot.isSeeking = true
         slot.seekAttempts += 1
         // A picture can only be decoded from the keyframe before it, and archive films have one every 3 to 8 seconds.
@@ -247,19 +247,15 @@ extension PlaybackQueue {
         // one exact place.
         let isPrimed = slot.isPrimed && slot.startTime == slot.primedTime
         let isFirst = slot.resumeTime == nil && !isPrimed
-        item.seek(to: CMTime(seconds: slot.startTime, preferredTimescale: 600),
-                  toleranceBefore: isFirst ? Self.firstTolerance.before : CMTime(seconds: isPrimed ? 0 : 1, preferredTimescale: 600),
-                  toleranceAfter: isFirst ? Self.firstTolerance.after : .zero
+        slot.observer?.seek(to: slot.startTime,
+                            toleranceBefore: isFirst ? Self.firstTolerance.before : CMTime(seconds: isPrimed ? 0 : 1, preferredTimescale: 600),
+                            toleranceAfter: isFirst ? Self.firstTolerance.after : .zero
         ) { [weak slot, number = slot.loadNumber] finished in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let slot, slot.loadNumber == number else { return }
-                    slot.isSeeking = false
-                    if finished { slot.isPositioned = true }
-                    slot.lastReading = nil
-                    slot.observer?.playheadMoved(start: slot.startTime)
-                }
-            }
+            guard let slot, slot.loadNumber == number else { return }
+            slot.isSeeking = false
+            if finished { slot.isPositioned = true }
+            slot.lastReading = nil
+            slot.observer?.playheadMoved(start: slot.startTime)
         }
     }
 
@@ -335,13 +331,13 @@ extension PlaybackQueue {
             slot.startTime = start
             slot.observer?.playheadMoved(start: start)
             slot.isPositioned = false
-            seek(slot, item)
+            seek(slot)
             return false
         }
         if slot.isPositioned { return true }
         if slot.isSeeking { return false }
         if slot.startTime > 0, slot.seekAttempts < 4 {
-            seek(slot, item)
+            seek(slot)
             return false
         }
         slot.isPositioned = true

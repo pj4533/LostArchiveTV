@@ -34,7 +34,11 @@ final class PlayerItemObserver {
     /// Gets the decoded pictures. With it a paused player decodes, with or without a page. It has to be there before the
     /// first seek: a player that shows its pictures to nobody goes to the exact place, and not to a keyframe nearby. Its
     /// first picture then has to be decoded from the last keyframe, which can be far away.
+    ///
+    /// It is taken off again once there is a picture: with it the player counts two seconds less as loaded, and copying
+    /// pictures costs processor time. But never during a seek, because then the seek does not call back.
     private var output: AVPlayerItemVideoOutput?
+    private var seeks = 0
     private var openSince: Double?
     private var openBytes: Int64?
     /// Snapshots from before the last jump of the playhead say nothing about where it is now.
@@ -76,6 +80,28 @@ final class PlayerItemObserver {
         tokens = []
     }
 
+    /// Every seek while the video loads goes through here, so that the output stays on until it has ended.
+    func seek(to seconds: Double, toleranceBefore: CMTime, toleranceAfter: CMTime, completion: @escaping @MainActor (Bool) -> Void) {
+        seeks += 1
+        item.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: toleranceBefore, toleranceAfter: toleranceAfter
+        ) { finished in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.seeks -= 1
+                    completion(finished)
+                    if self.hasPicture { self.removeOutput() }
+                }
+            }
+        }
+    }
+
+    /// Call before somebody else seeks, as the trim screen does. The video is on screen then, so nobody has to look for
+    /// its picture any more.
+    func handOver() {
+        hasPicture = true
+        removeOutput()
+    }
+
     /// Call when the playhead has jumped.
     /// - Parameter start: where loading began, when that changed.
     func playheadMoved(start: Double? = nil) {
@@ -97,6 +123,7 @@ final class PlayerItemObserver {
     }
 
     private func removeOutput() {
+        guard seeks == 0 else { return }
         output.map(item.remove)
         output = nil
     }

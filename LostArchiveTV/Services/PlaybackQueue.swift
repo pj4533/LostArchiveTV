@@ -429,6 +429,7 @@ final class PlaybackQueue: ObservableObject {
         let wasPaused = isPaused
         if paused { noticeUserPause() }
         if paused { pauseReasons.insert(reason) } else { pauseReasons.remove(reason) }
+        if paused, reason == .trim { current?.observer?.handOver() }
         guard isPaused != wasPaused else { return }
         if isPaused {
             current?.player?.pause()

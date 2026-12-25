@@ -47,16 +47,11 @@ final class RivalLoad {
     }
 
     func seek(toleranceBefore: CMTime, toleranceAfter: CMTime) {
-        guard let item = player.currentItem, start > 0 else { return }
-        item.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: toleranceBefore, toleranceAfter: toleranceAfter
-        ) { [weak self] finished in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let self, finished, !self.isStopped else { return }
-                    self.isPositioned = true
-                    self.observer.playheadMoved(start: self.start)
-                }
-            }
+        guard start > 0 else { return }
+        observer.seek(to: start, toleranceBefore: toleranceBefore, toleranceAfter: toleranceAfter) { [weak self] finished in
+            guard let self, finished, !self.isStopped else { return }
+            self.isPositioned = true
+            self.observer.playheadMoved(start: self.start)
         }
     }
 
