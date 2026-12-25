@@ -147,5 +147,83 @@ struct RowPreparerTests {
         #expect(model.currentTitle == "Title of b")
         model.close()
     }
+
+    // MARK: - First seconds
+
+    private func list(_ library: Library, _ names: String) throws -> SearchViewModel {
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.slowAfter = 10
+        configuration.stallDeadline = 5
+        let model = SearchViewModel(favoritesManager: try .isolated(), configuration: configuration,
+                                    connectivity: AsyncStream { $0.yield(NetworkConditions()) }) { try await library.resolve($0) }
+        model.searchResults = identifiers(names.map { String($0) }).map { SearchResult(identifier: $0, score: 1, metadata: [:]) }
+        return model
+    }
+
+    /// Whatever the queue does with the first seconds of a video, a row can have done before.
+    @Test
+    func tappedRow_playsAtOnce_withoutTheServer() async throws {
+        let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 30))
+        defer { server.stop() }
+        var entries: [String: Library.Entry] = [:]
+        for name in "abcde" { entries["\(name)"] = .plays([try server.url("slow-0.3", "\(name).mp4")]) }
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), entries, startPosition: 12)
+        let model = try list(library, "abcdefghijklmnop")
+        model.searchResults.prefix(3).map(\.identifier).forEach(model.rows.rowAppeared)
+        await eventually("primed") { model.rows.primedRows == ["a", "b", "c"] && model.rows.isIdle }
+        server.isCutOff = true
+        model.play(at: 1)
+        await eventually("plays at once", within: 0.5) { model.feedQueue.current?.isReady == true && model.feedQueue.isPlayingCurrent }
+        await eventually("so do its neighbours", within: 1) { model.feedQueue.next?.isReady == true && model.feedQueue.previous?.isReady == true }
+        #expect(model.feedQueue.allSlots.filter { ["a", "b", "c"].contains($0.identifier) && $0.descriptor.position?.lap == 0 }
+            .allSatisfy { $0.attempts == 0 && $0.startTime > 1.9 })
+        model.close()
+    }
+
+    /// A row has no player once its first seconds are there, so it downloads nothing more.
+    @Test
+    func primedRow_stopsDownloading() async throws {
+        let clip = try await QueueTestClips.shared.clip(seconds: 120)
+        let size = try Data(contentsOf: clip).count
+        let server = try await TestVideoServer.start(serving: clip)
+        defer { server.stop() }
+        let library = try await library(["a": .plays([try server.url("paced-400000", "a.mp4")])])
+        let rows = makeRows(library)
+        rows.patience = 20
+        rows.rowAppeared(ArchiveIdentifier(identifier: "a", collection: "test"))
+        await eventually("primed") { rows.primedRows == ["a"] }
+        try await Task.sleep(for: .seconds(2))
+        let sent = server.sentBytes(path: "/paced-400000/a.mp4")
+        #expect(sent > 0 && sent < size / 2, "\(sent) of \(size)")
+        await always("quiet", for: 1.5) { server.sentBytes(path: "/paced-400000/a.mp4") == sent }
+    }
+
+    @Test
+    func rowTappedWhileItLoads_keepsWhatHasArrived() async throws {
+        let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 120))
+        defer { server.stop() }
+        let library = try await library(["a": .plays([try server.url("paced-60000", "a.mp4")])])
+        let model = try list(library, "abcdefghijklmnop")
+        model.rows.patience = 20
+        model.rows.rowAppeared(ArchiveIdentifier(identifier: "a", collection: "test"))
+        await eventually("open") { server.sentBytes(path: "/paced-60000/a.mp4") > 60_000 && model.rows.primedRows.isEmpty }
+        model.play(at: 0)
+        await eventually("plays") { model.feedQueue.current?.isReady == true && model.feedQueue.isPlayingCurrent }
+        #expect(await library.lookupCount("a") == 1)
+        #expect(model.feedQueue.current?.attempts == 0 && model.rows.primedRows.isEmpty)
+        model.close()
+    }
+
+    /// More than a screen of rows keeps its first seconds only as far as somebody can see them.
+    @Test
+    func manyRows_onlyAScreenfulIsPrimed() async throws {
+        let library = try await library()
+        let rows = makeRows(library)
+        let names = "abcdefghijkl".map { String($0) }
+        rows.place = { names.firstIndex(of: $0) }
+        identifiers(names).forEach(rows.rowAppeared)
+        await eventually("all prepared") { rows.preparedRows.count == 12 }
+        #expect(rows.primedRows == Set(names.prefix(8)))
+    }
 }
 }

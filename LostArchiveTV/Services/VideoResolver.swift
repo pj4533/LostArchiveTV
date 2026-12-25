@@ -27,6 +27,8 @@ struct ResolvedVideo {
     let sources: [PlaybackSource]
     /// Pictures to show until the video plays, best first: a frame near the start, then the item's picture.
     var stillFrames: [URL] = []
+    /// The video's asset holds its first seconds already.
+    var primed: PrimedStart?
 }
 
 extension ResolvedVideo {
@@ -41,7 +43,7 @@ extension ResolvedVideo {
         metadata.alternates = own.alternates
         let described = video.replacing(asset: video.asset, startPosition: video.startPosition, metadata: metadata)
         described.prepareText()
-        return ResolvedVideo(video: described, sources: sources, stillFrames: stillFrames)
+        return ResolvedVideo(video: described, sources: sources, stillFrames: stillFrames, primed: primed)
     }
 }
 

@@ -111,6 +111,11 @@ extension PlaybackQueue {
             slot.source = resolved.sources.first
             slot.descriptor.chosenFile = resolved.video.mp4File.name
             if !resolved.stillFrames.isEmpty { slot.stillFrames = resolved.stillFrames }
+            if let primed = resolved.primed {
+                slot.holdsData = true
+                slot.heldBytes = primed.bytes
+                markPrimed(slot, at: primed.time)
+            }
         } else {
             useNextSource(slot)
         }
