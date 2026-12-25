@@ -21,7 +21,7 @@ extension PlaybackQueue {
         if network.isGenerous {
             guard elapsed > lateAfter(slot) else { return }
             if slot !== current {
-                guard allSlots.filter({ $0.rival != nil }).count < configuration.rivals,
+                guard allSlots.filter({ $0.rival != nil }).count < configuration.rivals, playerCount < configuration.mostPlayers,
                       lostBytes < configuration.rivalBytes + usedBytes / 4 else { return }
             }
         } else {

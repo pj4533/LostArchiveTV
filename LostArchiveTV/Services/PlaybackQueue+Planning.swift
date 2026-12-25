@@ -185,14 +185,10 @@ extension PlaybackQueue {
 
         let upcoming = isForward ? ahead : behind.reversed(), passed = isForward ? behind.reversed() : ahead
         let depth = primeDepth
-        let stock = shortageBegan != nil ? [] : interleave(stockWindow(upcoming, depth.travel), stockWindow(passed, depth.other))
+        shareData()
+        let wanted = shortageBegan != nil ? [] : interleave(stockWindow(upcoming, depth.travel), stockWindow(passed, depth.other))
             .filter { !liveIDs.contains($0.id) }
-        // Further than new data is loaded for, because what is downloaded costs nothing more
-        let spare = configuration.primeDepth + configuration.flickExtra
-        let withData = memory != .normal ? 0 : max(configuration.keepData, network.primed(maximum: spare))
-        let other = memory != .normal ? 0 : max(configuration.keepData, network.primed(maximum: configuration.primeDepth))
-        let beyond = interleave(Array(upcoming.dropFirst(withData)), Array(passed.dropFirst(other)))
-        let keptData = Set((upcoming.prefix(withData) + passed.prefix(other) + stock + withinSpareData(beyond)).map(\.id))
+        let (stock, keptData) = affordable(wanted, others: interleave(upcoming, passed))
 
         let lookups = upcoming.prefix(max(leading.load.count, depth.travel) + configuration.extraResolved)
         let lookedUp = Set((lookups + stock).map(\.id))
@@ -204,7 +200,9 @@ extension PlaybackQueue {
 
         let extra = memory != .normal ? 0 : network.extraOpened(maximum: configuration.extraResolved)
         let opened = Set(upcoming.prefix(leading.load.count + extra).map(\.id))
-        for slot in behind + ahead where !keptData.contains(slot.id) && !opened.contains(slot.id) { slot.releaseData() }
+        for slot in behind + ahead where !keptData.contains(slot.id) && !opened.contains(slot.id) && !liveIDs.contains(slot.id) {
+            slot.releaseData()
+        }
 
         if let current { startLoading(current) }
         guard flickHold == nil else { return }
@@ -212,7 +210,8 @@ extension PlaybackQueue {
         // A current video that has trouble loading gets most of the connection. On a metered one it always does.
         let isWaiting = current?.state == .buffering && (current?.isSlow == true || !network.isGenerous)
         let limit = isWaiting ? 1 : network.parallel(maximum: configuration.parallelLoads)
-        for slot in neighbours {
+        makePlace(for: neighbours, from: stock)
+        for slot in neighbours where !rests(slot) && !isLoadingElsewhere(slot, neighbours) {
             let active = neighbours.filter { $0.state == .buffering && !$0.isSlow && !$0.isPrimed }.count
             // One that is primed needs no connection
             startLoading(slot, mayCreatePlayer: active < limit || slot === leading.load.first || slot.isPrimed)
@@ -227,25 +226,101 @@ extension PlaybackQueue {
         for slot in neighbours + lookups.filter({ opened.contains($0.id) }) { openAhead(slot) }
     }
 
+    private var isFlicking: Bool { now - lastMove < 2 && lastInterval < 1 }
+
     /// How far to prime, counted from the current video.
     private var primeDepth: (travel: Int, other: Int) {
         guard memory == .normal else { return (0, 0) }
         let travel = network.primed(maximum: configuration.primeDepth)
-        let isFlicking = now - lastMove < 2 && lastInterval < 1
         return (travel + (isFlicking && travel > 0 ? configuration.flickExtra : 0), network.primed(maximum: configuration.primeOther))
     }
 
-    /// The nearest of the videos far away whose data is small enough to keep. After a long run of flicks the way back is
-    /// as long, and loading all of it again takes longer than the user does.
-    private func withinSpareData(_ slots: [QueueSlot]) -> [QueueSlot] {
-        guard memory == .normal, network.isGenerous else { return [] }
+    /// Decides which videos without a player keep their data, or may load it. Memory is limited, so the nearest go first.
+    /// - Parameters:
+    ///   - wanted: the ones to prime.
+    ///   - others: all of them. What is downloaded costs nothing more, and after a long run of flicks the way back is as long.
+    private func affordable(_ wanted: [QueueSlot], others: [QueueSlot]) -> (stock: [QueueSlot], kept: Set<UUID>) {
+        guard memory == .normal else { return ([], []) }
+        // Shared with one that counts already
+        var counted = Set<ObjectIdentifier>()
+        let live = allSlots.reduce(Int64(0)) { sum, slot in
+            guard liveIDs.contains(slot.id), slot.holdsData, let asset = slot.video?.asset,
+                  counted.insert(ObjectIdentifier(asset)).inserted else { return sum }
+            return sum + slot.heldBytes
+        }
+        let limit = max(configuration.mostBytes / 4, configuration.mostBytes - live)
         var bytes: Int64 = 0
-        return slots.filter { slot in
-            // Large ones make way for several small ones
-            guard slot.heldBytes > 0, bytes + slot.heldBytes <= configuration.spareBytes else { return false }
-            bytes += slot.heldBytes
+        /// A little more to stay than to come in. Otherwise one that turns out larger than expected is loaded for nothing.
+        func fits(_ size: Int64, isLoaded: Bool) -> Bool {
+            guard bytes + size <= (isLoaded ? limit / 4 * 5 : limit) else { return false }
+            bytes += size
             return true
         }
+        var kept = Set<UUID>()
+        let stock = wanted.filter { slot in
+            if slot.isPrimed, let asset = slot.video?.asset, !counted.insert(ObjectIdentifier(asset)).inserted { return true }
+            let known = slot.isPrimed && slot.heldBytes > 0 ? slot.heldBytes : slot.knownBytes
+            return fits(known ?? typicalBytes, isLoaded: slot.isPrimed || slot.state == .buffering)
+        }
+        kept.formUnion(stock.map(\.id))
+        let tried = Set(wanted.map(\.id)).union(liveIDs)
+        let reach = network.isGenerous ? others.count : configuration.keepData * 2
+        // For those without a known size, only the distance is left to go by
+        let near = Set((ahead.prefix(configuration.primeDepth) + behind.suffix(configuration.primeDepth)).map(\.id))
+        for slot in others.prefix(reach) where slot.holdsData && !tried.contains(slot.id) {
+            guard let asset = slot.video?.asset, slot.heldBytes > 0 || near.contains(slot.id) else { continue }
+            if !counted.insert(ObjectIdentifier(asset)).inserted || fits(slot.heldBytes, isLoaded: true) { kept.insert(slot.id) }
+        }
+        return (stock, kept)
+    }
+
+    /// All players, also those of second attempts from another server.
+    var playerCount: Int { allSlots.reduce(0) { $0 + ($1.player == nil ? 0 : 1) + ($1.rival == nil ? 0 : 1) } }
+
+    /// Neighbours that are primed get their players at once. Loads further away wait for that, the furthest first. They go on
+    /// later from what they have.
+    private func makePlace(for neighbours: [QueueSlot], from stock: [QueueSlot]) {
+        let missing = neighbours.filter { $0.isPrimed && $0.player == nil && !rests($0) }.count
+        let surplus = playerCount + missing - configuration.mostPlayers
+        guard surplus > 0 else { return }
+        stock.filter { $0.player != nil }.suffix(surplus).forEach(park)
+    }
+
+    /// Whether a neighbour has loaded enough and needs no player until it is next or previous.
+    func rests(_ slot: QueueSlot) -> Bool {
+        guard slot.isPrimed || slot.isReady, slot !== current, slot !== ahead.first, slot !== behind.last else { return false }
+        // Within a second it can be next and gone again
+        return slot.heldBytes > configuration.fullBytes && !isFlicking
+    }
+
+    /// Takes the players away from the neighbours that have loaded enough.
+    func restNeighbours() {
+        let full = allSlots.filter { slot in
+            slot.isReady && slot.player != nil && rests(slot) && slot.lastReading.map(SlotReadiness.isEnoughToPrime) == true
+        }
+        full.forEach(park)
+        if !full.isEmpty { publish() }
+    }
+
+    /// A list that is shorter than the stock comes round again, so its videos are in the queue more than once. They load
+    /// once, and all of them use that.
+    private func shareData() {
+        for slot in behind + ahead where slot.state == .idle && slot.player == nil && !slot.holdsData && slot.video != nil {
+            for other in allSlots where other !== slot && other !== current && other.holdsData && other.isSameVideo(as: slot) {
+                if let time = other.primedTime, other.isPrimed {
+                    slot.share(other, from: time)
+                } else if other.isReady, let reading = other.lastReading, SlotReadiness.isEnoughToPrime(reading) {
+                    slot.share(other, from: reading.time)
+                } else { continue }
+                break
+            }
+        }
+    }
+
+    /// The same video is on its way for a nearer slot.
+    private func isLoadingElsewhere(_ slot: QueueSlot, _ neighbours: [QueueSlot]) -> Bool {
+        guard !slot.holdsData, slot !== ahead.first, slot !== behind.last else { return false }
+        return neighbours.contains { $0 !== slot && $0.state == .buffering && !$0.isSlow && $0.isSameVideo(as: slot) }
     }
 
     /// Slow videos do not use up the count, wherever they are by now: in Home the others go ahead of them.
@@ -270,14 +345,19 @@ extension PlaybackQueue {
         let loading = (neighbours + stock).filter { $0.state == .buffering && !$0.isPrimed }
         // One that takes long goes on, and others load next to it. But not without end, when every server is slow.
         var active = loading.filter { now - $0.loadStarted < configuration.makesRoomAfter }.count, total = loading.count
-        let most = limit < configuration.parallelLoads ? limit + configuration.slowPlayers : configuration.mostLoads
+        let most = limit < configuration.parallelLoads ? limit + configuration.slowPlayers : .max
+        var players = playerCount
         var lookups = allSlots.filter { $0.state == .resolving }.count
+        var nearer = (current.map { [$0] } ?? []) + neighbours
         for slot in stock where !slot.isPrimed {
+            defer { nearer.append(slot) }
             if slot.state == .idle, slot.video != nil {
-                guard active < limit, total < most else { continue }
+                guard active < limit, total < most, players < configuration.mostPlayers,
+                      !nearer.contains(where: { $0.isSameVideo(as: slot) }) else { continue }
                 startLoading(slot)
                 active += 1
                 total += 1
+                players += 1
             } else if slot.state == .idle || slot.state == .waiting, lookups < configuration.parallelLookups {
                 startLoading(slot, mayCreatePlayer: false)
                 lookups += slot.state == .resolving ? 1 : 0

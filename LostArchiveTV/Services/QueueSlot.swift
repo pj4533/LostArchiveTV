@@ -93,6 +93,8 @@ final class QueueSlot: ObservableObject, Identifiable {
     var holdsData = false
     /// How much, about.
     var heldBytes: Int64 = 0
+    /// How much it held when it was let go, for the decision whether it fits in again.
+    var knownBytes: Int64?
     /// Reads the file's index before there is a player.
     var opening: Task<Void, Never>?
     /// When the player began to decode the first pictures.
@@ -132,8 +134,26 @@ final class QueueSlot: ObservableObject, Identifiable {
         guard holdsData, player == nil, let source else { return }
         opening?.cancel()
         opening = nil
+        if isPrimed, heldBytes > 0 { knownBytes = heldBytes }
         video = video?.playing(from: source)
         forgetData()
+    }
+
+    /// The same file of the same item. A list that has come round again has every video more than once.
+    func isSameVideo(as other: QueueSlot) -> Bool {
+        guard identifier == other.identifier, let file = video?.mp4File.name else { return false }
+        return file == other.video?.mp4File.name
+    }
+
+    /// Uses what another slot has loaded of the same video, from the place where that one is.
+    func share(_ other: QueueSlot, from time: Double) {
+        guard let source = other.source, let asset = other.video?.asset else { return }
+        video = video?.playing(from: source, asset: asset)
+        self.source = source
+        holdsData = true
+        heldBytes = other.heldBytes
+        primedTime = time
+        isPrimed = true
     }
 
     /// The video has a new asset, or will get one.

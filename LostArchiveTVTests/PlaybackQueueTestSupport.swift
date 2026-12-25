@@ -129,6 +129,8 @@ extension PlaybackQueue.Configuration {
         configuration.suspendedAfter = 0.2
         configuration.backoff = [0.1, 0.2, 0.3]
         configuration.tick = 0.05
+        // The tests run one after another in the same app, which grows
+        configuration.footprintLimit = .max
         return configuration
     }
 }
@@ -170,7 +172,7 @@ extension PlaybackQueue {
     var livePlayers: Int { allSlots.filter { $0.player != nil }.count }
     /// Without the ones that only load the first seconds of videos further away. There are never many of those.
     var keptPlayers: Int {
-        #expect(livePlayers <= 7 + configuration.mostLoads)
+        #expect(livePlayers <= configuration.mostPlayers)
         return allSlots.filter { $0.player != nil && ($0 === current || liveIDs.contains($0.id)) }.count
     }
     var isPlayingCurrent: Bool { (current?.player?.rate ?? 0) > 0 }

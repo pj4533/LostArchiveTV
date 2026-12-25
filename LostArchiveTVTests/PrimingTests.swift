@@ -180,27 +180,105 @@ struct PrimingTests {
         queue.start()
         func loading() -> Int { queue.ahead.filter { $0.state == .buffering }.count }
         await eventually("the usual number") { loading() == configuration.parallelLoads }
-        await eventually("more") { loading() == configuration.mostLoads }
-        await always("never more than that", for: 1) { loading() <= configuration.mostLoads }
+        // The one on screen takes a player too
+        await eventually("more") { loading() == configuration.mostPlayers - 1 }
+        await always("never more than that", for: 1) { queue.livePlayers <= configuration.mostPlayers }
         queue.endSession()
     }
 
-    /// The way back is as long as the way there.
-    @Test(arguments: [(Int64(40_000_000), 20), (0, 12)])
-    func longRunOfFlicks_keepsTheWayBackLoaded_asFarAsMemoryAllows(spare: Int64, expected: Int) async throws {
+    /// The way back is as long as the way there, so everything stays as long as it fits.
+    @Test
+    func longRunOfFlicks_keepsTheWayBackLoaded() async throws {
         let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 30))
         defer { server.stop() }
-        var configuration = patient
-        configuration.spareBytes = spare
-        let queue = makeQueue(list(), try await library(server, "ok"), configuration)
+        let queue = makeQueue(list(), try await library(server, "ok"), patient)
         queue.start()
         for _ in 0..<20 {
             await eventually("stocked") { queue.current?.isReady == true && queue.ahead.prefix(12).allSatisfy(\.isSwipeReady) }
             queue.advance()
         }
-        await eventually("settled") { queue.readyBehind(2) && queue.behind.filter(\.isSwipeReady).count == expected }
-        #expect(queue.behind.suffix(expected).allSatisfy { $0.isSwipeReady && $0.holdsData })
-        #expect(queue.behind.dropLast(expected).allSatisfy { !$0.holdsData })
+        await eventually("settled") { queue.readyBehind(2) && queue.behind.allSatisfy { $0.isSwipeReady && $0.holdsData } }
+        #expect(queue.behind.count == 20)
+        queue.endSession()
+    }
+
+    /// Videos take up to six times as much memory as others, so their number says little.
+    @Test
+    func stock_isLimitedByItsSize_nearestFirst_andNothingLoadsInVain() async throws {
+        let clip = try await QueueTestClips.shared.clip(seconds: 30)
+        let size = Int64(try Data(contentsOf: clip).count)
+        let server = try await TestVideoServer.start(serving: clip)
+        defer { server.stop() }
+        var configuration = patient
+        configuration.mostBytes = size * 12
+        let queue = makeQueue(list(), try await library(server, "ok"), configuration)
+        queue.typicalBytes = size
+        queue.start()
+        func held(_ slots: [QueueSlot]) -> Int64 { slots.reduce(0) { $0 + $1.heldBytes } }
+        /// Without a player and with data, besides the neighbours.
+        func stock() -> [QueueSlot] { (queue.behind + queue.ahead).filter { $0.holdsData && !queue.liveIDs.contains($0.id) } }
+        await eventually("stocked") { queue.readyAhead(3) && stock().filter(\.isPrimed).count >= 5 }
+        for _ in 0..<8 {
+            queue.advance()
+            await eventually("stocked") { queue.readyAhead(3) && queue.readyBehind(1) && stock().filter(\.isPrimed).count >= 5 }
+        }
+        #expect(held(queue.allSlots) <= configuration.mostBytes / 4 * 5, "\(held(queue.allSlots) / size) clips")
+        #expect(queue.ahead.prefix(5).allSatisfy(\.isSwipeReady) && queue.behind.suffix(4).allSatisfy(\.isSwipeReady), "both sides")
+        #expect(!queue.ahead[10].holdsData)
+        let requests = server.requestCount("ok")
+        for _ in 0..<20 { queue.update() }
+        await always("quiet", for: 1) { server.requestCount("ok") == requests }
+        queue.endSession()
+    }
+
+    /// A paused player downloads without end. Only next and previous may keep theirs, because a swipe needs them first.
+    @Test
+    func fullNeighbour_givesItsPlayerUp_untilItIsNext() async throws {
+        let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 120))
+        defer { server.stop() }
+        var configuration = patient
+        configuration.fullBytes = 1_000_000
+        let queue = makeQueue(list(), try await library(server, "ok"), configuration)
+        queue.start()
+        await eventually("full") { queue.next?.isReady == true && queue.ahead.count > 5 && queue.ahead[1...2].allSatisfy { $0.isPrimed && $0.player == nil } }
+        await always("stays that way", for: 0.5) { queue.next?.player != nil && queue.ahead[1].player == nil && queue.ahead[2].player == nil }
+        let second = queue.ahead[1]
+        queue.advance()
+        await eventually("ready at once", within: 0.4) { second.isReady && queue.next === second }
+        queue.advance()
+        #expect(queue.current === second && queue.isPlayingCurrent)
+        queue.endSession()
+    }
+
+    /// Six favorites come round every six swipes.
+    @Test
+    func shortList_loadsEachVideoOnce() async throws {
+        let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 30))
+        defer { server.stop() }
+        let queue = makeQueue(list(6), try await library(server, "slow-0.2", count: 6), patient)
+        queue.start()
+        func assets(_ name: String) -> Int {
+            Set(queue.allSlots.filter { $0.identifier == name && $0.holdsData }.compactMap { $0.video.map { ObjectIdentifier($0.asset) } }).count
+        }
+        for step in 0..<18 {
+            await eventually("all primed") { queue.current?.isReady == true && queue.ahead.prefix(5).allSatisfy(\.isSwipeReady) }
+            for index in 0..<6 { #expect(assets("p\(index)") <= 1, "p\(index) at step \(step)") }
+            queue.advance()
+        }
+        for _ in 0..<12 { #expect(queue.goBack()?.isSwipeReady == true) }
+        queue.endSession()
+    }
+
+    /// The system may stop an app without a warning.
+    @Test
+    func tooMuchMemory_isLikeAWarning() async throws {
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.footprintLimit = 1
+        configuration.memoryQuiet = 0.5
+        let queue = makeQueue(countingSource(), Library(good: try await QueueTestClips.shared.clip(seconds: 30)), configuration)
+        queue.start()
+        await eventually("noticed") { queue.memory == .tight }
+        await eventually("small") { queue.current != nil && queue.livePlayers <= 5 && !queue.ahead.contains { $0.isPrimed } }
         queue.endSession()
     }
 

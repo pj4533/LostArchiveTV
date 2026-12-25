@@ -67,8 +67,17 @@ final class PlaybackQueue: ObservableObject {
         /// Videos on each side whose downloaded data stays in memory after their player is gone, when nothing is
         /// primed. The ones further away keep only their place, details and position.
         var keepData = 5
-        /// Videos even further away keep their data as long as it is no more than this together.
-        var spareBytes: Int64 = 40_000_000
+        /// What all videos may hold together. Those with a player go first, but leave a quarter to the stock. There, the
+        /// nearest go first. A video takes 2 to 15 MB, more from a fast server, because the data goes on arriving until its
+        /// player is gone. The app needs about 140 MB besides.
+        var mostBytes: Int64 = 190_000_000
+        /// A paused player goes on downloading, whatever its forward buffer is set to. With this much, a video that is not
+        /// next or previous gives its player up.
+        var fullBytes: Int64 = 16_000_000
+        /// The app asks itself for less, as after a memory warning, when it uses more than this or when no more than that is
+        /// left. In MB.
+        var footprintLimit = 600
+        var availableLimit = 300
         /// Entries planned beyond the loaded ones, so that quick flicks always have somewhere to go.
         var extraPlanned = 3
         /// Planned entries whose addresses are looked up in advance. On cellular their files are opened too.
@@ -79,8 +88,9 @@ final class PlaybackQueue: ObservableObject {
         /// After this many seconds a load no longer keeps the next one from starting. Archive.org often gives each
         /// connection only 0.2 MB a second, however fast the line is, and then more videos at once do load sooner.
         var makesRoomAfter = 2.0
-        /// The most videos that load at the same time in that case.
-        var mostLoads = 12
+        /// The most players at the same time, with the one on screen and its neighbours. New loads wait for a place. Each may
+        /// take a decoder, and a phone has only so many.
+        var mostPlayers = 10
         /// Lookups for videos to prime at the same time.
         var parallelLookups = 5
         /// Slow videos per side that keep a player.
@@ -172,6 +182,7 @@ final class PlaybackQueue: ObservableObject {
     private(set) var pauseReasons: Set<PauseReason> = []
     private(set) var memory = Memory.normal
     private var memoryWarnedAt: Double?
+    private var lastMemoryCheck = 0.0
     /// The list or the pool of videos changed, so the ones coming up have to be chosen again.
     var needsReplan = false
     /// Entries to remove as soon as no finger is on the video.
@@ -188,6 +199,8 @@ final class PlaybackQueue: ObservableObject {
     /// Bytes that loads brought in, and the part of it that was for nothing because another server was first.
     var usedBytes: Int64 = 0
     var lostBytes: Int64 = 0
+    /// What a primed video took lately, on average. A guess for the ones that have not loaded yet.
+    var typicalBytes: Int64 = 5_000_000
     /// When a video last showed that the device can decode.
     var lastPicture = 0.0
     /// When the device last ran out of decoders. Nil once that is long enough ago.
@@ -516,12 +529,14 @@ final class PlaybackQueue: ObservableObject {
         update()
     }
 
-    /// Keeps players only for the videos next to the current one, while another feed plays. A device can hold a
-    /// limited number of them. The others load again, from what they already have, when this feed goes on.
+    /// Makes room for another feed that plays now: its players and its stock need the decoders and the memory. Only the
+    /// current video keeps its player, and the next and previous ones their data. The rest loads again when this feed goes on.
     func rest() {
-        for slot in allSlots where slot.player != nil && slot !== current && slot !== next && slot !== previous {
-            park(slot)
+        for slot in allSlots where slot !== current {
+            if slot.player != nil || slot.state == .resolving { park(slot) }
+            if slot !== next, slot !== previous { slot.releaseData() }
         }
+        publish()
     }
 
     // MARK: - Events
@@ -571,6 +586,16 @@ final class PlaybackQueue: ObservableObject {
         memory = quiet < configuration.memoryQuiet ? .tight : quiet < configuration.memoryQuiet * 2 ? .recovering : .normal
     }
 
+    /// The system warns late, and when it stops the app there is no warning at all.
+    private func checkMemory() {
+        guard memory == .normal, now - lastMemoryCheck > 1 else { return }
+        lastMemoryCheck = now
+        let available = MemoryGauge.availableMB
+        guard MemoryGauge.footprintMB > configuration.footprintLimit || (available > 0 && available < configuration.availableLimit) else { return }
+        SwipeMetrics.event("memory_limit", ["feed": configuration.feedName, "mem": "\(MemoryGauge.footprintMB)", "available": "\(available)"])
+        memoryIsTight()
+    }
+
     private func rebuildPlayers() {
         AudioSessionManager().configureForPlayback()
         // Assets do not outlive the service that filled them
@@ -609,6 +634,8 @@ final class PlaybackQueue: ObservableObject {
             reconnect(idleFor: 1, startedBefore: changed)
             update()
         }
+        checkMemory()
+        restNeighbours()
         if memory != .normal {
             let before = memory
             updateMemory()
@@ -675,6 +702,12 @@ final class PlaybackQueue: ObservableObject {
         }
     }
 
+    /// What all videos hold together. Two can share one asset.
+    private var heldBytes: Int64 {
+        Dictionary(allSlots.compactMap { slot in slot.video.map { (ObjectIdentifier($0.asset), slot.heldBytes) } }, uniquingKeysWith: max)
+            .values.reduce(0, +)
+    }
+
     private func logDepth() {
         func ready(_ slots: some Sequence<QueueSlot>) -> Int { slots.prefix { $0.isReady }.count }
         SwipeMetrics.event("queue_depth", [
@@ -684,7 +717,7 @@ final class PlaybackQueue: ObservableObject {
             "stock_ahead": "\(ahead.prefix { $0.isSwipeReady }.count)",
             "stock_behind": "\(behind.reversed().prefix { $0.isSwipeReady }.count)",
             "primed_ahead": "\(ahead.filter(\.isPrimed).count)", "primed_behind": "\(behind.filter(\.isPrimed).count)",
-            "mem": "\(MemoryGauge.footprintMB)",
+            "held": "\(heldBytes / 1_000_000)", "mem": "\(MemoryGauge.footprintMB)",
         ])
     }
 }

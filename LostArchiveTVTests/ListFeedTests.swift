@@ -163,21 +163,25 @@ struct ListFeedTests {
         model.feedQueue.endSession()
     }
 
+    /// Both feeds together would take twice the memory and twice the decoders.
     @Test
-    func homeFeed_makesRoomForAnotherPlayer_andKeepsItsNeighbours() async throws {
+    func homeFeed_makesRoomForAnotherPlayer_andFillsUpAgain() async throws {
         let library = try await library()
         let model = VideoPlayerViewModel(favoritesManager: try makeFavorites(), queue: makeQueue(countingSource(), library))
         let queue = model.feedQueue
+        func isFull() -> Bool { queue.readyAhead(3) && queue.ahead.prefix(12).allSatisfy(\.isSwipeReady) && queue.readyBehind(1) }
         await eventually("ready") { queue.current != nil && queue.readyAhead(3) }
         queue.advance()
-        await eventually("ready again") { queue.readyAhead(3) && queue.readyBehind(1) }
-        let current = queue.current
+        await eventually("ready again") { isFull() }
+        let current = queue.current, next = queue.next
         model.makeRoom()
-        await always("quiet, with three players", for: 0.5) { queue.livePlayers == 3 && !queue.isPlayingCurrent }
-        #expect(queue.next?.isReady == true && queue.previous?.isReady == true)
+        await always("quiet, with one player", for: 0.5) { queue.livePlayers == 1 && !queue.isPlayingCurrent }
+        #expect(queue.next?.isSwipeReady == true && queue.previous?.isSwipeReady == true)
+        #expect((queue.behind + queue.ahead).filter(\.holdsData).count == 2)
         model.setHidden(false)
-        #expect(queue.current === current && queue.isPlayingCurrent)
-        await eventually("full again") { queue.readyAhead(3) }
+        #expect(queue.current === current && queue.next === next && queue.isPlayingCurrent)
+        await eventually("the neighbours come first", within: 1) { queue.next?.isReady == true && queue.previous?.isReady == true }
+        await eventually("full again") { isFull() }
         queue.endSession()
     }
 

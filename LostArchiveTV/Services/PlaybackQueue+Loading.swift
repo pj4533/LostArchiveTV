@@ -320,6 +320,7 @@ extension PlaybackQueue {
                                            "mb": String(format: "%.1f", Double(slot.heldBytes) / 1_000_000),
                                            "why": snapshot.summary,
                                            "host": slot.source?.playURL.host ?? ""])
+        if slot.heldBytes > 0 { typicalBytes = (typicalBytes * 7 + slot.heldBytes) / 8 }
         park(slot)
         markPrimed(slot, at: snapshot.time)
         loadSucceeded(slot)
