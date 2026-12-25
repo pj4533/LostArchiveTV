@@ -30,6 +30,8 @@ What the report means (every figure is split into next and prev):
   lost                 swipes sent that the app never saw as a swipe
   unready              landings on a video that was not loaded yet
   picture_ms           finger up until the new video moves, for all landings and for ready ones only
+  start_picture_ms     from the first landing (the end of the loading screen, or the tap on a list entry) until it moves
+  launch_to_picture_s  the same from the start of the app, for home
   left_waiting         landings the user left before the video moved, with the time waited
   ready_s              landing until the video on that side was ready
   failed               videos the app gave up on, with the reason: check each one on archive.org
@@ -216,6 +218,7 @@ def run(args):
     os.makedirs(out, exist_ok=True)
     ids = args.ids or (GOOD_IDS if args.feed == "favorites" else None)
     launch(udid, not args.keep, (seed_defaults(args.feed, ids) if ids else []) + [("ShowBufferIndicators", "-bool", "YES")])
+    launched = time.time()
     drv = Driver(udid, out, args.feed)
     try:
         # The stream may attach after the first landing, so any event or 25 s counts as started
@@ -225,7 +228,8 @@ def run(args):
             open_feed(drv, args)
         if args.video:
             drv.record()
-        drv.note("begin " + json.dumps({"feed": args.feed, "mode": args.mode, "plan": args.plan}))
+        drv.note("begin " + json.dumps({"feed": args.feed, "mode": args.mode, "plan": args.plan,
+                                         "launched": launched}))
         steps = [s for tok in args.plan.split() for s in [tok[0]] * int((tok.split("*") + ["1"])[1])]
         every = args.every if args.every is not None else (0.35 if args.mode == "flick" else 3)
         if args.mode == "flick":  # one axe session, so process start-up does not space the flicks out
@@ -388,6 +392,9 @@ def report(out):
         "unready": split(lambda g: f"{sum(not r['ready'] for r in g)} of {len(g)}"),
         "picture_ms": split(lambda g: stats([r["picture_ms"] for r in g if r["picture_ms"] is not None])),
         "picture_ms_when_ready": split(lambda g: stats([r["picture_ms"] for r in g if r["ready"] and r["picture_ms"] is not None])),
+        "start_picture_ms": rows[0]["picture_ms"] if rows else None,
+        "launch_to_picture_s": round(landings[0]["t"] + rows[0]["picture_ms"] / 1000 - meta["launched"], 2)
+        if meta["feed"] == "home" and rows and rows[0]["picture_ms"] and "launched" in meta else None,
         "waits_over_2s": [f"{r['id']} {r['picture_ms']} ms" for r in rows if (r["picture_ms"] or 0) > 2000],
         "left_waiting": split(lambda g: [f"{r['id']} {r['on_screen_s']} s" for r in g if r["picture_ms"] is None]),
         "next_ready_s": stats([r["next_ready_s"] for r in rows if r["next_ready_s"] is not None]),
