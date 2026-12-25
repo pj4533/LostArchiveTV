@@ -146,9 +146,12 @@ class VideoPlayerViewModel: QueueFeedViewModel {
     /// The home feed is behind another tab or screen.
     func setHidden(_ isHidden: Bool) { feedQueue.setPaused(isHidden, reason: .hidden) }
 
-    /// Another feed is about to play. Only the nearest videos keep their players meanwhile.
+    /// Another feed is about to play. Only the current video keeps its player meanwhile.
     func makeRoom() {
         setHidden(true)
         feedQueue.rest()
     }
+
+    /// The other feed is closed, but this one may still be behind a list.
+    func takeRoomBack() { feedQueue.prepareReturn() }
 }

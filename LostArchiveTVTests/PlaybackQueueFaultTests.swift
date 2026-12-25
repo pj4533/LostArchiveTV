@@ -336,7 +336,7 @@ struct PlaybackQueueFaultTests {
         let good = try await QueueTestClips.shared.clip(seconds: 30)
         let server = try await TestVideoServer.start(serving: good)
         defer { server.stop() }
-        var entries: [String: Library.Entry] = ["v1": .fails(.itemUnavailable), "v2": .never]
+        var entries: [String: Library.Entry] = ["v1": .failsLate(.itemUnavailable, seconds: 0.2), "v2": .never]
         for index in 3..<30 { entries["v\(index)"] = .plays([try server.url("slow-1", "v\(index).mp4")]) }
         let queue = makeQueue(countingSource(), Library(good: good, entries))
         queue.start()

@@ -103,8 +103,8 @@ A paused player goes on downloading, up to about 33 MB for each asset. `preferre
 - All videos of a queue may hold 190 MB together (`mostBytes`). What an asset holds is about what it has downloaded. The ones
   with a player go first, then the nearest. One that is dropped keeps its place, details and position. A quarter
   more is allowed before something is dropped, so that nothing is loaded and dropped in turns.
-- While a list plays, Home keeps one player and the data of the next and previous videos (`rest()`). It fills up again when
-  it is back on screen.
+- While a list plays, Home keeps one player, and the data of the next and previous videos only when it is little (`rest()`).
+  Those two load again as soon as the list's player closes (`prepareReturn()`), the others when Home is back on screen.
 - The app acts as after a memory warning when it uses more than 600 MB, or when less than 300 MB are left for it.
 - After a memory warning only the nearest videos stay loaded. The usual number of players comes back after a quiet
   minute, and the data of videos without a player after another one.

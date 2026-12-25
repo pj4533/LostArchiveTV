@@ -545,9 +545,19 @@ final class PlaybackQueue: ObservableObject {
     func rest() {
         for slot in allSlots where slot !== current {
             if slot.player != nil || slot.state == .resolving { park(slot) }
-            if slot !== next, slot !== previous { slot.releaseData() }
+            // After a while on screen each of them holds up to 33 MB, which the other feed needs
+            if slot !== next && slot !== previous || slot.heldBytes > configuration.fullBytes / 2 { slot.releaseData() }
         }
         publish()
+    }
+
+    /// The other feed is gone. The next and previous videos load again, although this feed may still be hidden, so that they
+    /// are there when the user comes back.
+    func prepareReturn() {
+        guard isRunning, pauseReasons == [.hidden], network.isGenerous, memory == .normal, shortageBegan == nil else { return }
+        for slot in [next, previous].compactMap({ $0 }) where slot.video != nil && !slot.holdsData && slot.state == .idle {
+            startLoading(slot)
+        }
     }
 
     // MARK: - Events

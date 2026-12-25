@@ -80,7 +80,7 @@ struct ContentView: View {
                     videoPlayerViewModel.setHidden(isHidden)
                 }
                 .onChange(of: isAnotherPlayerOpen) { _, isOpen in
-                    if isOpen { videoPlayerViewModel.makeRoom() }
+                    if isOpen { videoPlayerViewModel.makeRoom() } else { videoPlayerViewModel.takeRoomBack() }
                 }
                 .onChange(of: scenePhase) { _, phase in
                     videoPlayerViewModel.scenePhaseDidChange(phase)

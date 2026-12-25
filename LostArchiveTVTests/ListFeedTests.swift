@@ -185,6 +185,31 @@ struct ListFeedTests {
         queue.endSession()
     }
 
+    /// Watched for a while, next and previous alone took 66 MB.
+    @Test
+    func homeFeed_dropsLargeNeighbours_andLoadsThemBeforeItIsShownAgain() async throws {
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.fullBytes = 2
+        let clip = try await QueueTestClips.shared.clip(seconds: 30)
+        let server = try await TestVideoServer.start(serving: clip)
+        defer { server.stop() }
+        var entries: [String: Library.Entry] = [:]
+        for index in 0..<60 { entries["v\(index)"] = .plays([try server.url("ok", "v\(index).mp4")]) }
+        let model = VideoPlayerViewModel(favoritesManager: try makeFavorites(), queue: makeQueue(countingSource(), Library(good: clip, entries), configuration))
+        let queue = model.feedQueue
+        await eventually("ready") { queue.isPlayingCurrent && queue.next?.isReady == true }
+        queue.advance()
+        await eventually("ready again") { queue.next?.isReady == true && queue.previous?.isReady == true && (queue.next?.heldBytes ?? 0) > 1 && (queue.previous?.heldBytes ?? 0) > 1 }
+        model.makeRoom()
+        #expect(queue.livePlayers == 1 && (queue.behind + queue.ahead).allSatisfy { !$0.holdsData })
+        model.takeRoomBack()
+        await eventually("loaded while hidden") { queue.next?.isReady == true && queue.previous?.isReady == true }
+        #expect(queue.livePlayers == 3 && !queue.isPlayingCurrent)
+        model.setHidden(false)
+        #expect(queue.next?.isReady == true && queue.previous?.isReady == true && queue.isPlayingCurrent)
+        queue.endSession()
+    }
+
     // MARK: - #143
 
     @Test

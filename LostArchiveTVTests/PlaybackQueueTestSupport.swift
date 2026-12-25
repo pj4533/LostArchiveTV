@@ -51,6 +51,8 @@ actor Library {
         /// Held by several servers.
         case mirrored([URL], fallback: URL)
         case fails(PlaybackFailure)
+        /// Every lookup takes this many seconds and then fails.
+        case failsLate(PlaybackFailure, seconds: Double)
         case never
     }
 
@@ -95,6 +97,9 @@ actor Library {
             return ResolvedVideo(video: Self.video(descriptor.identifier, [servers[0]], startPosition: startPosition).video,
                                  sources: sources, stillFrames: [])
         case .fails(let failure): throw failure
+        case .failsLate(let failure, let seconds):
+            try await Task.sleep(for: .seconds(seconds))
+            throw failure
         case .never:
             // Ignores cancellation, like a request that hangs
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
