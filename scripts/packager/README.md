@@ -19,7 +19,15 @@ It needs Xcode and the Internet, nothing else: meson and ninja go into a Python 
 | `ffmpeg-without-gpl/` | Replacements for three files of FFmpeg that are under the GPL |
 | `licences.py` | Stops the build when a compiled file is under the GPL, or has terms that `ThirdParty/NOTICE.md` does not name |
 | `check.py` | Stops the build when the library calls something that `PrivacyInfo.xcprivacy` must declare, or something not public |
+| `tools/` | For the Mac: `film` packages a file and describes every piece, `fuzz` gives damaged films to the C code |
 | `requirements.txt`, `ThirdParty/sources.lock` | Build tools and source code, with checksums |
+
+After a change in `src/`, let damaged films try to break it (every line must say `opened`, with no seed before it):
+
+```bash
+scripts/packager/build.sh --mac && scripts/packager/tools/make.sh fuzz
+.build/packager/tools/fuzz 1000 1 LostArchiveTVTests/Clips/*
+```
 
 Releases (`scripts/testflight.sh`, `ci_scripts/ci_pre_xcodebuild.sh`) run `build.sh` and stop when it fails.
 
