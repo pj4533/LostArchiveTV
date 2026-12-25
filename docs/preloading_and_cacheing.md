@@ -62,7 +62,7 @@ A video streams from the item's own server when the metadata names one. Next com
 (`alternate_locations`). The permanent `archive.org/download/` address is the last one for each file, because its
 redirects are slow, and the only one that is ever stored (favorites). A server that hangs is left for the other one at
 once. In other cases the queue first looks the item up again. When every source has failed, it waits and starts another
-round. Position and place are kept.
+round. Position and place are kept. Videos longer than an hour get more time to open, because their index is large.
 
 The login cookie goes only to archive.org hosts over HTTPS, see `ArchiveAddress`.
 

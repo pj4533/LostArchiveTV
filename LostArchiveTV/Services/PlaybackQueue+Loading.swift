@@ -353,6 +353,15 @@ extension PlaybackQueue {
 
     // MARK: - Deadlines
 
+    /// The index at the start of a file grows with its length, and the player does not report its progress. That of
+    /// `av-geeks-1000`, 17 hours long, is 96 MB. Starting over every few seconds, it would never load. Films of up to
+    /// an hour get no extra time, because for them silence means that the server is in trouble.
+    static func extraOpeningTime(duration: Double?) -> Double {
+        guard let duration, duration > 3600 else { return 0 }
+        // About 1.6 kB per second of video, at 800 kB a second
+        return (duration - 3600) * 0.002
+    }
+
     func checkDeadlines() {
         var isChanged = false
         for slot in allSlots {
@@ -368,7 +377,8 @@ extension PlaybackQueue {
                 let isDirect = slot.source?.isDirect ?? false
                 let patience = isDirect && slot.isOpened && slot.round == 0 ? configuration.directStallDeadline
                     : configuration.stallDeadline * Double(min(slot.round + 1, 4))
-                if now - slot.lastProgress > patience { playbackFailed(slot, .timedOut) }
+                let opening = slot.isOpened ? 0 : Self.extraOpeningTime(duration: slot.video?.mp4File.duration)
+                if now - slot.lastProgress > patience + opening { playbackFailed(slot, .timedOut) }
             case .waiting:
                 if now >= slot.retryAt { isChanged = true }
             case .ready where slot === current:

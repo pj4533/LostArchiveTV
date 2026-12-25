@@ -240,6 +240,14 @@ struct PlaybackQueueFaultTests {
         queue.endSession()
     }
 
+    @Test
+    func onlyVeryLongVideos_getMoreTimeToOpen() {
+        #expect(PlaybackQueue.extraOpeningTime(duration: nil) == 0)
+        #expect(PlaybackQueue.extraOpeningTime(duration: 1800) == 0)
+        #expect(PlaybackQueue.extraOpeningTime(duration: 7200) < 10)
+        #expect(PlaybackQueue.extraOpeningTime(duration: 60500) > 100)
+    }
+
     /// AVPlayer calls such a video ready and runs its clock over a black screen.
     @Test(arguments: [true, false])
     func videoWithoutAPicture_isNeverReady_andItsFileIsOpenedOnce(hasUnknownPicture: Bool) async throws {
