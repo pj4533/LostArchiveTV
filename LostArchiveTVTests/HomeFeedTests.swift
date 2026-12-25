@@ -82,6 +82,12 @@ struct PagerPhysicsTests {
     }
 
     @Test
+    func onlyADragThatMovesThePage_holdsTheOrderOfTheVideos() {
+        #expect(PagerDrag.holdsPage(.moving(start: 0, origin: 8)))
+        #expect(!PagerDrag.holdsPage(.ignored) && !PagerDrag.holdsPage(nil))
+    }
+
+    @Test
     func pageFollowsTheFinger_andGivesOnlyALittleAtTheEnds() {
         #expect(PagerPhysics.limited(4.6, lowest: 4, highest: 6) == 4.6)
         #expect(PagerPhysics.limited(3.9, lowest: 4, highest: 6) == 3.975)
@@ -138,6 +144,24 @@ struct HomeFeedTests {
         model.toggleFavorite()
         #expect(!model.isFavorite)
         queue.endSession()
+    }
+
+    @Test
+    func trimming_startsOnlyWithALoadedVideo() async throws {
+        let model = try await makeModel(["v1": .never, "v2": .never, "v3": .never, "v4": .never, "v5": .never, "v6": .never])
+        let queue = model.feedQueue
+        await eventually("playing") { queue.current?.player?.timeControlStatus == .playing && queue.next != nil }
+        let start = try #require(model.beginTrimming())
+        #expect(abs(start.duration.seconds - 30) < 0.5 && start.time.isNumeric && !queue.isPlayingCurrent)
+        queue.advance()
+        #expect(queue.current?.isReady == false && model.beginTrimming() == nil)
+        #expect(queue.wantsPlayback, "it still starts by itself")
+        queue.endSession()
+    }
+
+    @Test
+    func thumbnails_canBeCounted_withoutADuration() {
+        #expect([Double.nan, .infinity, 0, 100, 1e300].map(VideoTrimViewModel.thumbnailCount) == [10, 10, 10, 20, 30])
     }
 
     @Test

@@ -307,6 +307,94 @@ struct RecoveryTests {
         queue.endSession()
     }
 
+    // MARK: - The player's own controls
+
+    enum Disturbance: CaseIterable { case otherTab, background, phoneCall, brokenSource }
+
+    /// The system controls do not tell the app what the user does with them.
+    @Test(arguments: Disturbance.allCases)
+    func videoPausedAndResumedWithTheSystemControls_goesOnAfterwards(_ disturbance: Disturbance) async throws {
+        let queue = makeQueue(countingSource(), Library(good: try await QueueTestClips.shared.clip(seconds: 30)))
+        queue.start()
+        await eventually("plays") { queue.current?.player?.timeControlStatus == .playing }
+        let slot = try #require(queue.current), player = try #require(slot.player)
+        player.pause()
+        // The player announces it a moment later
+        try await Task.sleep(for: .milliseconds(200))
+        queue.setPaused(true, reason: .hidden)
+        queue.setPaused(false, reason: .hidden)
+        await always("paused by the user", for: 0.3) { !queue.isPlayingCurrent }
+
+        player.play()
+        await eventually("resumed") { player.timeControlStatus == .playing }
+        switch disturbance {
+        case .otherTab:
+            queue.setPaused(true, reason: .hidden)
+            #expect(!queue.isPlayingCurrent)
+            queue.setPaused(false, reason: .hidden)
+        case .background:
+            queue.noticeUserPause()
+            queue.setInBackground(true)
+            #expect(!queue.isPlayingCurrent)
+            queue.setInBackground(false)
+        case .phoneCall:
+            try await interrupt(player)
+            await always("silent during the call", for: 0.2) { !queue.isPlayingCurrent }
+            post(.ended)
+        case .brokenSource:
+            queue.playbackFailed(slot, .timedOut)
+            #expect(slot.player == nil)
+        }
+        await eventually("goes on") { queue.current === slot && queue.isPlayingCurrent }
+        queue.endSession()
+    }
+
+    // MARK: - Restart
+
+    /// Plays a video from its fifteenth second.
+    private func playing() async throws -> (queue: PlaybackQueue, player: AVPlayer) {
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), startPosition: 15)
+        let queue = makeQueue(countingSource(), library)
+        queue.start()
+        await eventually("plays") { queue.current?.isReady == true && queue.isPlayingCurrent && queue.next?.isReady == true }
+        return (queue, try #require(queue.current?.player))
+    }
+
+    @Test
+    func restart_playsFromTheTop() async throws {
+        let (queue, player) = try await playing()
+        #expect(player.currentTime().seconds > 10)
+        queue.setPlaying(false)
+        queue.restart()
+        await eventually("from the top") { player.currentTime().seconds < 5 && player.timeControlStatus == .playing }
+        queue.endSession()
+    }
+
+    @Test
+    func restart_thatFinishesBehindAnotherScreen_staysSilent() async throws {
+        let (queue, player) = try await playing()
+        queue.restart()
+        queue.setPaused(true, reason: .hidden)
+        await eventually("at the top") { player.currentTime().seconds < 1 }
+        await always("silent", for: 1) { player.rate == 0 }
+        queue.setPaused(false, reason: .hidden)
+        #expect(queue.isPlayingCurrent)
+        queue.endSession()
+    }
+
+    @Test
+    func restart_thatFinishesAfterASwipeOrAPause_startsNothing() async throws {
+        let (queue, player) = try await playing()
+        queue.restart()
+        player.pause()
+        await always("paused with the system controls", for: 1) { player.rate == 0 }
+        queue.restart()
+        queue.advance()
+        queue.current?.player?.pause()
+        await always("neither starts", for: 1) { player.rate == 0 && !queue.isPlayingCurrent }
+        queue.endSession()
+    }
+
     // MARK: - Trimming
 
     @Test

@@ -185,6 +185,16 @@ struct MetadataAnswerTests {
         }
     }
 
+    /// The queue asks again without limit after a bad answer. It counts the others as evidence against the item.
+    @Test
+    func answersOfAServerInTrouble_areNoEvidenceAgainstTheItem() {
+        for json in ["", "<html>Busy</html>", "[]", "null", #"{"error":"try again"}"#, #"{"files":[{"name":"a.mp4","#] {
+            #expect(throws: PlaybackFailure.badAnswer, "\(json)") { try decode(json) }
+        }
+        let error = #expect(throws: (any Error).self) { try decode(#"{"files":[{"size":"1"}]}"#) }
+        #expect(PlaybackFailure(error) == .unknown("unreadable"))
+    }
+
     @Test
     func otherServers_areRead_andNeverMakeAnItemUnplayable() throws {
         let item = #"{"server":"ia1.us.archive.org","dir":"/1/items/a","files":[],"alternate_locations":"#

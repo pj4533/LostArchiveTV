@@ -94,7 +94,8 @@ actor ArchiveService {
     }
 
     /// Decodes a metadata answer. Archive.org answers HTTP 200 with `{}` for an unknown item, and without a
-    /// `files` list for one that was taken down.
+    /// `files` list for one that was taken down. Any other answer without a file list comes from a server in trouble,
+    /// even with HTTP 200: an error message, a maintenance page, or an answer that was cut off.
     static func decodeMetadata(_ data: Data) throws -> ArchiveMetadata {
         struct Availability: Decodable {
             struct AnyFile: Decodable {}
@@ -102,13 +103,15 @@ actor ArchiveService {
             let error: String?
         }
         if let answer = try? JSONDecoder().decode(Availability.self, from: data), answer.files == nil {
-            // An error message says that the server is in trouble, not that the item is gone
-            throw answer.error == nil ? PlaybackFailure.itemUnavailable : .unknown("metadataError")
+            throw answer.error == nil ? PlaybackFailure.itemUnavailable : .badAnswer
         }
         do {
             return try JSONDecoder().decode(ArchiveMetadata.self, from: data)
         } catch {
             Logger.metadata.error("Could not decode metadata: \(error)")
+            let answer = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            guard answer?["files"] != nil else { throw PlaybackFailure.badAnswer }
+            // A complete answer that the app cannot read. It will be the same next time.
             throw NetworkError.parsingError(message: error.localizedDescription)
         }
     }

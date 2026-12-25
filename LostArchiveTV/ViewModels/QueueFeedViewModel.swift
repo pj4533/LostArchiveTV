@@ -80,11 +80,7 @@ class QueueFeedViewModel: BaseVideoViewModel {
 
     override func resumePlayback() async { feedQueue.setPlaying(true) }
 
-    override func restartVideo() {
-        guard feedQueue.current?.isReady == true else { return }
-        feedQueue.setPlaying(true)
-        playbackManager.seekToBeginning()
-    }
+    override func restartVideo() { feedQueue.restart() }
 
     // Changing the rate starts a player, which must not happen before its video is ready.
     override func setTemporaryPlaybackRate(rate: Float) {
@@ -95,6 +91,21 @@ class QueueFeedViewModel: BaseVideoViewModel {
     override func resetPlaybackRate() {
         guard let player, player.rate > 0 else { return }
         super.resetPlaybackRate()
+    }
+
+    /// Where trimming starts. Read before the download, because the player can lose its video meanwhile.
+    struct TrimStart: Equatable {
+        let time: CMTime
+        let duration: CMTime
+    }
+
+    /// Pauses the current video for trimming. Nil, without a pause, when it has not loaded: the trim screen uses its
+    /// player and needs its length.
+    func beginTrimming() -> TrimStart? {
+        guard feedQueue.current?.isReady == true, let time = currentVideoTime, let duration = currentVideoDuration,
+              time.isNumeric, duration.isNumeric else { return nil }
+        feedQueue.setPlaying(false)
+        return TrimStart(time: time, duration: duration)
     }
 
     func scenePhaseDidChange(_ phase: ScenePhase) {

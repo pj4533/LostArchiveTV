@@ -22,15 +22,9 @@ struct QueuePagerView<Page: View>: View {
     @State private var position: CGFloat = 0
     /// Where the strip really is, also in the middle of an animation.
     @State private var shown = ShownPosition()
-    @State private var drag: Drag?
+    @State private var drag: PagerDrag?
     @State private var settling = 0
     @GestureState private var isTouching = false
-
-    private enum Drag: Equatable {
-        case moving(start: CGFloat, origin: CGFloat)
-        /// A sideways drag, for example along the player's time line.
-        case ignored
-    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -93,7 +87,7 @@ struct QueuePagerView<Page: View>: View {
             }
     }
 
-    private func begin(_ value: DragGesture.Value) -> Drag {
+    private func begin(_ value: DragGesture.Value) -> PagerDrag {
         guard abs(value.translation.height) > abs(value.translation.width) else { return .ignored }
         queue.setInteracting(true)
         // Beginning at the current distance avoids a jump by the distance it takes to recognise a drag
@@ -137,19 +131,18 @@ struct QueuePagerView<Page: View>: View {
     }
 
     /// Returns to the current page. Its neighbours stay what they are until they are off screen.
-    private func settleBack() {
-        settle(speed: 0) { if drag == nil { queue.setInteracting(false) } }
-    }
+    private func settleBack() { settle(speed: 0) }
 
     /// - Parameter speed: of the finger, in pages a second.
-    private func settle(speed: CGFloat, completion: @escaping () -> Void = {}) {
+    private func settle(speed: CGFloat) {
         let target = CGFloat(queue.deck.place)
         settling += 1
         let number = settling
         withAnimation(PagerPhysics.animation(distance: target - shown.position, speed: speed)) {
             position = target
         } completion: {
-            if number == settling { completion() }
+            // The page is at rest, and the queue may change its neighbours, unless a finger moves it again
+            if number == settling, !PagerDrag.holdsPage(drag) { queue.setInteracting(false) }
         }
     }
 
@@ -160,6 +153,18 @@ struct QueuePagerView<Page: View>: View {
     }
 
     private func jump(to place: Int) { jump(to: CGFloat(place)) }
+}
+
+/// What a finger on the video is doing.
+enum PagerDrag: Equatable {
+    case moving(start: CGFloat, origin: CGFloat)
+    /// A sideways drag, for example along the player's time line. It does not touch the pages.
+    case ignored
+
+    /// Whether the order of the videos has to stay as it is because of this drag.
+    static func holdsPage(_ drag: PagerDrag?) -> Bool {
+        if case .moving = drag { return true } else { return false }
+    }
 }
 
 /// When a drag becomes a swipe, and how the page settles.

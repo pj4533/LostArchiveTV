@@ -51,17 +51,6 @@ extension VideoPlaybackManager {
         }
     }
     
-    /// Seeks to the beginning of the video and starts playback
-    func seekToBeginning() {
-        Logger.videoPlayback.info("🎯 VP_MANAGER: Seeking to beginning of video and playing")
-        player?.seek(to: CMTime.zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] completed in
-            if completed {
-                self?.player?.play()
-                self?.isPlaying = true
-            }
-        }
-    }
-    
     /// Sets a temporary playback rate, storing the current rate for later restoration
     func setTemporaryPlaybackRate(rate: Float) {
         Logger.videoPlayback.debug("⚡ VP_MANAGER: Setting temporary playback rate to \(rate)")

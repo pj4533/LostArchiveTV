@@ -12,12 +12,17 @@ import OSLog
 
 // MARK: - Thumbnail Generation
 extension VideoTrimViewModel {
+    /// A player that has not opened its video gives no number for the duration.
+    static func thumbnailCount(duration: Double) -> Int {
+        duration.isFinite ? Int(min(30, max(10, ceil(duration / 5.0)))) : 10
+    }
+
     /// Generate thumbnails from the video asset with improved reliability
     func generateThumbnails(from asset: AVAsset) {
         // Calculate appropriate number of thumbnails based on video duration
         // We'll aim for roughly 1 thumbnail per 5 seconds, but limit to reasonable numbers
         let duration = assetDuration.seconds
-        let idealCount = min(30, max(10, Int(ceil(duration / 5.0))))
+        let idealCount = Self.thumbnailCount(duration: duration)
 
         logger.debug("trim: generating \(idealCount) thumbnails for \(duration) second video")
 

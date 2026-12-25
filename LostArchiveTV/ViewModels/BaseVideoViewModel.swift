@@ -62,8 +62,7 @@ class BaseVideoViewModel: ObservableObject, VideoDownloadable, VideoControlProvi
     }
     
     func restartVideo() {
-        Logger.videoPlayback.info("Restarting video from the beginning")
-        playbackManager.seekToBeginning()
+        // Default implementation does nothing, to be overridden by subclasses
     }
     
     var isPlaying: Bool {

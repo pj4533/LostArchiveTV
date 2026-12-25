@@ -21,6 +21,8 @@ enum PlaybackFailure: Error, Equatable {
     case timedOut
     case offline
     case server(Int)
+    /// The server answered, but with something other than what was asked for, such as a maintenance page.
+    case badAnswer
     case unknown(String)
 
     enum Recovery { case skip, retry }
@@ -29,7 +31,7 @@ enum PlaybackFailure: Error, Equatable {
     var recovery: Recovery {
         switch self {
         case .itemUnavailable, .noPlayableFile, .fileMissing, .undecodable, .noPicture: return .skip
-        case .timedOut, .offline, .server, .unknown: return .retry
+        case .timedOut, .offline, .server, .badAnswer, .unknown: return .retry
         }
     }
 
@@ -70,7 +72,8 @@ enum PlaybackFailure: Error, Equatable {
         case .noInternetConnection, .connectionError: return .offline
         case .serverError(let status, _): return classify(httpStatus: status)
         case .invalidURL: return .fileMissing
-        case .invalidResponse, .parsingError, .noData: return .unknown("badResponse")
+        case .invalidResponse, .noData: return .badAnswer
+        case .parsingError: return .unknown("unreadable")
         }
     }
 
