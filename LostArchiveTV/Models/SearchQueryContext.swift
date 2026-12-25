@@ -22,8 +22,4 @@ struct SearchQueryContext: Equatable {
     var isSimilarSearch: Bool {
         return similarToIdentifier != nil
     }
-    
-    var isTextSearch: Bool {
-        return query != nil
-    }
 }

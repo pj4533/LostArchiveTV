@@ -1,15 +1,11 @@
 import Foundation
 import SwiftUI
-import OSLog
 
 @MainActor
 class PresetSelectionViewModel: ObservableObject {
     @Published var presets: [FeedPreset] = []
-    @Published var showingNewPresetAlert = false
-    @Published var newPresetName = ""
     
     private let presetManager: PresetManager
-    private let logger = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "PresetSelection")
     
     init(presetManager: PresetManager = .shared) {
         self.presetManager = presetManager

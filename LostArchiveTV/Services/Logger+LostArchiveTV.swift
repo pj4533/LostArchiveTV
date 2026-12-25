@@ -15,7 +15,6 @@ extension Logger {
     static let metadata = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "metadata")
     static let caching = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "caching")
     static let files = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "files")
-    static let ui = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "ui")
     /// Structured `EVT` lines parsed by scripts/swipetest.py. See SwipeMetrics.swift.
     static let metrics = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "metrics")
 }

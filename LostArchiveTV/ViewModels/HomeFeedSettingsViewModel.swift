@@ -10,10 +10,6 @@ class HomeFeedSettingsViewModel: ObservableObject {
     @Published var searchText: String = ""
     @Published var isLoading: Bool = false
     @Published var presets: [FeedPreset] = []
-    @Published var showingNewPresetAlert: Bool = false
-    @Published var newPresetName: String = ""
-    @Published var showingEditPresetView: Bool = false
-    @Published var selectedPresetForEdit: FeedPreset?
     
     private let logger = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "HomeFeedSettings")
     private let databaseService: DatabaseService
@@ -237,10 +233,6 @@ class HomeFeedSettingsViewModel: ObservableObject {
     func deletePreset(withId id: String) {
         preferences.deletePreset(withId: id)
         presetsDidChange()
-    }
-    
-    func getCurrentPresetName() -> String {
-        return selectedPreset?.name ?? "Default"
     }
     
     // MARK: - Combine Subscriptions

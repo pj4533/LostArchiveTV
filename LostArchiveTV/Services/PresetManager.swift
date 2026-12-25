@@ -98,16 +98,6 @@ class PresetManager: ObservableObject {
         return preset.savedIdentifiers
     }
     
-    /// Gets all identifiers from the currently selected preset as ArchiveIdentifiers
-    /// - Returns: Array of ArchiveIdentifiers from the selected preset, or empty array if no preset
-    func getArchiveIdentifiers() -> [ArchiveIdentifier] {
-        guard let preset = getSelectedPreset() else {
-            return []
-        }
-        
-        return preset.savedIdentifiers.map { $0.archiveIdentifier }
-    }
-    
     // MARK: - Identifier Management
     
     /// Adds an identifier to the currently selected preset
@@ -256,41 +246,5 @@ class PresetManager: ObservableObject {
         }
         
         return preset.savedIdentifiers
-    }
-    
-    /// Checks if an identifier exists in a specific preset
-    /// - Parameters:
-    ///   - identifier: The identifier string to check
-    ///   - presetId: The ID of the preset to check
-    /// - Returns: True if the identifier exists in the preset
-    func presetContains(identifier: String, inPresetWithId presetId: String) -> Bool {
-        let allPresets = preferences.getAllPresets()
-        guard let preset = allPresets.first(where: { $0.id == presetId }) else {
-            return false
-        }
-        
-        return preset.savedIdentifiers.contains(where: { $0.identifier == identifier })
-    }
-    
-    /// Gets presets that contain a specific identifier
-    /// - Parameter identifier: The identifier string to check
-    /// - Returns: Array of presets that contain the identifier
-    func getPresetsThatContain(identifier: String) -> [FeedPreset] {
-        let allPresets = preferences.getAllPresets()
-        return allPresets.filter { preset in
-            preset.savedIdentifiers.contains(where: { $0.identifier == identifier })
-        }
-    }
-    
-    // MARK: - Legacy Compatibility
-    
-    /// For backward compatibility during migration - refreshes the selected preset
-    /// This should only be called during migration or when we need to force consistency
-    func refreshSelectedPreset() {
-        if let selectedPreset = getSelectedPreset() {
-            preferences.updatePreset(selectedPreset)
-            currentPreset = selectedPreset
-            identifiers = loadIdentifiers()
-        }
     }
 }

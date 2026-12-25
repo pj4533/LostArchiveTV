@@ -58,7 +58,6 @@ class QueueFeedViewModel: BaseVideoViewModel {
         currentCollection = slot.descriptor.identifier.collection
         currentTitle = text.title ?? slot.identifier
         currentDescription = text.description
-        currentFilename = video?.mp4File.name
         totalFiles = video?.totalFiles ?? 0
     }
 

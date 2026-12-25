@@ -4,7 +4,6 @@ struct PlayerButtonPanel<Provider: VideoControlProvider>: View {
     @ObservedObject var provider: Provider
     var showSettingsButton: Bool = true
     var settingsAction: (() -> Void)? = nil
-    var backAction: (() -> Void)? = nil
     /// Pauses the video itself, if it can be trimmed.
     var trimAction: (() -> Void)
     let canTrim: Bool
@@ -81,13 +80,6 @@ struct PlayerButtonPanel<Provider: VideoControlProvider>: View {
                     action: trimAction,
                     disabled: !canTrim
                 )
-                
-                // Download button with progress indicator
-                // VideoDownloadButton(
-                //     downloadViewModel: provider.downloadViewModel,
-                //     provider: provider,
-                //     disabled: provider.currentIdentifier == nil
-                // )
                 
                 // Archive.org link button
                 ArchiveButton(identifier: identifier ?? provider.currentIdentifier)

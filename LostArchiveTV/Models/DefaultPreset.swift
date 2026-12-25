@@ -26,13 +26,4 @@ struct DefaultPreset {
     static func getPreset() -> FeedPreset {
         return defaultPreset
     }
-    
-    /// Add additional identifiers to the default preset by creating a new copy with updated identifiers
-    /// - Parameter identifiers: The identifiers to include in the default preset
-    /// - Returns: A new FeedPreset with the provided identifiers
-    static func withIdentifiers(_ identifiers: [UserSelectedIdentifier]) -> FeedPreset {
-        var preset = defaultPreset
-        preset.savedIdentifiers = defaultIdentifiers + identifiers
-        return preset
-    }
 }

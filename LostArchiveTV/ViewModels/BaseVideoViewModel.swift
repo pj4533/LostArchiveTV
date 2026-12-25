@@ -14,10 +14,9 @@ import Combine
 
 /// Base class for video view models that implements common functionality
 @MainActor
-class BaseVideoViewModel: ObservableObject, VideoDownloadable, VideoControlProvider {
+class BaseVideoViewModel: ObservableObject, VideoControlProvider {
     // MARK: - Common Services
     let playbackManager = VideoPlaybackManager()
-    let downloadViewModel = VideoDownloadViewModel()
     
     // MARK: - Published Properties
     @Published var errorMessage: String?
@@ -25,7 +24,6 @@ class BaseVideoViewModel: ObservableObject, VideoDownloadable, VideoControlProvi
     @Published var currentCollection: String?
     @Published var currentTitle: String?
     @Published var currentDescription: String?
-    @Published var currentFilename: String?
     @Published var videoDuration: Double = 0
     @Published var totalFiles: Int = 0
     
@@ -88,9 +86,6 @@ class BaseVideoViewModel: ObservableObject, VideoDownloadable, VideoControlProvi
     var isFavorite: Bool {
         false // Default implementation, to be overridden by subclasses
     }
-
-    // This property was removed as it's no longer needed with the preset system
-    // Identifiers can now be added to multiple presets
 
     func toggleFavorite() {
         // Default implementation does nothing, to be overridden by subclasses

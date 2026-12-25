@@ -24,10 +24,6 @@ actor ArchiveService {
         }
     }
 
-    deinit {
-        // We no longer close the database here since it's a shared instance
-    }
-
     private func loadCollections() throws {
         // Load collections once during initialization - they'll be cached in DatabaseService
         collections = try dbService.loadCollections()
