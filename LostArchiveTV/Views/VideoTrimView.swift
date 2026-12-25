@@ -89,7 +89,6 @@ struct VideoTrimView: View {
                         // Simple video player with ZStack for stable layout
                         ZStack {
                             VideoPlayer(player: viewModel.player)
-                                .aspectRatio(contentMode: .fit)
 
                             // Play button overlay with opacity change to prevent layout shifts
                             Button(action: {
@@ -110,6 +109,8 @@ struct VideoTrimView: View {
                             .opacity(viewModel.shouldShowPlayButton ? 1.0 : 0.0)
                             .animation(.easeInOut(duration: 0.2), value: viewModel.shouldShowPlayButton)
                         }
+                        // Before the empty space around it, which is scarce when the phone is on its side
+                        .layoutPriority(1)
                         
                         Spacer()
                         
