@@ -23,12 +23,14 @@ enum SlotReadiness {
         /// Playing without sound and without a promise that data keeps up: the picture may be frozen, see
         /// `streamedSeconds(ofSilent:)`.
         var isDoubtful = false
+        /// Opened, but it is not certain yet that there will be a picture.
+        var lacksPicture = false
         /// All loaded seconds, wherever they are. Growth means that data is still arriving.
         var totalLoaded = 0.0
     }
 
     static func isReady(_ snapshot: Snapshot) -> Bool {
-        guard snapshot.status == .readyToPlay else { return false }
+        guard snapshot.status == .readyToPlay, !snapshot.lacksPicture else { return false }
         return snapshot.isLikelyToKeepUp || snapshot.isBufferFull || isBuffered(snapshot)
     }
 
@@ -61,14 +63,23 @@ extension SlotReadiness {
 }
 
 extension SlotReadiness {
+    enum Picture { case shown, missing, doubtful, unknown }
+
     /// Whether an opened item can show a picture. AVPlayer reports no error when it cannot: the item becomes ready
-    /// and its clock runs, over a black screen. Nil while the tracks are unknown.
-    static func hasPicture(_ item: AVPlayerItem) -> Bool? {
-        guard item.status == .readyToPlay else { return nil }
+    /// and its clock runs, over a black screen.
+    ///
+    /// `isDecodable` alone is not proof. It is false for MPEG-4 Part 2, which many older items use and which plays
+    /// (`passenger_train_edit.mp4`). A video that plays has a picture size as well, though maybe a moment later, so
+    /// the answer is `doubtful` until that had time to appear.
+    static func picture(of item: AVPlayerItem, openFor seconds: Double) -> Picture {
+        guard item.status == .readyToPlay else { return .unknown }
         let tracks = item.tracks.compactMap(\.assetTrack)
-        guard !tracks.isEmpty else { return nil }
-        return tracks.contains { $0.mediaType == .video && $0.isDecodable }
+        guard !tracks.isEmpty else { return .unknown }
+        if item.presentationSize != .zero || tracks.contains(where: { $0.mediaType == .video && $0.isDecodable }) { return .shown }
+        return seconds < pictureDeadline ? .doubtful : .missing
     }
+
+    static let pictureDeadline = 2.0
 }
 
 extension SlotReadiness.Snapshot {

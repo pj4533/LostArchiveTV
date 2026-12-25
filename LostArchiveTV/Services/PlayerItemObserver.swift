@@ -27,8 +27,9 @@ final class PlayerItemObserver {
     private var start: Double
     private var isReading = false
     private var needsAnotherRead = false
-    /// The tracks do not change, so one look is enough.
-    private var hasPicture: Bool?
+    /// Once there is a picture, nobody has to look again.
+    private var hasPicture = false
+    private var openSince: Double?
     /// Snapshots from before the last jump of the playhead say nothing about where it is now.
     private var generation = 0
 
@@ -44,6 +45,7 @@ final class PlayerItemObserver {
             item.observe(\.status, options: [.initial, .new]) { _, _ in notify() },
             item.observe(\.isPlaybackLikelyToKeepUp, options: [.new]) { _, _ in notify() },
             item.observe(\.isPlaybackBufferFull, options: [.new]) { _, _ in notify() },
+            item.observe(\.presentationSize, options: [.new]) { _, _ in notify() },
             item.observe(\.loadedTimeRanges, options: [.new]) { _, _ in notify() },
         ]
         let center = NotificationCenter.default
@@ -83,15 +85,26 @@ final class PlayerItemObserver {
         }
         isReading = true
         needsAnotherRead = false
-        readQueue.async { [weak self, item, start, generation, known = hasPicture] in
-            let hasPicture = known ?? SlotReadiness.hasPicture(item)
-            let event: Event = item.status == .failed ? .failed(PlaybackFailure(item.error))
-                : hasPicture == false ? .failed(.noPicture) : .changed(SlotReadiness.Snapshot(item: item, start: start))
+        readQueue.async { [weak self, item, start, generation, hasPicture, openSince] in
+            let now = ProcessInfo.processInfo.systemUptime
+            let picture = hasPicture ? .shown : SlotReadiness.picture(of: item, openFor: now - (openSince ?? now))
+            let isOpen = item.status == .readyToPlay
+            let event: Event
+            if item.status == .failed {
+                event = .failed(PlaybackFailure(item.error))
+            } else if picture == .missing {
+                event = .failed(.noPicture)
+            } else {
+                var snapshot = SlotReadiness.Snapshot(item: item, start: start)
+                snapshot.lacksPicture = picture == .doubtful
+                event = .changed(snapshot)
+            }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, self.generation == generation else { return }
                     self.isReading = false
-                    self.hasPicture = hasPicture
+                    self.hasPicture = picture == .shown
+                    if isOpen, self.openSince == nil { self.openSince = now }
                     self.send(event)
                     if self.needsAnotherRead { self.report() }
                 }

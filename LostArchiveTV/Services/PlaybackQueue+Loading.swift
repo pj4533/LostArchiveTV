@@ -332,6 +332,7 @@ extension PlaybackQueue {
             let isFirstInRound = slot.failures.isEmpty
             if let source = slot.source { slot.failures[source.playURL] = failure }
             if failure == .noPicture {
+                Logger.videoPlayback.warning("No picture in \(slot.identifier)/\(slot.source?.file.name ?? "")")
                 // It is the file, wherever it comes from. Only another copy can be better.
                 for other in slot.sources where other.file.name == slot.source?.file.name { slot.failures[other.playURL] = failure }
                 useNextSource(slot)
