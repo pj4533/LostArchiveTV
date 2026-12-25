@@ -6,6 +6,7 @@
 //
 
 import AVFoundation
+import Combine
 import Foundation
 import Testing
 import UIKit
@@ -295,6 +296,39 @@ struct PlaybackQueueControlTests {
             #expect(queue.canAdvance)
             queue.endSession()
         }
+    }
+
+    /// The clock could tick between a video being ready and being shown. Then the first one gave its player up, as neighbours
+    /// do on cellular, and the loading screen stayed.
+    @Test
+    func firstVideo_isShown_evenWhenTheNeighboursAreToldToRestJustBefore() async throws {
+        // Arrange
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.dwellAfter = 0
+        let conditions = NetworkConditions(isConstrained: true)
+        let queue = makeQueue(countingSource(), Library(good: try await QueueTestClips.shared.clip(seconds: 30)), configuration,
+                              connectivity: AsyncStream { $0.yield(conditions) })
+        defer { queue.endSession() }
+        queue.networkDidChange(conditions)
+        queue.start()
+        await eventually("planned") { !queue.ahead.isEmpty }
+        var early = 0
+        // Runs after the change and before the update that shows the video
+        let observers = queue.ahead.map { slot in
+            slot.$state.filter { $0 == .ready }.sink { _ in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        if queue.current == nil { early += 1 }
+                        queue.restNeighbours()
+                    }
+                }
+            }
+        }
+
+        // Act and assert
+        await eventually("on screen", within: 5) { queue.isPlayingCurrent }
+        #expect(early > 0, "it was told so before anything was shown")
+        observers.forEach { $0.cancel() }
     }
 
     /// Data costs money on some networks, so fewer videos load in advance there.
