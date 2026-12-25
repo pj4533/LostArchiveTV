@@ -97,8 +97,9 @@ A paused player goes on downloading, up to about 33 MB for each asset. `preferre
 - A neighbour with more than 16 MB (`fullBytes`) rests: it gives its player up and is primed. On wifi, next and previous keep
   theirs until nobody has swiped or touched the video for 10 seconds (`settledAfter`).
 - While the user flicks, of the videos further away than next and previous none gets a new player. It would have half a second,
-  and take the connection and the memory from the primed stock. Those that have one keep it. The usual ones get theirs
-  2 seconds after the last flick.
+  and take the connection and the memory from the primed stock. Those that have one keep it, unless all
+  10 places are taken and a video waits for one: then videos far away that have loaded enough give theirs up (`freePlace()`).
+  The usual ones get theirs 2 seconds after the last flick.
 - Where data costs money, every neighbour rests once it is primed, and next and previous after the dwell. When a finger
   touches the video they get their players back at once, so they are about ready when it lets go. A feed that is not on screen
   does not wait for the dwell. What was still loading finishes its first seconds and rests too.
@@ -119,7 +120,8 @@ small copy has no player until the user comes near or touches the video.
 ### Memory
 
 - All videos of a queue may hold 165 MB together (`mostBytes`). What an asset holds is about what it has downloaded. The ones
-  with a player go first, then the nearest, beyond the two nearest of each side two in the direction of travel for each one on the other side. One that is dropped keeps its place, details and position. A quarter
+  with a player go first, then the nearest. Beyond the two nearest of each side, two in the direction of travel come before each
+  one on the other side. One that is dropped keeps its place, details and position. A quarter
   more is allowed before something is dropped, so that nothing is loaded and dropped in turns.
 - What a video is expected to take when it loads again is what its first seconds took (`knownBytes`), not what it grew to.
 - While a list plays, Home keeps one player, and the data of the next and previous videos only when it is little (`rest()`).
@@ -177,7 +179,8 @@ The login cookie goes only to archive.org hosts over HTTPS, see `ArchiveAddress`
 ## Checking it
 
 `SwipeMetrics` logs lines that start with `EVT` in the `metrics` category: `landed`, `playing`, `ready`, `slot_slow`,
-`slot_retry`, `slot_failed`, `slot_slimmed`, `slot_nudged`, `queue_rest`, `rival_start`, `rival_end` and others. `scripts/swipetest.py` drives the app in the simulator and summarises them:
+`slot_retry`, `slot_failed`, `slot_slimmed`, `slot_nudged`, `queue_rest`, `rows_rest`, `rival_start`, `rival_end` and
+others. `scripts/swipetest.py` drives the app in the simulator and summarises them:
 
 ```bash
 scripts/swipetest.py build
