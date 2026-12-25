@@ -120,7 +120,7 @@ actor QueueTestClips {
 /// Serves files over HTTP with byte ranges. The first path component picks the behaviour, so one server covers
 /// every case: `/ok/x.mp4`, `/status-503/x.mp4`, `/silent/x.mp4`, `/slow-2/x.mp4`, `/stop-20000/x.mp4`, `/noise/x.mp4`. `/cut-20000/x.mp4` stops only while `isCutOff` is true.
 /// `/paced-300000/x.mp4` sends that many bytes a second, and `/begins-10000-23000/x.mp4` does so for the first 23000 bytes of
-/// the file only.
+/// the file only. `/flaky-70000/x.mp4` is paced, and while `isCutOff` is true it hangs up and answers 503.
 final class TestVideoServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "TestVideoServer")
@@ -228,6 +228,11 @@ final class TestVideoServer: @unchecked Sendable {
             }
         case "paced":
             sendFile(lines, file, connection, pace: Pace(path: path, bytes: Int(number)))
+        case "flaky":
+            guard !cutOff else {
+                return send("HTTP/1.1 503 Status\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", Data(), connection)
+            }
+            sendFile(lines, file, connection, pace: Pace(path: path, bytes: Int(number), isFlaky: true))
         case "begins":
             sendFile(lines, file, connection, pace: Pace(path: path, bytes: Int(number), until: parts.count > 2 ? Int(parts[2]) ?? 0 : 0))
         case "stop":
@@ -272,9 +277,11 @@ final class TestVideoServer: @unchecked Sendable {
         let bytes: Int
         /// The place in the file from which everything comes at once.
         var until = Int.max
+        var isFlaky = false
     }
 
     private func trickle(_ file: Data, _ range: Range<Int>, _ pace: Pace, _ connection: NWConnection) {
+        if pace.isFlaky, cutOff { return connection.cancel() }
         let size = range.lowerBound >= pace.until ? range.count : max(1, pace.bytes / 20)
         let part = range.prefix(size), after = range.dropFirst(size)
         connection.send(content: file.subdata(in: part), isComplete: after.isEmpty, completion: .contentProcessed { error in

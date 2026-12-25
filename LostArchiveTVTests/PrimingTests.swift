@@ -95,6 +95,8 @@ struct PrimingTests {
         await eventually("stocked") { queue.readyAhead(3) && queue.ahead.prefix(12).allSatisfy(\.isSwipeReady) }
         server.isCutOff = true
         for _ in 0..<4 {
+            // Quick flicks give a player only to the next one, see `flicking_onlyTheNextVideoGetsAPlayer`
+            try await Task.sleep(for: .seconds(1.1))
             let entering = queue.ahead[3]
             #expect(entering.isPrimed && entering.player == nil)
             let primedAt = try #require(entering.primedTime)

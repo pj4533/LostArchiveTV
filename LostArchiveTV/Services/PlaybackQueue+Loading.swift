@@ -105,6 +105,7 @@ extension PlaybackQueue {
             if let primed = resolved.primed {
                 slot.holdsData = true
                 slot.heldBytes = primed.bytes
+                slot.knownBytes = primed.bytes
                 markPrimed(slot, at: primed.time)
                 slot.picture = primed.picture
             }
@@ -216,6 +217,7 @@ extension PlaybackQueue {
         player.isMuted = true
         slot.player = player
         slot.holdsData = true
+        slot.isSlim = false
         slot.startTime = (slot.isPrimed ? slot.primedTime : nil) ?? slot.resumeTime ?? (slot.startsOver ? 0 : video.startPosition)
         slot.observer = PlayerItemObserver(item: item, start: slot.startTime, handler: handler(for: slot, item))
         if slot.picture == nil { slot.observer?.onPicture = pictureHandler(for: slot) }
@@ -315,7 +317,10 @@ extension PlaybackQueue {
                                            "mb": String(format: "%.1f", Double(slot.heldBytes) / 1_000_000),
                                            "why": snapshot.summary,
                                            "host": slot.source?.playURL.host ?? ""])
-        if slot.heldBytes > 0 { typicalBytes = (typicalBytes * 7 + slot.heldBytes) / 8 }
+        if slot.heldBytes > 0 {
+            typicalBytes = (typicalBytes * 7 + slot.heldBytes) / 8
+            slot.knownBytes = slot.heldBytes
+        }
         park(slot)
         markPrimed(slot, at: snapshot.time)
         loadSucceeded(slot)
@@ -540,7 +545,16 @@ extension PlaybackQueue {
         if player.timeControlStatus == .waitingToPlayAtSpecifiedRate || isFrozen {
             let since = slot.stalledSince ?? now
             slot.stalledSince = since
-            if now - max(since, slot.lastProgress) > configuration.stallDeadline { playbackFailed(slot, .timedOut) }
+            let quiet = now - max(since, slot.lastProgress)
+            if quiet > configuration.stallDeadline {
+                playbackFailed(slot, .timedOut)
+            } else if quiet > configuration.nudgesAfter, wantsPlayback, now - slot.nudgedAt > configuration.nudgesAfter {
+                // After an error of the server the player can wait for ever without asking again. This makes it ask, and costs
+                // nothing when the server is only slow. `play()` does not help.
+                slot.nudgedAt = now
+                SwipeMetrics.event("slot_nudged", ["feed": configuration.feedName, "id": slot.identifier, "host": slot.source?.playURL.host ?? ""])
+                player.playImmediately(atRate: max(player.rate, 1))
+            }
         } else {
             slot.stalledSince = nil
             // The source has proven itself

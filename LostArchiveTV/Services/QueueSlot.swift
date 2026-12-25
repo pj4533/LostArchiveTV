@@ -94,14 +94,22 @@ final class QueueSlot: ObservableObject, Identifiable {
     var lastProgress = 0.0
     var totalLoaded = 0.0
     var stalledSince: Double?
+    /// When the player was last told to go on.
+    var nudgedAt = 0.0
     /// Since when enough is loaded, but no picture came out of it.
     var pictureDue: Double?
     /// The video's asset may hold downloaded data, which outlives the player.
     var holdsData = false
     /// How much, about.
     var heldBytes: Int64 = 0
-    /// How much it held when it was let go, for the decision whether it fits in again.
+    /// How much its first seconds took, for the decision whether it fits in again. Not what it grew to while it had a player:
+    /// that made a video that was watched look five times as large as it would be when it loads again.
     var knownBytes: Int64?
+    /// A small copy took the place of what it had downloaded, see `PlaybackQueue+Slimming`. It needs no player until the user
+    /// is near.
+    var isSlim = false
+    /// The last attempt at that.
+    var slimmedAt: Double?
     /// When the player began to decode the first pictures.
     var prerollStarted: Double?
     /// What had arrived when progress was last noticed.
@@ -137,7 +145,6 @@ final class QueueSlot: ObservableObject, Identifiable {
     /// Lets go of the downloaded data, which only a new asset can do.
     func releaseData() {
         guard holdsData, player == nil, let source else { return }
-        if isPrimed, heldBytes > 0 { knownBytes = heldBytes }
         let old = video?.asset
         video = video?.playing(from: source)
         // Freeing megabytes takes milliseconds, and this follows a landing
@@ -151,13 +158,15 @@ final class QueueSlot: ObservableObject, Identifiable {
         return file == other.video?.mp4File.name
     }
 
-    /// Uses what another slot has loaded of the same video, from the place where that one is.
+    /// Uses what another slot has loaded of the same video, from the place where that one is. Not when the user left this one
+    /// somewhere else: then it still has to load its own seconds, but the index is there.
     func share(_ other: QueueSlot, from time: Double) {
         guard let source = other.source, let asset = other.video?.asset else { return }
         video = video?.playing(from: source, asset: asset)
         self.source = source
         holdsData = true
         heldBytes = other.heldBytes
+        if let resumeTime, abs(resumeTime - time) > 1 { return }
         primedTime = time
         picture = other.isPrimed ? other.picture : nil
         isPrimed = true
@@ -166,6 +175,7 @@ final class QueueSlot: ObservableObject, Identifiable {
     /// The video has a new asset, or will get one.
     func forgetData() {
         holdsData = false
+        isSlim = false
         heldBytes = 0
         primedTime = nil
         if picture != nil { picture = nil }

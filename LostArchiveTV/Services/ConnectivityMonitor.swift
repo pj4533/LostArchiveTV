@@ -28,11 +28,11 @@ struct NetworkConditions: Equatable, Sendable {
         return maximum
     }
 
-    /// Seconds without a swipe after which the next and previous videos stop downloading. Never on wifi: each stops by
-    /// itself at about 33 MB, and one with a player starts a little faster than one that has to get it back.
-    func dwell(_ usual: Double) -> Double {
+    /// Seconds without a swipe after which the next and previous videos stop downloading. Later on wifi, where only the memory
+    /// counts, because one with a player starts a little faster than one that has to get it back.
+    func dwell(_ usual: Double, onWifi: Double = .infinity) -> Double {
         if isConstrained { return 0 }
-        return isExpensive ? usual : .infinity
+        return isExpensive ? usual : onWifi
     }
 
     /// How many videos may load at the same time.

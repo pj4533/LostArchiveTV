@@ -77,6 +77,13 @@ final class PlaybackQueue: ObservableObject {
         /// Where data costs money, the next and previous videos do so after this many seconds without a swipe, until a
         /// finger touches the video.
         var dwellAfter = 2.0
+        /// The same on wifi, for those that hold more than `fullBytes`.
+        var settledAfter = 10.0
+        /// A video that holds more than `fullBytes` is replaced by a small copy when nobody has swiped or touched the video for
+        /// this long. The next and previous ones wait for `settledAfter`.
+        var slimsAfter = 3.0
+        /// A video on screen that waits for data without getting any asks for it again after this many seconds.
+        var nudgesAfter = 2.0
         /// The app asks itself for less, as after a memory warning, when it uses more than this or when no more than that is
         /// left. In MB.
         var footprintLimit = 600
@@ -219,6 +226,12 @@ final class PlaybackQueue: ObservableObject {
     var failureStreak = 0
     var planHold: Double?
     var isUpdateScheduled = false
+    /// The video that is being replaced by a small copy. One at a time.
+    var slimming: SlimCopy?
+    /// Another feed plays, see `rest()`.
+    private(set) var isResting = false
+    private(set) var pausedAt: Double?
+    private var wasFlicking = false
 
     private var ticker: Task<Void, Never>?
     private var networkTask: Task<Void, Never>?
@@ -296,6 +309,7 @@ final class PlaybackQueue: ObservableObject {
     /// Stops everything and releases every player. `start` begins again.
     func endSession() {
         isRunning = false
+        stopSlimming()
         ticker?.cancel()
         ticker = nil
         allSlots.forEach(discard)
@@ -461,8 +475,13 @@ final class PlaybackQueue: ObservableObject {
         if paused, reason == .trim { current?.observer?.handOver() }
         guard isPaused != wasPaused else { return }
         if isPaused {
+            pausedAt = now
             current?.player?.pause()
         } else {
+            pausedAt = nil
+            isResting = false
+            // The user is back, so the neighbours get their players
+            lastActivity = now
             shiftDeadlines(by: .infinity)
             playCurrentIfPossible()
             update()
@@ -540,21 +559,30 @@ final class PlaybackQueue: ObservableObject {
     }
 
     /// Makes room for another feed that plays now: its players and its stock need the decoders and the memory. Only the
-    /// current video keeps its player, and the next and previous ones their data. The rest loads again when this feed goes on.
+    /// current video keeps its player, until a small copy takes its place, and the next and previous ones their data.
+    /// The rest loads again when this feed goes on.
     func rest() {
+        isResting = true
+        stopSlimming()
+        let before = heldBytes
         for slot in allSlots where slot !== current {
             if slot.player != nil || slot.state == .resolving { park(slot) }
             // After a while on screen each of them holds up to 33 MB, which the other feed needs
             if slot !== next && slot !== previous || slot.heldBytes > configuration.fullBytes / 2 { slot.releaseData() }
         }
+        SwipeMetrics.event("queue_rest", ["feed": configuration.feedName, "before": "\(before / 1_000_000)", "held": "\(heldBytes / 1_000_000)",
+                                          "current": "\((current?.heldBytes ?? 0) / 1_000_000)", "mem": "\(MemoryGauge.footprintMB)"])
         publish()
     }
 
-    /// The other feed is gone. The next and previous videos load again, although this feed may still be hidden, so that they
-    /// are there when the user comes back.
+    /// The other feed is gone. The current, next and previous videos load again, although this feed may still be hidden, so
+    /// that they are there when the user comes back.
     func prepareReturn() {
+        isResting = false
+        lastActivity = now
         guard isRunning, pauseReasons == [.hidden], network.isGenerous, memory == .normal, shortageBegan == nil else { return }
-        for slot in [next, previous].compactMap({ $0 }) where slot.video != nil && !slot.holdsData && slot.state == .idle {
+        // A small copy of the current one has no player yet
+        for slot in [current, next, previous].compactMap({ $0 }) where slot.video != nil && slot.state == .idle && (!slot.holdsData || slot === current) {
             startLoading(slot)
         }
     }
@@ -597,7 +625,20 @@ final class PlaybackQueue: ObservableObject {
         Logger.caching.warning("Memory warning: keeping fewer videos loaded")
         memoryWarnedAt = now
         updateMemory()
+        stopSlimming()
         update()
+        // Loading stops while the queue is paused, and with it what decides who has to go. The screen that paused it, such as
+        // the trim screen, needs the memory all the more.
+        if isPaused { shed() }
+    }
+
+    /// Lets go of everything that nobody needs while the queue is paused. All of it loads again.
+    private func shed() {
+        for slot in behind + ahead {
+            if slot.player != nil || slot.state == .resolving { park(slot) }
+            if slot !== ahead.first && slot !== behind.last { slot.releaseData() }
+        }
+        publish()
     }
 
     /// Other apps cause warnings too, so the limits end when it stays quiet. In two steps, so that the same shortage
@@ -645,7 +686,16 @@ final class PlaybackQueue: ObservableObject {
         let gap = now - lastTick - configuration.tick
         lastTick = now
         if gap > 1 { shiftDeadlines(by: gap) }
-        guard isRunning, !isPaused else { return }
+        guard isRunning else { return }
+        checkMemory()
+        if memory != .normal {
+            let before = memory
+            updateMemory()
+            if memory != before { update() }
+        }
+        restNeighbours()
+        slim()
+        guard !isPaused else { return }
         // Without a network nobody is late. Only a video that stops on screen gives way to the offline message.
         if !network.isSatisfied { shiftDeadlines(by: gap + configuration.tick, exceptCurrent: true) }
         checkDeadlines()
@@ -655,14 +705,10 @@ final class PlaybackQueue: ObservableObject {
             reconnect(idleFor: 1, startedBefore: changed)
             update()
         }
-        checkMemory()
         setForwardBuffers()
-        restNeighbours()
-        if memory != .normal {
-            let before = memory
-            updateMemory()
-            if memory != before { update() }
-        }
+        // The neighbours beyond next and previous get their players again
+        if wasFlicking, !isFlicking { update() }
+        wasFlicking = isFlicking
         if let shortageBegan, now - shortageBegan > configuration.shortageQuiet {
             self.shortageBegan = nil
             update()

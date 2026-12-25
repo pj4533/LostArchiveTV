@@ -22,6 +22,7 @@ The rules it follows:
 | `VideoResolver` | From identifier to playable video: file choice, addresses, start position |
 | `SlotReadiness` | The one rule for "ready" |
 | `PlayerItemObserver` | Watches one player item, and looks for its first picture |
+| `PlaybackQueue+Slimming`, `SlimCopy` | Small copies in place of videos that hold a lot |
 | `ServerRecord` | Which servers were faster lately |
 | `PlaybackQueue+Race`, `RivalLoad` | A second source for a load that is late |
 | `RowPreparer`, `AssetPrimer` | Look up and prime the videos of the list rows on screen, before one is tapped |
@@ -72,7 +73,7 @@ need special care.
 | Loaded on the other side | 2 | 2 | 2 |
 | Primed up to this place, direction of travel / other side | 12 (16 while flicking) / 8 | 4 / 4 | none |
 | Loads at a time | 5 | 2 | 1 |
-| Next and previous give their players up | never | 2 seconds after the last swipe or touch | once they are ready |
+| Next and previous give their players up | 10 seconds after the last swipe or touch, when they hold more than 16 MB | 2 seconds after the last swipe or touch | once they are ready |
 | List rows primed | 8, 3 at a time | none | none |
 
 - A load takes 2 to 6 seconds and a quick swipe half a second, so quick flicks live on the primed stock. Priming begins when
@@ -93,18 +94,39 @@ A paused player goes on downloading, up to about 33 MB for each asset. `preferre
 
 - There are never more than 10 players (`mostPlayers`), because each may take a decoder. Neighbours go first, and loads
   further away wait.
-- A neighbour with more than 16 MB (`fullBytes`) rests: it gives its player up and is primed. On wifi, next and previous are
-  excepted. They hold little compared with everything else, and are the first a swipe needs.
+- A neighbour with more than 16 MB (`fullBytes`) rests: it gives its player up and is primed. On wifi, next and previous keep
+  theirs until nobody has swiped or touched the video for 10 seconds (`settledAfter`).
+- While the user flicks, of the videos further away than next and previous none gets a new player. It would have half a second,
+  and take the connection and the memory from the primed stock. Those that have one keep it. The usual ones get theirs
+  2 seconds after the last flick.
 - Where data costs money, every neighbour rests once it is primed, and next and previous after the dwell. When a finger
-  touches the video they get their players back at once, so they are about ready when it lets go.
+  touches the video they get their players back at once, so they are about ready when it lets go. A feed that is not on screen
+  does not wait for the dwell. What was still loading finishes its first seconds and rests too.
+- No neighbour rests while the video on screen cannot be played. In Home only a ready video takes its place.
+
+### Small copies
+
+An asset never forgets what it has downloaded. A video that was watched for half a minute holds 30 MB, and coming back to it
+takes about 5. Such videos used to fill the memory, and the primed stock was dropped, then loaded again 3 seconds before a flick
+needed it.
+
+So a watched video with more than 16 MB is loaded once more, from the place where the user left it, and the new asset takes
+the place of the old one (`slim()`, `EVT slot_slimmed`). The old one stays until then, so the video is ready all the time. This
+costs about 5 MB of data, happens only on wifi, one video at a time, when nobody has swiped or touched for 3 seconds
+and little else is loading. Next and previous wait for the 10 seconds. A video whose index alone is large is left as it is. A
+small copy has no player until the user comes near or touches the video.
 
 ### Memory
 
 - All videos of a queue may hold 165 MB together (`mostBytes`). What an asset holds is about what it has downloaded. The ones
   with a player go first, then the nearest. One that is dropped keeps its place, details and position. A quarter
   more is allowed before something is dropped, so that nothing is loaded and dropped in turns.
+- What a video is expected to take when it loads again is what its first seconds took (`knownBytes`), not what it grew to.
 - While a list plays, Home keeps one player, and the data of the next and previous videos only when it is little (`rest()`).
-  Those two load again as soon as the list's player closes (`prepareReturn()`), the others when Home is back on screen.
+  After a few seconds a small copy takes the place of the current video too, and then there is no player left.
+  These three are loaded again as soon as the list's player closes (`prepareReturn()`), the others when Home is back on screen.
+- Both kinds of memory limits also count while the queue is paused, for example behind the trim screen. Then only the current
+  video keeps its player, and next and previous their data.
 - The app acts as after a memory warning when it uses more than 600 MB, or when less than 300 MB are left for it.
 - After a memory warning only the nearest videos stay loaded. The usual number of players comes back after a quiet
   minute, and the data of videos without a player after another one.
@@ -121,6 +143,10 @@ servers that was faster in the last minutes, then from the other. A load that ta
 seconds, gets a rival from the other server. The first that can play is used. [clip_types.md](clip_types.md) has the numbers
 and limits. The permanent `archive.org/download/` address is the last one for each file, because its redirects are slow,
 and the only one that is ever stored (favorites).
+
+List rows are primed with limits of their own (`AssetPrimer.Patience`): loading ends after 8 seconds without data, after 3
+seconds with everything but a picture, when the row leaves the screen, and when the network becomes a metered one. A slow row
+goes on without keeping others waiting. One that was cut short, for example by a player that opened, is finished later.
 
 A server that hangs is left for the other one at once. In other cases the queue first looks the item up again. When every
 source has failed, it waits and starts another round, from the beginning of the video if it never showed a picture. Position
@@ -151,7 +177,7 @@ The login cookie goes only to archive.org hosts over HTTPS, see `ArchiveAddress`
 ## Checking it
 
 `SwipeMetrics` logs lines that start with `EVT` in the `metrics` category: `landed`, `playing`, `ready`, `slot_slow`,
-`slot_retry`, `slot_failed`, `rival_start`, `rival_end` and others. `scripts/swipetest.py` drives the app in the simulator and summarises them:
+`slot_retry`, `slot_failed`, `slot_slimmed`, `slot_nudged`, `queue_rest`, `rival_start`, `rival_end` and others. `scripts/swipetest.py` drives the app in the simulator and summarises them:
 
 ```bash
 scripts/swipetest.py build
@@ -160,6 +186,6 @@ scripts/swipetest.py run --feed home --plan "n*30 p*10" --mode pace --every 2
 
 `--network cellular` and `--network low` make a Debug build believe that it is on such a network.
 
-The unit tests are in `PlaybackQueue*Tests`, `PrimingTests`, `ClipTypeTests`, `ServerRaceTests`, `RecoveryTests`, `HomeFeedTests`, `ListFeedTests` and
+The unit tests are in `PlaybackQueue*Tests`, `PrimingTests`, `SlimmingTests`, `ClipTypeTests`, `ServerRaceTests`, `RecoveryTests`, `HomeFeedTests`, `ListFeedTests` and
 `RowPreparerTests`. They use real
 players and a small local server that can be slow, silent or cut off.

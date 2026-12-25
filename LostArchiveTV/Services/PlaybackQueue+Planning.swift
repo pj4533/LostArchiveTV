@@ -207,7 +207,7 @@ extension PlaybackQueue {
         guard flickHold == nil else { return }
         let neighbours = interleave(leading.load, following.load)
         // A current video that has trouble loading gets most of the connection. On a metered one it always does.
-        let isWaiting = current?.state == .buffering && (current?.isSlow == true || !network.isGenerous)
+        let isWaiting = current?.state == .buffering && (current?.isSlow == true || !network.isGenerous) || current?.stalledSince != nil
         let limit = isWaiting ? 1 : network.parallel(maximum: configuration.parallelLoads)
         makePlace(for: neighbours, from: stock)
         for slot in neighbours where !rests(slot) && !isLoadingElsewhere(slot, neighbours) {
@@ -222,7 +222,7 @@ extension PlaybackQueue {
         }
     }
 
-    private var isFlicking: Bool { now - lastMove < 2 && lastInterval < 1 }
+    var isFlicking: Bool { now - lastMove < 2 && lastInterval < 1 }
 
     /// At launch the first video that is ready is shown, so all that are looked up take part, up to this many. Waiting for the
     /// lookups of the first three cost up to a second.
@@ -283,7 +283,7 @@ extension PlaybackQueue {
     }
 
     /// All players, also those of second attempts from another server.
-    var playerCount: Int { allSlots.reduce(0) { $0 + ($1.player == nil ? 0 : 1) + ($1.rival == nil ? 0 : 1) } }
+    var playerCount: Int { allSlots.reduce(0) { $0 + ($1.player == nil ? 0 : 1) + ($1.rival == nil ? 0 : 1) } + (slimming == nil ? 0 : 1) }
 
     /// Neighbours that are primed get their players at once. Loads further away wait for that, the furthest first. They go on
     /// later from what they have.
@@ -294,28 +294,36 @@ extension PlaybackQueue {
         stock.filter { $0.player != nil }.suffix(surplus).forEach(park)
     }
 
-    /// Nobody has swiped or touched the video for a while.
-    private var isDwelling: Bool { !isInteracting && now - lastActivity >= network.dwell(configuration.dwellAfter) }
+    /// Nobody has swiped or touched the video for a while. Where data costs money, it is enough that the feed is not on screen.
+    var isDwelling: Bool {
+        !isInteracting && (isPaused && !network.isGenerous || now - lastActivity >= network.dwell(configuration.dwellAfter, onWifi: configuration.settledAfter))
+    }
 
     /// Whether a neighbour has loaded enough and does without a player for now. It would download for minutes, up to 33 MB.
     /// Its picture stays, and a touch brings the players of the next and previous videos back.
     func rests(_ slot: QueueSlot) -> Bool {
-        guard slot.isPrimed || slot.isReady, slot !== current else { return false }
-        let isEnough = !network.isGenerous || slot.heldBytes > configuration.fullBytes
+        // In Home, only a ready one takes the place of a video that cannot be played
+        guard slot.isPrimed || slot.isReady, slot !== current, let current, !current.isUnavailable else { return false }
+        let isEnough = !network.isGenerous || slot.isSlim || slot.heldBytes > configuration.fullBytes
         if slot === ahead.first || slot === behind.last { return isEnough && isDwelling }
-        // Within a second it can be next and gone again
-        return isEnough && !isFlicking
+        // While the user flicks, a new player would have half a second for its download. It takes the connection from the stock,
+        // and the memory: a video that passed held twice what its first seconds take. Within a second it can be next, so one
+        // that has a player keeps it.
+        return isFlicking ? slot.player == nil : isEnough
     }
 
     /// Takes the players away from the neighbours that have loaded enough.
     func restNeighbours() {
-        guard !isInteracting else { return }
+        // Not while the pages move
+        guard !isInteracting, isPaused || now - lastMove > 0.3 else { return }
         var isChanged = false
         for slot in behind + ahead where slot.isReady && slot.player != nil && rests(slot) {
             guard let reading = slot.lastReading, SlotReadiness.isEnoughToPrime(reading) else { continue }
             if slot.isVisited, slot.picture == nil, !slot.isPictured {
                 // One tick is enough for that
                 slot.isPictured = true
+                // The one of a primed video had nobody to tell, because the first picture was there already
+                slot.observer?.onPicture = pictureHandler(for: slot)
                 slot.observer?.takePicture()
                 continue
             }
@@ -349,6 +357,7 @@ extension PlaybackQueue {
 
     /// The same video is on its way for a nearer slot.
     private func isLoadingElsewhere(_ slot: QueueSlot, _ neighbours: [QueueSlot]) -> Bool {
+        // One with a place of its own has to load that for itself
         guard !slot.holdsData, slot !== ahead.first, slot !== behind.last else { return false }
         return neighbours.contains { $0 !== slot && $0.state == .buffering && !$0.isSlow && $0.isSameVideo(as: slot) }
     }
@@ -382,17 +391,29 @@ extension PlaybackQueue {
         for slot in stock where !slot.isPrimed {
             defer { nearer.append(slot) }
             if slot.state == .idle, slot.video != nil {
-                guard active < limit, total < most, players < configuration.mostPlayers,
-                      !nearer.contains(where: { $0.isSameVideo(as: slot) }) else { continue }
+                guard active < limit, total < most, players < configuration.mostPlayers || freePlace(),
+                      slot.holdsData || !nearer.contains(where: { $0.isSameVideo(as: slot) }) else { continue }
                 startLoading(slot)
                 active += 1
                 total += 1
-                players += 1
+                players = playerCount
             } else if slot.state == .idle || slot.state == .waiting, lookups < configuration.parallelLookups {
                 startLoading(slot, mayCreatePlayer: false)
                 lookups += slot.state == .resolving ? 1 : 0
             }
         }
+    }
+
+    /// While the user flicks and servers are slow, every place counts. The videos beyond next and previous have loaded what they
+    /// need, so their players go before a load has to wait: first on the side the user comes from, the furthest first.
+    private func freePlace() -> Bool {
+        guard isFlicking else { return false }
+        let passed = direction == .forward ? Array(behind) : ahead.reversed(), upcoming = direction == .forward ? ahead.reversed() : Array(behind)
+        guard let slot = (passed.dropLast() + upcoming.dropLast()).first(where: {
+            $0.isReady && $0.player != nil && $0.lastReading.map(SlotReadiness.isEnoughToPrime) == true
+        }) else { return false }
+        park(slot)
+        return true
     }
 
     /// - Parameter slots: one side of the queue, nearest first.
