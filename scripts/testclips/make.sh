@@ -120,6 +120,7 @@ carriedsound none.mp4 8000 -an
 # The same sound twice as long as the picture, half as long, and without the edit list that says where it begins
 ff -f lavfi -i "$flash" -f lavfi -i "$(tone 16000),apad=whole_dur=16" "${h264[@]}" -c:a aac -b:a 16k -flags:a +bitexact "${index[@]}" carried-long-sound.mp4
 ff -f lavfi -i "$flash,tpad=stop_mode=clone:stop_duration=12" -f lavfi -i "$(tone 16000)" "${h264[@]}" -c:a aac -b:a 16k -flags:a +bitexact "${index[@]}" carried-short-sound.mp4
+ff -f lavfi -i "$flash,tpad=stop_mode=clone:stop_duration=12" -f lavfi -i "$(tone 32000)" "${h264[@]}" -c:a ac3 -b:a 32k -flags:a +bitexact "${index[@]}" carried-short-ac3.mp4
 ff -f lavfi -i "$flash" -f lavfi -i "$(tone 16000)" "${h264[@]}" -bf 0 -c:a aac -b:a 16k -flags:a +bitexact -use_editlist 0 "${index[@]}" carried-no-edit.mp4
 carriedpicture hevc.mp4 -c:v libx265 -x265-params log-level=error:pools=1:frame-threads=1 -crf 36 -g 20 -tag:v hvc1
 carriedpicture mpeg4.mp4 -c:v mpeg4 -q:v 10 -g 20

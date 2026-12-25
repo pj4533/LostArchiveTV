@@ -86,6 +86,8 @@ extension QueueSuites {
 
         @Test(arguments: [
             "unknown-sound.mp4", "mov-cinepak.mov", "mov-tiff.mov", "mpeg4-asp.mp4", "prores.mov", "carried-mp2.mp4", "carried-flac.mp4",
+            // Its silence is not known, and without any AVPlayer would stop where the sound ends
+            "carried-short-ac3.mp4",
         ])
         func otherKind_isRefused(name: String) async throws {
             let (session, web) = try await IndexedSession.serving(name)

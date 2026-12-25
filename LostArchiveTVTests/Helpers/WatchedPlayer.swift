@@ -22,12 +22,13 @@ final class WatchedPlayer {
     private var finder: Any?
     private var observer: NSObjectProtocol?
 
-    init(_ asset: AVURLAsset) throws {
+    /// - Parameter isHeard: whether to listen. It takes a tap, with which AVPlayer behaves a little differently.
+    init(_ asset: AVURLAsset, isHeard: Bool = true) throws {
         item = AVPlayerItem(asset: asset)
         flashFinder = FlashFinder(item)
         StoredFilmPlayback.configure(item)
         player.volume = 0
-        if #available(iOS 27.0, macOS 27.0, *) {
+        if isHeard, #available(iOS 27.0, macOS 27.0, *) {
             meter = try SoundMeter(item)
             // Works for films in fragments only
             if asset.url.pathExtension == "m3u8" { finder = ToneFinder(item) }

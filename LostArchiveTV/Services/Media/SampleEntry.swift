@@ -19,6 +19,8 @@ struct SampleEntry: Equatable, Sendable {
     let box: Data
     /// Something has to be learned from the first sample, see `completed(from:)`.
     let isIncomplete: Bool
+    /// How AAC says which channels it has. Only for that.
+    let aacChannels: Int?
 
     private static let relabelled = ["hev1": "hvc1", "avc3": "avc1"]
     private static let pictureHeader = 86, soundHeader = 36
@@ -43,7 +45,8 @@ struct SampleEntry: Equatable, Sendable {
         }
     }
 
-    private init(format: String, box: Data, isIncomplete: Bool = false) {
+    private init(format: String, box: Data, isIncomplete: Bool = false, aacChannels: Int? = nil) {
+        self.aacChannels = aacChannels
         self.format = format
         self.box = box
         self.isIncomplete = isIncomplete
@@ -98,22 +101,23 @@ struct SampleEntry: Equatable, Sendable {
             parts = try children(of: MP4Bytes(wave.data), from: 8) + parts.filter { $0.type != "wave" }
             isWrapped = true
         }
-        var format = tag
+        var format = tag, channels: Int?
         if tag == "mp4a" {
             guard let config = parts.first(where: { $0.type == "esds" }) else { throw MP4Error.damaged("mp4a without a configuration") }
             let stream = try ElementaryStream(config.body)
             if [0x69, 0x6B].contains(stream.object) {
                 return SampleEntry(format: ".mp3", box: MP4Build.box(".mp3", try plainHeader(entry, version)), isIncomplete: true)
             }
+            channels = stream.channels
             format += ".\(hex(stream.object))" + (stream.audioType.map { ".\($0)" } ?? "")
         }
-        guard version > 0 || isWrapped else { return SampleEntry(format: format, box: entry.data) }
+        guard version > 0 || isWrapped else { return SampleEntry(format: format, box: entry.data, aacChannels: channels) }
         guard let config = parts.first(where: { ["esds", "dac3", "dec3", "alac", "dOps"].contains($0.type) }) else {
             // Nothing to be known about it, as with MP3
             guard tag == ".mp3" else { return SampleEntry(format: format, box: entry.data) }
             return SampleEntry(format: format, box: MP4Build.box(tag, try plainHeader(entry, version)))
         }
-        return SampleEntry(format: format, box: MP4Build.box(tag, try plainHeader(entry, version) + config.data))
+        return SampleEntry(format: format, box: MP4Build.box(tag, try plainHeader(entry, version) + config.data), aacChannels: channels)
     }
 
     /// The fields of an ordinary sound entry, from those of a QuickTime one.
@@ -157,6 +161,8 @@ struct ElementaryStream: Equatable {
     let object: Int
     /// The kind of AAC, for example 2 for the ordinary one.
     let audioType: Int?
+    /// The number of its arrangement of channels, which up to 6 is how many there are. 0 when it is described elsewhere.
+    let channels: Int?
     /// The profile of MPEG-4 Part 2: 0 for the simple one, 15 for the advanced simple one, which AVPlayer does not know.
     let pictureProfile: Int?
 
@@ -178,7 +184,7 @@ struct ElementaryStream: Equatable {
         object = try body.u8(place)
         place += 13
         guard object == 0x40 || object == 0x20 else {
-            (audioType, pictureProfile) = (nil, nil)
+            (audioType, channels, pictureProfile) = (nil, nil, nil)
             return
         }
         // Without the decoder's configuration neither can be played
@@ -186,10 +192,12 @@ struct ElementaryStream: Equatable {
         if object == 0x20 {
             let start = try body.part(place..<body.count).range(of: Data([0, 0, 1, 0xB0]))?.upperBound
             pictureProfile = try start.map { try body.u8(place + $0) >> 4 }
-            audioType = nil
+            (audioType, channels) = (nil, nil)
         } else {
             let first = try body.u16(place), type = first >> 11
             audioType = type == 31 ? 32 + (first >> 5 & 63) : type
+            // The rate comes between them, as a number of four bits. 15 means that it is written out.
+            channels = type < 31 && first >> 7 & 15 != 15 ? first >> 3 & 15 : nil
             pictureProfile = nil
         }
     }
