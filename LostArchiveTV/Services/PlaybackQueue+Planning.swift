@@ -189,9 +189,9 @@ extension PlaybackQueue {
         let upcoming = isForward ? ahead : behind.reversed(), passed = isForward ? behind.reversed() : ahead
         let depth = primeDepth
         shareData()
-        let wanted = shortageBegan != nil ? [] : interleave(stockWindow(upcoming, depth.travel), stockWindow(passed, depth.other))
+        let wanted = shortageBegan != nil ? [] : interleave(stockWindow(upcoming, depth.travel), stockWindow(passed, depth.other), isEven: false)
             .filter { !liveIDs.contains($0.id) }
-        let (stock, keptData) = affordable(wanted, others: interleave(upcoming, passed))
+        let (stock, keptData) = affordable(wanted, others: interleave(upcoming, passed, isEven: false))
 
         let lookups = upcoming.prefix(max(leading.load.count, depth.travel) + configuration.extraResolved)
         let lookedUp = Set((lookups + stock).map(\.id))
@@ -391,7 +391,7 @@ extension PlaybackQueue {
         for slot in stock where !slot.isPrimed {
             defer { nearer.append(slot) }
             if slot.state == .idle, slot.video != nil {
-                guard active < limit, total < most, players < configuration.mostPlayers || freePlace(),
+                guard active < limit, total < most, players < configuration.mostPlayers || (total > active && freePlace()),
                       slot.holdsData || !nearer.contains(where: { $0.isSameVideo(as: slot) }) else { continue }
                 startLoading(slot)
                 active += 1
@@ -435,9 +435,16 @@ extension PlaybackQueue {
         return (playable.filter { load.contains($0.id) }, Array(kept.dropFirst(count)))
     }
 
-    private func interleave(_ first: [QueueSlot], _ second: [QueueSlot]) -> [QueueSlot] {
-        (0..<max(first.count, second.count)).flatMap { index in
-            [first, second].compactMap { $0.indices.contains(index) ? $0[index] : nil }
+    /// - Parameter isEven: false when the first side gets two for each one of the other, beyond the nearest two of both. The memory for
+    ///   the stock does not reach for all. After a turn the videos on the other side are still there, and the ones ahead run out sooner.
+    private func interleave(_ first: [QueueSlot], _ second: [QueueSlot], isEven: Bool = true) -> [QueueSlot] {
+        var first = first[...], second = second[...], result: [QueueSlot] = []
+        while !first.isEmpty || !second.isEmpty {
+            let share = isEven || result.count < 4 ? 1 : 2
+            result += first.prefix(share) + second.prefix(1)
+            first = first.dropFirst(share)
+            second = second.dropFirst()
         }
+        return result
     }
 }

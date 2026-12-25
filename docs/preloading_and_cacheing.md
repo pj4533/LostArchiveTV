@@ -119,7 +119,7 @@ small copy has no player until the user comes near or touches the video.
 ### Memory
 
 - All videos of a queue may hold 165 MB together (`mostBytes`). What an asset holds is about what it has downloaded. The ones
-  with a player go first, then the nearest. One that is dropped keeps its place, details and position. A quarter
+  with a player go first, then the nearest, beyond the two nearest of each side two in the direction of travel for each one on the other side. One that is dropped keeps its place, details and position. A quarter
   more is allowed before something is dropped, so that nothing is loaded and dropped in turns.
 - What a video is expected to take when it loads again is what its first seconds took (`knownBytes`), not what it grew to.
 - While a list plays, Home keeps one player, and the data of the next and previous videos only when it is little (`rest()`).

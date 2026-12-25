@@ -263,6 +263,56 @@ struct SlimmingTests {
         queue.endSession()
     }
 
+    /// Every place for a player counts then. The videos that were just left have all they need.
+    @Test
+    func flickingWithSlowServers_loadsGetThePlacesOfVideosThatHavePassed() async throws {
+        let clip = try await QueueTestClips.shared.clip(seconds: 120)
+        let server = try await TestVideoServer.start(serving: clip)
+        defer { server.stop() }
+        var configuration = watching
+        configuration.fullBytes = 100_000_000
+        configuration.makesRoomAfter = 0.3
+        configuration.settledAfter = 60
+        var entries: [String: Library.Entry] = [:]
+        for index in 7..<40 { entries["p\(index)"] = .plays([try server.url("paced-20000", "p\(index).mp4")]) }
+        let queue = makeQueue(list(), Library(good: try await QueueTestClips.shared.clip(seconds: 30), entries), configuration)
+        queue.start()
+        await eventually("all places are taken") { queue.readyAhead(3) && queue.livePlayers == configuration.mostPlayers }
+        for _ in 0..<3 {
+            queue.advance()
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        await eventually("given up", within: 1.5) { queue.behind.dropLast().allSatisfy { $0.player == nil && $0.isPrimed } && queue.livePlayers == configuration.mostPlayers }
+        #expect(queue.next?.isReady == true && queue.previous?.isReady == true)
+        queue.endSession()
+    }
+
+    /// The memory does not reach for all, and the ones in the direction of travel run out sooner.
+    @Test
+    func stock_isLargerWhereTheUserIsGoing_andFollowsATurn() async throws {
+        let clip = try await QueueTestClips.shared.clip(seconds: 30)
+        let size = Int64(try Data(contentsOf: clip).count)
+        let server = try await TestVideoServer.start(serving: clip)
+        defer { server.stop() }
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.slowAfter = 10
+        configuration.mostBytes = size * 15
+        let queue = makeQueue(list(), try await library(server, "ok"), configuration)
+        queue.typicalBytes = size
+        queue.start()
+        func ahead() -> Int { queue.ahead.prefix { $0.isSwipeReady }.count }
+        func behind() -> Int { queue.behind.reversed().prefix { $0.isSwipeReady }.count }
+        for _ in 0..<20 {
+            await eventually("stocked") { queue.readyAhead(1) }
+            queue.advance()
+        }
+        await eventually("more ahead", within: 20) { ahead() >= 8 }
+        #expect(behind() >= 4 && behind() < ahead(), "\(behind()) behind, \(ahead()) ahead")
+        for _ in 0..<4 { queue.goBack() }
+        await eventually("more behind", within: 20) { behind() >= 7 && ahead() >= 4 && ahead() < behind() }
+        queue.endSession()
+    }
+
     // MARK: - Short lists
 
     /// The same video is in a short list twice. Each place goes on where the user was there.

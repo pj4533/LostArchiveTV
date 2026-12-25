@@ -61,6 +61,9 @@ final class RowPreparer {
         didSet {
             guard isSuspended else { return schedule() }
             for entry in entries.values { entry.primer?.stop() }
+            let held = entries.values.compactMap(\.primed)
+            SwipeMetrics.event("rows_rest", ["rows": "\(entries.count)", "primed": "\(held.count)",
+                                             "held": "\(held.reduce(0) { $0 + $1.bytes } / 1_000_000)", "mem": "\(MemoryGauge.footprintMB)"])
         }
     }
 
