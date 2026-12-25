@@ -96,12 +96,12 @@ class FavoritesManager: ObservableObject {
         // Sort favorites by timestamp (newest first)
         favorites = loadedFavorites.sorted { 
             // If first item has a date but second doesn't, first should come first
-            if let date1 = $0.addedToFavoritesAt, $1.addedToFavoritesAt == nil {
+            if $0.addedToFavoritesAt != nil, $1.addedToFavoritesAt == nil {
                 return true
             }
             
             // If second item has a date but first doesn't, second should come first
-            if $0.addedToFavoritesAt == nil, let date2 = $1.addedToFavoritesAt {
+            if $0.addedToFavoritesAt == nil, $1.addedToFavoritesAt != nil {
                 return false
             }
             

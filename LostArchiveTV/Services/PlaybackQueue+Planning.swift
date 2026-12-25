@@ -302,7 +302,9 @@ extension PlaybackQueue {
     /// Whether a neighbour has loaded enough and does without a player for now. It would download for minutes, up to 33 MB.
     /// Its picture stays, and a touch brings the players of the next and previous videos back.
     func rests(_ slot: QueueSlot) -> Bool {
-        // In Home, only a ready one takes the place of a video that cannot be played
+        // Until a video is on screen they are not neighbours. The first one that is ready is about to be shown, and without
+        // its player it never would be. The same when the one on screen cannot be played: in Home, only a ready one takes its
+        // place.
         guard slot.isPrimed || slot.isReady, slot !== current, let current, !current.isUnavailable else { return false }
         let isEnough = !network.isGenerous || slot.isSlim || slot.heldBytes > configuration.fullBytes
         if slot === ahead.first || slot === behind.last { return isEnough && isDwelling }

@@ -117,6 +117,15 @@ costs about 5 MB of data, happens only on wifi, one video at a time, when nobody
 and little else is loading. Next and previous wait for the 10 seconds. A video whose index alone is large is left as it is. A
 small copy has no player until the user comes near or touches the video.
 
+### What waits until a swipe is over
+
+A landing has about one frame. Whatever is not needed for it waits, because it froze the pages for up to 140 ms:
+
+- AVKit's controls go to the new page once the pages are at rest, and pages further away are built after that.
+- The forward buffer. Setting it makes the main thread wait for a player that has just started or stopped. The video on
+  screen gets its own 0.6 s after the last swipe, and the one that was left 0.5 s later, also while swiping goes on.
+- Never ask a player for its time or loaded ranges in a view that is drawn during a swipe.
+
 ### Memory
 
 - All videos of a queue may hold 165 MB together (`mostBytes`). What an asset holds is about what it has downloaded. The ones

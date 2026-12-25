@@ -242,6 +242,8 @@ final class PlaybackQueue: ObservableObject {
     /// Why the current player stopped. Nil while it plays.
     private var stopReason: AVPlayer.RateDidChangeReason?
     private var resumesAfterInterruption = false
+    /// When `setPlaying(false)` last stopped the video.
+    private var stoppedAt: Double?
     private var logged: [Direction: (slot: UUID?, player: ObjectIdentifier?, ready: Bool)] = [:]
 
     var isPaused: Bool { !pauseReasons.isEmpty }
@@ -389,6 +391,7 @@ final class PlaybackQueue: ObservableObject {
         if slot.isReady { slot.picture = nil }
         slot.isPictured = false
         guard let player = slot.player else { return }
+        slot.leftAt = now
         player.pause()
         slot.observer?.report()
         player.isMuted = true
@@ -448,6 +451,7 @@ final class PlaybackQueue: ObservableObject {
     /// The user paused or resumed the current video.
     func setPlaying(_ isPlaying: Bool) {
         wantsPlayback = isPlaying
+        stoppedAt = isPlaying ? nil : now
         if isPlaying { playCurrentIfPossible() } else { current?.player?.pause() }
     }
 
@@ -477,12 +481,16 @@ final class PlaybackQueue: ObservableObject {
         if isPaused {
             pausedAt = now
             current?.player?.pause()
+            // The clock stands still now, and the one that was just left would download without limit
+            for slot in behind + ahead { limitForwardBuffer(slot, to: configuration.neighbourBuffer) }
         } else {
             pausedAt = nil
             isResting = false
             // The user is back, so the neighbours get their players
             lastActivity = now
             shiftDeadlines(by: .infinity)
+            // Whatever stopped the player meanwhile was not the user. A wish to stay paused was noted before.
+            stopReason = nil
             playCurrentIfPossible()
             update()
         }
@@ -516,7 +524,9 @@ final class PlaybackQueue: ObservableObject {
         stopReason = isStopped ? note.userInfo?[AVPlayer.rateDidChangeReasonKey] as? AVPlayer.RateDidChangeReason : nil
         // The queue starts a player only when the user wants it to play. So this was the user, with the player's own
         // controls. While the queue is paused it can also be the trim screen.
-        if !isStopped, !isPaused { wantsPlayback = true }
+        // Unless it was just paused: iOS 26 can start a player once more, for a moment, when it is paused right after it
+        // started, and says so after the pause.
+        if !isStopped, !isPaused, stoppedAt.map({ now - $0 > 0.3 }) ?? true { wantsPlayback = true }
     }
 
     /// A phone call or an alarm stops the player. Afterwards the video goes on, unless the user had paused it.
@@ -726,14 +736,18 @@ final class PlaybackQueue: ObservableObject {
     /// The video on screen loads as far ahead as the system likes, the others less. This matters seconds after a landing.
     /// Done with the landing itself, it held up the main thread for 10 to 40 ms, just as the page began to move.
     func setForwardBuffers() {
-        guard !isInteracting, now - lastMove > 0.6 else { return }
-        for slot in allSlots {
-            guard let item = slot.player?.currentItem else { continue }
-            let wanted = slot === current ? 0 : configuration.neighbourBuffer
-            guard slot.forwardBuffer != wanted else { continue }
-            slot.forwardBuffer = wanted
-            item.preferredForwardBufferDuration = wanted
+        if !isInteracting, now - lastMove > 0.6, let current { limitForwardBuffer(current, to: 0) }
+        // Not only once the user stops swiping. Until then it would download without limit, at the cost of the next ones.
+        for slot in behind + ahead where now - slot.leftAt > (isInteracting ? 1.5 : 0.5) {
+            limitForwardBuffer(slot, to: configuration.neighbourBuffer)
         }
+    }
+
+    /// - Parameter seconds: 0 leaves it to the system.
+    private func limitForwardBuffer(_ slot: QueueSlot, to seconds: Double) {
+        guard slot.forwardBuffer != seconds, let item = slot.player?.currentItem else { return }
+        slot.forwardBuffer = seconds
+        item.preferredForwardBufferDuration = seconds
     }
 
     // MARK: - Publishing

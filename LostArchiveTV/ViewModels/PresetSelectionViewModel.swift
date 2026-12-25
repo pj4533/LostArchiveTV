@@ -7,8 +7,8 @@ class PresetSelectionViewModel: ObservableObject {
     
     private let presetManager: PresetManager
     
-    init(presetManager: PresetManager = .shared) {
-        self.presetManager = presetManager
+    init(presetManager: PresetManager? = nil) {
+        self.presetManager = presetManager ?? .shared
         loadPresets()
     }
     

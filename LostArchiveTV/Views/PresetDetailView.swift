@@ -94,9 +94,9 @@ struct PresetDetailView: View {
                         return false
                     }
                 }
-                .sink { [weak identifiersViewModel] _ in
+                .sink { [weak model = identifiersViewModel] _ in
                     // Reload identifiers when relevant events occur
-                    identifiersViewModel?.loadIdentifiers()
+                    model?.loadIdentifiers()
                 }
         }
         .onDisappear {

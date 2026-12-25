@@ -288,7 +288,7 @@ extension PlaybackQueue {
             slot.lastReading = snapshot
             if abs(slot.bufferedAhead - snapshot.bufferedAhead) >= 0.25 || (snapshot.bufferedAhead == 0) != (slot.bufferedAhead == 0) { slot.bufferedAhead = snapshot.bufferedAhead }
             guard slot.state == .buffering, snapshot.status == .readyToPlay, position(slot, item) else { return }
-            if slot === current { playCurrentIfPossible() }
+            if slot === current { playUnlessUserPaused() }
             slot.pictureDue = SlotReadiness.lacksOnlyPicture(snapshot) ? slot.pictureDue ?? now : nil
             guard SlotReadiness.isReady(snapshot) else { return }
             // The keyframe where it starts is known only now, because the seek "ends" before the file is open
@@ -300,6 +300,12 @@ extension PlaybackQueue {
                 finishPriming(slot, snapshot)
             }
         }
+    }
+
+    /// Loading goes on to report after the user has paused with the player's own controls.
+    private func playUnlessUserPaused() {
+        noticeUserPause()
+        playCurrentIfPossible()
     }
 
     /// Data that is no use yet. A file can hold its sound far from its pictures, and the player reports nothing as loaded
@@ -333,7 +339,7 @@ extension PlaybackQueue {
         endRace(slot)
         failureStreak = 0
         planHold = nil
-        if slot === current { playCurrentIfPossible() }
+        if slot === current { playUnlessUserPaused() }
         publish()
         scheduleUpdate()
     }

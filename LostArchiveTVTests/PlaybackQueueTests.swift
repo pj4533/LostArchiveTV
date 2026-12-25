@@ -6,6 +6,7 @@
 //
 
 import AVFoundation
+import Combine
 import Foundation
 import Testing
 import UIKit
@@ -223,10 +224,60 @@ struct PlaybackQueueMovementTests {
         let queue = makeQueue(countingSource(), Library(good: try await QueueTestClips.shared.clip(seconds: 30)))
         queue.start()
         await eventually("ready") { queue.isPlayingCurrent && queue.next?.isReady == true }
+        await playsSteadily(queue)
         queue.setPlaying(false)
         await always("paused", for: 0.5) { !queue.isPlayingCurrent }
         queue.advance()
         #expect(queue.isPlayingCurrent)
+        queue.endSession()
+    }
+
+    /// iOS 26 can start the player once more, for a moment, when it is paused right after it started, and says so.
+    /// That notice comes after the pause, and must not count as the user pressing play.
+    @Test
+    func pause_rightAfterTheStart_isNotUndoneByTheLatePlayingNotice() async throws {
+        let queue = makeQueue(countingSource(), Library(good: try await QueueTestClips.shared.clip(seconds: 30)))
+        queue.start()
+        await eventually("ready") { queue.isPlayingCurrent && queue.next?.isReady == true }
+        await playsSteadily(queue)
+        for _ in 0..<5 {
+            queue.setPlaying(false)
+            try await Task.sleep(for: .milliseconds(300))
+            queue.setPlaying(true)
+            queue.setPlaying(false)
+            try await Task.sleep(for: .milliseconds(400))
+            #expect(!queue.wantsPlayback && !queue.isPlayingCurrent)
+        }
+        // A play with the player's own controls lasts, so it does count
+        queue.current?.player?.play()
+        await eventually("taken as the user's wish") { queue.wantsPlayback }
+        queue.endSession()
+    }
+
+    /// The player's own controls pause without telling the queue, and loading goes on to report.
+    @Test
+    func pauseWithThePlayersControls_whileStillLoading_isNotUndone() async throws {
+        let clip = try await QueueTestClips.shared.clip(seconds: 30)
+        let server = try await TestVideoServer.start(serving: clip)
+        defer { server.stop() }
+        // Too little to be ready: the server sends the start of the file and then nothing
+        let start = try Data(contentsOf: clip).count / 24
+        // Only the first video can win the start, so that the one from the server is landed on while it loads
+        let library = Library(good: try server.url("stop-\(start)"),
+                              ["v0": .plays([clip]), "v1": .never, "v2": .never, "v3": .never, "v4": .never])
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.slowAfter = 30
+        configuration.stallDeadline = 30
+        let queue = makeQueue(countingSource(), library, configuration)
+        queue.start()
+        await eventually("first video") { queue.isPlayingCurrent }
+        for _ in 0..<5 { queue.advance() }
+        await eventually("started, still loading") {
+            queue.current?.state == .buffering && queue.isPlayingCurrent && (queue.current?.totalLoaded ?? 0) > 0
+        }
+        let player = try #require(queue.current?.player)
+        player.pause()
+        await always("paused", for: 1) { player.rate == 0 }
         queue.endSession()
     }
 
@@ -295,6 +346,39 @@ struct PlaybackQueueControlTests {
             #expect(queue.canAdvance)
             queue.endSession()
         }
+    }
+
+    /// The clock could tick between a video being ready and being shown. Then the first one gave its player up, as neighbours
+    /// do on cellular, and the loading screen stayed.
+    @Test
+    func firstVideo_isShown_evenWhenTheNeighboursAreToldToRestJustBefore() async throws {
+        // Arrange
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.dwellAfter = 0
+        let conditions = NetworkConditions(isConstrained: true)
+        let queue = makeQueue(countingSource(), Library(good: try await QueueTestClips.shared.clip(seconds: 30)), configuration,
+                              connectivity: AsyncStream { $0.yield(conditions) })
+        defer { queue.endSession() }
+        queue.networkDidChange(conditions)
+        queue.start()
+        await eventually("planned") { !queue.ahead.isEmpty }
+        var early = 0
+        // Runs after the change and before the update that shows the video
+        let observers = queue.ahead.map { slot in
+            slot.$state.filter { $0 == .ready }.sink { _ in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        if queue.current == nil { early += 1 }
+                        queue.restNeighbours()
+                    }
+                }
+            }
+        }
+
+        // Act and assert
+        await eventually("on screen", within: 5) { queue.isPlayingCurrent }
+        #expect(early > 0, "it was told so before anything was shown")
+        observers.forEach { $0.cancel() }
     }
 
     /// Data costs money on some networks, so fewer videos load in advance there.
