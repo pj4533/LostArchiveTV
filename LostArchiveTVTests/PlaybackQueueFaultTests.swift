@@ -56,7 +56,7 @@ struct PlaybackQueueFaultTests {
         let library = Library(good: good, ["bad": .plays([
             try server.url("silent"), try server.url("status-503"), try server.url("noise"), try server.url("ok"),
         ])])
-        let source = ListFeedSource(items: { identifiers(["a", "bad"] + (0..<9).map { "b\($0)" }) })
+        let source = ListFeedSource(items: { identifiers(["a", "bad"] + (0..<20).map { "b\($0)" }) })
         let queue = makeQueue(source, library)
         queue.start()
         await eventually("the last source works") { queue.next?.identifier == "bad" && queue.next?.isReady == true }
@@ -75,7 +75,7 @@ struct PlaybackQueueFaultTests {
         let server = try await TestVideoServer.start(serving: good)
         defer { server.stop() }
         let library = Library(good: good, ["moved": .moves(from: try server.url("status-404"), to: try server.url("ok"))])
-        let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "moved"] + (0..<9).map { "b\($0)" }) }), library)
+        let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "moved"] + (0..<20).map { "b\($0)" }) }), library)
         queue.start()
         await eventually("found again") { queue.next?.isReady == true }
         #expect(queue.next?.identifier == "moved" && server.behavioursSeen == ["status-404", "ok"])
@@ -90,7 +90,7 @@ struct PlaybackQueueFaultTests {
         defer { server.stop() }
         // About one second arrives
         let library = Library(good: good, ["half": .plays([try server.url("stop-\(size / 30)"), try server.url("ok")])])
-        let queue = makeQueue(ListFeedSource(items: { identifiers(["half"] + (0..<9).map { "b\($0)" }) }), library)
+        let queue = makeQueue(ListFeedSource(items: { identifiers(["half"] + (0..<20).map { "b\($0)" }) }), library)
         queue.start()
         #expect(queue.current?.identifier == "half" && queue.current?.isReady == false)
         let watch = MainThreadWatch()
@@ -112,7 +112,7 @@ struct PlaybackQueueFaultTests {
         var configuration = PlaybackQueue.Configuration.quick
         configuration.stallDeadline = 60
         configuration.directStallDeadline = 0.5
-        let queue = makeQueue(ListFeedSource(items: { identifiers(["half"] + (0..<9).map { "b\($0)" }) }), library, configuration)
+        let queue = makeQueue(ListFeedSource(items: { identifiers(["half"] + (0..<20).map { "b\($0)" }) }), library, configuration)
         queue.start()
         await eventually("plays from the permanent address", within: 10) { queue.current?.isReady == true && queue.isPlayingCurrent }
         #expect(server.behavioursSeen.last == "ok")
@@ -126,7 +126,7 @@ struct PlaybackQueueFaultTests {
         defer { server.stop() }
         let library = Library(good: good, ["hangs": .mirrored([try server.url("silent"), try server.url("copy")],
                                                               fallback: try server.url("ok"))])
-        let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "hangs"] + (0..<9).map { "b\($0)" }) }), library)
+        let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "hangs"] + (0..<20).map { "b\($0)" }) }), library)
         queue.start()
         await eventually("ready from the other server") { queue.next?.isReady == true }
         #expect(server.behavioursSeen == ["silent", "copy"])
@@ -146,7 +146,7 @@ struct PlaybackQueueFaultTests {
         let library = Library(good: good, ["half": .plays([try server.url("stop-\(size / 30)")])])
         var configuration = PlaybackQueue.Configuration.quick
         configuration.stallDeadline = 60
-        let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "half"] + (0..<9).map { "b\($0)" }) }), library, configuration)
+        let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "half"] + (0..<20).map { "b\($0)" }) }), library, configuration)
         queue.start()
         await eventually("length known") { queue.next?.player?.currentItem?.status == .readyToPlay }
         await always("not ready", for: 1) { queue.next?.isReady == false }
@@ -270,7 +270,7 @@ struct PlaybackQueueFaultTests {
         defer { server.stop() }
         let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30),
                               ["black": .direct(try server.url("ok"), fallback: try server.url("other"))])
-        let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "black"] + (0..<9).map { "b\($0)" }) }), library)
+        let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "black"] + (0..<20).map { "b\($0)" }) }), library)
         queue.start()
         await eventually("noticed") { queue.next?.isUnavailable == true }
         #expect(queue.next?.state == .unavailable(.noPicture))
@@ -307,7 +307,7 @@ struct PlaybackQueueFaultTests {
     func videoWithoutAPicture_playsFromAnotherCopy() async throws {
         let good = try await QueueTestClips.shared.clip(seconds: 30)
         let bad = try await QueueTestClips.shared.clipWithUnknownPicture(seconds: 30)
-        let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "black"] + (0..<9).map { "b\($0)" }) }),
+        let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "black"] + (0..<20).map { "b\($0)" }) }),
                               Library(good: good, ["black": .plays([bad, good])]))
         queue.start()
         await eventually("ready") { queue.next?.isReady == true }

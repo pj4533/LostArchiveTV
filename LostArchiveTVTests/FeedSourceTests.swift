@@ -123,7 +123,7 @@ struct ListFeedSourceTests {
             #expect(queue.current?.identifier == (index % 2 == 0 ? "a" : "b"))
             queue.advance()
         }
-        #expect(queue.livePlayers <= 7)
+        #expect(queue.keptPlayers <= 7)
         queue.endSession()
     }
 

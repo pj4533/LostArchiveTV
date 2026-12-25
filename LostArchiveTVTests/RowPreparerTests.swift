@@ -136,7 +136,7 @@ struct RowPreparerTests {
         let library = try await library()
         let model = SearchViewModel(favoritesManager: try .isolated(), configuration: .quick,
                                     connectivity: AsyncStream { $0.yield(NetworkConditions()) }) { try await library.resolve($0) }
-        let names = identifiers(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"])
+        let names = identifiers("abcdefghijklmnopqrst".map { String($0) })
         model.searchResults = names.map { SearchResult(identifier: $0, score: 1, metadata: ["title": "Title of \($0.identifier)"]) }
         names.prefix(3).forEach(model.rows.rowAppeared)
         await eventually("prepared") { model.rows.preparedRows == ["a", "b", "c"] }

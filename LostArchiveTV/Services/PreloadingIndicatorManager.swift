@@ -35,7 +35,8 @@ final class PreloadingIndicatorManager: ObservableObject {
     private func follow(_ queue: PlaybackQueue) {
         subscription = queue.$next
             .map { slot -> AnyPublisher<Bool, Never> in
-                slot?.$state.map { $0 == .ready }.eraseToAnyPublisher() ?? Just(false).eraseToAnyPublisher()
+                guard let slot else { return Just(false).eraseToAnyPublisher() }
+                return slot.$state.combineLatest(slot.$isPrimed) { $0 == .ready || $1 }.eraseToAnyPublisher()
             }
             .switchToLatest()
             .removeDuplicates()

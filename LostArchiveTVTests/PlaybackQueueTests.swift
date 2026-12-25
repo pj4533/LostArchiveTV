@@ -58,7 +58,7 @@ struct PlaybackQueueMovementTests {
             #expect(landed != nil && landed === expected && queue.current === landed)
             #expect(queue.isPlayingCurrent, "plays at once")
             seen.append(try #require(landed).identifier)
-            #expect(queue.livePlayers <= 7)
+            #expect(queue.keptPlayers <= 7)
         }
         #expect(Set(seen).count == 11)
         await eventually("two ready behind") { queue.readyBehind(2) }
@@ -106,7 +106,7 @@ struct PlaybackQueueMovementTests {
         #expect(slow.count <= 2, "a swipe must not hold up the animation: \(slow)")
         #expect(!queue.canGoBack)
         await eventually("settles and plays") { queue.isPlayingCurrent && queue.readyAhead(2) }
-        #expect(queue.livePlayers <= 7)
+        #expect(queue.keptPlayers <= 7)
         queue.endSession()
     }
 
@@ -149,7 +149,7 @@ struct PlaybackQueueMovementTests {
         }
         await eventually("older ones load on the way back") { queue.readyBehind(3) }
         await eventually("the videos ahead stay ready") { queue.readyAhead(2) }
-        #expect(queue.livePlayers <= 7)
+        #expect(queue.keptPlayers <= 7)
         queue.endSession()
     }
 
@@ -288,21 +288,23 @@ struct PlaybackQueueControlTests {
             queue.networkDidChange(conditions)
             queue.start()
             await eventually("ready") { queue.current != nil && queue.readyAhead(expected) }
-            await always("no more than allowed", for: 0.5) { queue.ahead.filter { $0.player != nil }.count == expected }
+            await always("no more than allowed", for: 0.5) {
+                queue.ahead.filter { $0.player != nil }.count == expected && !queue.ahead.contains { $0.isPrimed }
+            }
             #expect(queue.canAdvance)
             queue.endSession()
         }
     }
 
     /// Opening the file is most of the wait, so it happens before a video gets its player.
-    @Test(arguments: [(NetworkConditions(), 5), (NetworkConditions(isExpensive: true), 3), (NetworkConditions(isConstrained: true), 1)])
+    @Test(arguments: [(NetworkConditions(), 12), (NetworkConditions(isExpensive: true), 3), (NetworkConditions(isConstrained: true), 1)])
     func filesOfTheNextVideos_areOpenedInAdvance(conditions: NetworkConditions, opened: Int) async throws {
         let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 30))
         defer { server.stop() }
         var entries: [String: Library.Entry] = [:]
-        for index in 0..<12 { entries["v\(index)"] = .plays([try server.url("v\(index)")]) }
+        for index in 0..<20 { entries["v\(index)"] = .plays([try server.url("v\(index)")]) }
         let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), entries)
-        let queue = makeQueue(ListFeedSource(items: { identifiers((0..<12).map { "v\($0)" }) }), library,
+        let queue = makeQueue(ListFeedSource(items: { identifiers((0..<20).map { "v\($0)" }) }), library,
                               connectivity: AsyncStream { $0.yield(conditions) })
         await eventually("network known") { queue.network == conditions }
         queue.start()
@@ -314,6 +316,7 @@ struct PlaybackQueueControlTests {
         try await Task.sleep(for: .milliseconds(300))
         #expect((0...opened).map { server.requestCount("v\($0)") } == requests, "opened once")
         #expect(queue.ahead.dropFirst(conditions.lookahead(maximum: 3)).allSatisfy { $0.player == nil })
+        #expect(queue.ahead.filter(\.isPrimed).count == (conditions.isGenerous ? 9 : 0))
         queue.endSession()
     }
 

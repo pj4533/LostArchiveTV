@@ -29,6 +29,22 @@ struct SlotReadinessTests {
     }
 }
 
+struct PrimingPolicyTests {
+    typealias Snapshot = SlotReadiness.Snapshot
+
+    /// The player's own promise to keep up is no use to the next player.
+    @Test(arguments: [
+        ("likely to keep up with 1 s", Snapshot(status: .readyToPlay, isLikelyToKeepUp: true, bufferedAhead: 1, remaining: 600), false),
+        ("3 s of a long video", Snapshot(status: .readyToPlay, bufferedAhead: 3, remaining: 600), false),
+        ("5 s of a long video", Snapshot(status: .readyToPlay, bufferedAhead: 5, remaining: 600), true),
+        ("2 s left, all loaded", Snapshot(status: .readyToPlay, bufferedAhead: 1.6, remaining: 2), true),
+        ("no picture yet", Snapshot(status: .readyToPlay, bufferedAhead: 9, remaining: 600, lacksPicture: true), false),
+    ])
+    func isEnoughToPrime(name: String, snapshot: Snapshot, expected: Bool) {
+        #expect(SlotReadiness.isEnoughToPrime(snapshot) == expected, "\(name)")
+    }
+}
+
 struct StartPositionPolicyTests {
     @Test
     func startPosition_neverGetsNearTheEnd() {
@@ -97,5 +113,12 @@ struct NetworkConditionsTests {
         #expect(NetworkConditions(isExpensive: true).lookahead(maximum: 3) == 2)
         #expect(NetworkConditions(isConstrained: true).lookahead(maximum: 3) == 1)
         #expect(NetworkConditions(isExpensive: true, isConstrained: true).lookahead(maximum: 3) == 1)
+    }
+
+    @Test
+    func priming_isForNetworksWithoutLimits() {
+        let wifi = NetworkConditions(), cellular = NetworkConditions(isExpensive: true), low = NetworkConditions(isConstrained: true)
+        #expect([wifi, cellular, low].map { $0.primed(maximum: 12) } == [12, 0, 0])
+        #expect([wifi, cellular, low].map { $0.parallel(maximum: 5) } == [5, 2, 1])
     }
 }

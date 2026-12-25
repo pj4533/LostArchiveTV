@@ -43,8 +43,17 @@ extension PlaybackQueue {
     /// Stops loading but keeps the slot's place, its video and its position.
     func park(_ slot: QueueSlot) {
         rememberPosition(slot)
+        // Less than a video is primed with, but loading it again would take longer than the little it may have to wait
+        if slot.isReady, let reading = slot.lastReading, reading.isBufferFull || SlotReadiness.isBuffered(reading) {
+            markPrimed(slot, at: reading.time)
+        }
         slot.releasePlayer()
         if slot.state != .waiting, !slot.isUnavailable { slot.state = .idle }
+    }
+
+    private func markPrimed(_ slot: QueueSlot, at time: Double) {
+        slot.primedTime = time
+        slot.isPrimed = true
     }
 
     /// Before the start position is reached, the playhead says nothing about where the user was.
@@ -71,6 +80,7 @@ extension PlaybackQueue {
         slot.releasePlayer()
         slot.state = .resolving
         slot.loadStarted = now
+        slot.loadBegan = slot.loadBegan ?? now
         slot.lastProgress = now
         slot.descriptor.isRetry = slot.attempts > 0
         slot.descriptor.avoidedFiles = Set(allSlots.compactMap {
@@ -137,7 +147,7 @@ extension PlaybackQueue {
         slot.opening?.cancel()
         slot.opening = nil
         slot.video = slot.video?.playing(from: source)
-        slot.holdsData = false
+        slot.forgetData()
         slot.state = .idle
     }
 
@@ -195,6 +205,7 @@ extension PlaybackQueue {
         slot.releasePlayer()
         slot.state = .buffering
         slot.loadStarted = now
+        slot.loadBegan = slot.loadBegan ?? now
         slot.lastProgress = now
 
         let item = AVPlayerItem(asset: video.asset)
@@ -203,7 +214,7 @@ extension PlaybackQueue {
         player.isMuted = true
         slot.player = player
         slot.holdsData = true
-        slot.startTime = slot.resumeTime ?? video.startPosition
+        slot.startTime = (slot.isPrimed ? slot.primedTime : nil) ?? slot.resumeTime ?? video.startPosition
         // Seek before anything is loaded, so that no data is wasted on the beginning of the file
         if slot.startTime > 0 { seek(slot, item) }
         slot.observer = PlayerItemObserver(item: item, start: slot.startTime) { [weak self, weak slot, number = slot.loadNumber] event in
@@ -218,10 +229,12 @@ extension PlaybackQueue {
         slot.seekAttempts += 1
         // A picture can only be decoded from the keyframe before it, and archive films have one every 3 to 8 seconds.
         // The first start is a random place, so it may as well be a keyframe: less to load and to decode before the
-        // first picture. When returning to a video, repeating up to a second is better than skipping one.
-        let isFirst = slot.resumeTime == nil
+        // first picture. When returning to a video, repeating up to a second is better than skipping one. A primed one
+        // has its data at one exact place.
+        let isPrimed = slot.isPrimed && slot.startTime == slot.primedTime
+        let isFirst = slot.resumeTime == nil && !isPrimed
         item.seek(to: CMTime(seconds: slot.startTime, preferredTimescale: 600),
-                  toleranceBefore: CMTime(seconds: isFirst ? 10 : 1, preferredTimescale: 600),
+                  toleranceBefore: CMTime(seconds: isFirst ? 10 : isPrimed ? 0 : 1, preferredTimescale: 600),
                   toleranceAfter: CMTime(seconds: isFirst ? 2 : 0, preferredTimescale: 600)
         ) { [weak slot, number = slot.loadNumber] finished in
             let reached = item.currentTime().seconds
@@ -250,12 +263,41 @@ extension PlaybackQueue {
                 slot.lastProgress = now
             }
             slot.totalLoaded = snapshot.totalLoaded
+            slot.heldBytes = max(slot.heldBytes, snapshot.bytes)
             slot.lastReading = snapshot
             if abs(slot.bufferedAhead - snapshot.bufferedAhead) >= 0.25 || (snapshot.bufferedAhead == 0) != (slot.bufferedAhead == 0) { slot.bufferedAhead = snapshot.bufferedAhead }
             guard slot.state == .buffering, snapshot.status == .readyToPlay, position(slot, item) else { return }
             if slot === current { playCurrentIfPossible() }
-            if SlotReadiness.isReady(snapshot) { preroll(slot) }
+            guard SlotReadiness.isReady(snapshot) else { return }
+            if slot === current || liveIDs.contains(slot.id) {
+                preroll(slot)
+            } else if SlotReadiness.isEnoughToPrime(snapshot) || now - slot.lastProgress > Self.primingPatience {
+                finishPriming(slot, snapshot)
+            }
         }
+    }
+
+    /// The first seconds are in the asset, so the player has done its work. Without one, the video takes no decoder and
+    /// downloads nothing more. A paused player goes on downloading for minutes, whatever its forward buffer is set to.
+    private func finishPriming(_ slot: QueueSlot, _ snapshot: SlotReadiness.Snapshot) {
+        SwipeMetrics.event("slot_primed", ["feed": configuration.feedName, "id": slot.identifier, "slot": "\(slot.number)",
+                                           "ms": "\(Int((now - slot.loadStarted) * 1000))", "attempts": "\(slot.attempts)",
+                                           "mb": String(format: "%.1f", Double(slot.heldBytes) / 1_000_000),
+                                           "why": snapshot.summary,
+                                           "host": slot.source?.playURL.host ?? ""])
+        park(slot)
+        markPrimed(slot, at: snapshot.time)
+        loadSucceeded(slot)
+    }
+
+    private func loadSucceeded(_ slot: QueueSlot) {
+        slot.isSlow = false
+        slot.loadBegan = nil
+        failureStreak = 0
+        planHold = nil
+        if slot === current { playCurrentIfPossible() }
+        publish()
+        scheduleUpdate()
     }
 
     /// Makes sure that the playhead is at the start position. False while it is still on its way.
@@ -287,7 +329,7 @@ extension PlaybackQueue {
         if let started = slot.prerollStarted {
             // Sound and picture can be far apart in the file, so a preroll can need more data than is loaded. Only
             // when that data is there and still nothing happens, the player is not going to tell.
-            if now - started > Self.prerollPatience, slot.lastReading.map(SlotReadiness.isBuffered) == true { becomeReady(slot) }
+            if now - started > Self.prerollPatience, slot.lastReading.map({ SlotReadiness.isBuffered($0) }) == true { becomeReady(slot) }
             return
         }
         slot.prerollStarted = now
@@ -303,19 +345,17 @@ extension PlaybackQueue {
     }
 
     private static let prerollPatience = 2.0
+    /// A video that can play but gets no more data is as good as it will be.
+    private static let primingPatience = 2.0
 
     private func becomeReady(_ slot: QueueSlot) {
         SwipeMetrics.event("slot_ready", ["feed": configuration.feedName, "id": slot.identifier, "slot": "\(slot.number)",
                                           "ms": "\(Int((now - slot.loadStarted) * 1000))", "attempts": "\(slot.attempts)",
-                                          "why": slot.lastReading?.summary ?? "",
+                                          "primed": "\(slot.isPrimed)", "why": slot.lastReading?.summary ?? "",
                                           "host": slot.source?.playURL.host ?? ""])
         slot.state = .ready
-        slot.isSlow = false
-        failureStreak = 0
-        planHold = nil
-        if slot === current { playCurrentIfPossible() }
-        publish()
-        scheduleUpdate()
+        slot.isPrimed = false
+        loadSucceeded(slot)
     }
 
     /// The current source of a slot does not work, or has stopped sending data.
@@ -323,6 +363,7 @@ extension PlaybackQueue {
         guard slot.player != nil else { return }
         rememberPosition(slot)
         slot.releasePlayer()
+        slot.isPrimed = false
         slot.attempts += 1
         if network.isSatisfied { slot.isSlow = true }
         logRetry(slot, failure, step: "play")
@@ -385,6 +426,9 @@ extension PlaybackQueue {
                 checkPlayback(slot)
             default: break
             }
+            // Just now, so that the next load starts
+            let sinceRoom = now - slot.loadStarted - configuration.makesRoomAfter
+            if slot.state == .buffering, sinceRoom >= 0, sinceRoom < configuration.tick * 2 { isChanged = true }
             if !slot.isSlow, slot.state == .resolving || slot.state == .buffering,
                now - slot.loadStarted > configuration.slowAfter {
                 slot.isSlow = true

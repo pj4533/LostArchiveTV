@@ -23,7 +23,7 @@ struct SlotBufferBar: View {
     /// Positive while the buffer grows.
     @State private var trend = 0.0
 
-    /// Green and yellow mean that a swipe plays at once, orange and red that it does not. A short clip is ready with
+    /// Green and yellow mean that a swipe plays at once or a moment later, orange and red that it does not. A short clip is ready with
     /// few seconds, because there are no more.
     static func state(isReady: Bool, seconds: Double) -> BufferState {
         let state = BufferState.from(seconds: seconds)
@@ -36,7 +36,7 @@ struct SlotBufferBar: View {
             videoTitle: slot.video?.title ?? slot.identifier,
             bufferProgress: min(slot.bufferedAhead / BufferingProgressBar.fullSeconds, 1),
             bufferSeconds: slot.bufferedAhead,
-            bufferState: Self.state(isReady: slot.isReady, seconds: slot.bufferedAhead),
+            bufferState: Self.state(isReady: slot.isSwipeReady, seconds: slot.bufferedAhead),
             isActivelyBuffering: slot.isLoading,
             bufferFillRate: trend
         )

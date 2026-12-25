@@ -7,7 +7,8 @@ The rules it follows:
 
 - A swipe is never refused, in either direction, except at the end of a list.
 - A slow video keeps its place and keeps loading. Only a video that is proven unplayable is passed over.
-- "Ready" has one meaning everywhere: the swipe, the coloured edge, the buffer display and the log.
+- "Ready" has one meaning everywhere: the swipe, the coloured edge, the buffer display and the log. The edge and the
+  display also count a primed video, see below, and the log marks it with `primed=true`.
 
 ## The parts
 
@@ -30,6 +31,11 @@ The rules it follows:
 
 `idle` → `resolving` (metadata lookup) → `buffering` (has a player) → `ready`
 
+A slot further away is **primed** instead: a player loads about 5 seconds of video, then it is released and the asset
+kept. The slot is `idle` again with `isPrimed` set. The next player on that asset starts at exactly the same place
+(`primedTime`) and is ready in a few tenths of a second without the server. Starting at another keyframe nearby, or with
+less than about 5 seconds, it has to wait for the server again.
+
 - `waiting`: every source failed, and another round follows.
 - `unavailable`: proven unplayable, for example removed from the Archive. Home drops it. A list shows a message.
 
@@ -43,14 +49,20 @@ checks the tracks of every opened video, tries other copies of it, and otherwise
 ## What is loaded
 
 - 3 videos in the direction of travel, 2 on expensive networks such as cellular, 1 in Low Data Mode. 2 on the other side.
-- Three neighbours fill their first buffer at a time. On a metered network it is two, or one while the video on screen
-  is still loading.
-- Connecting and reading the index take most of the time. So the 2 videos after those (1 on cellular, none in Low Data
-  Mode) have their files opened without a player, which costs about 1 MB each.
+- On wifi, videos up to 12 places away in the direction of travel are primed (16 while the user flicks), and up to 8 on
+  the other side. A load takes 2 to 6 seconds and a quick swipe half a second, so quick flicks live on this stock.
+  Priming begins when the first video plays, and costs about 2 MB of data each.
+- A paused player goes on downloading for minutes. `preferredForwardBufferDuration` makes no difference for these files.
+  That is why videos further away do not keep one.
+- Five videos fill their first buffer at a time. Archive.org often gives each connection only 0.2 MB a second, so after
+  2 seconds a load makes room for another one, up to 12 together. On cellular it is two, or one while the video on screen is still
+  loading. In Low Data Mode it is one.
+- On cellular nothing is primed. The next video after the ones with players has its file opened, about 1 MB.
 - The rows of a list on screen are looked up and opened too, three at a time, except on metered networks.
 - After 6 seconds of loading a video is slow. Others load beyond it, and it goes on loading next to them. In Home, a
-  video that is ready may move in front of a slow one, unless a finger is on the screen.
-- Players further away are released. Data of the nearest 5 on each side stays in memory, and 50 places on each side
+  video that is ready or primed may move in front of a slow one, unless a finger is on the screen.
+- Players further away are released. Data of the nearest 16 ahead and 12 behind stays in memory on wifi, and of
+  5 on other networks. On wifi videos beyond that keep theirs too, up to 40 MB together. 50 places on each side
   are remembered with their position.
 - After a memory warning only the nearest videos stay loaded. The usual number of players comes back after a quiet
   minute, and the data of videos without a player after another one.

@@ -14,6 +14,10 @@ import UIKit
 /// The videos around the current one hold real players that are loaded, positioned and paused, so that a swipe in
 /// either direction plays at once. This is the only source of "next", "previous" and "ready".
 ///
+/// The videos beyond those are "primed": a player loads their first seconds and is released again. The asset keeps the
+/// data, so that the next player is ready in a few tenths of a second, without a decoder or a download until then.
+/// Quick flicks live on this stock, because loading a video takes longer than the time between two flicks.
+///
 /// Rules:
 /// - `advance()` and `goBack()` succeed whenever there is a video on that side. One that is not ready becomes
 ///   current all the same, and starts by itself as soon as it can.
@@ -54,16 +58,31 @@ final class PlaybackQueue: ObservableObject {
         var trailing = 2
         /// Loaded videos are kept up to this distance, because keeping them costs no data.
         var keep = 3
-        /// Videos on each side whose downloaded data stays in memory after their player is gone, about 20 MB each. The
-        /// ones further away keep only their place, details and position.
+        /// Videos to prime on a good network, counted from the current one, in the direction of travel and on the other
+        /// side. Each costs about 3 MB of data.
+        var primeDepth = 12
+        var primeOther = 8
+        /// This many more while the user flicks.
+        var flickExtra = 4
+        /// Videos on each side whose downloaded data stays in memory after their player is gone, when nothing is
+        /// primed. The ones further away keep only their place, details and position.
         var keepData = 5
+        /// Videos even further away keep their data as long as it is no more than this together.
+        var spareBytes: Int64 = 40_000_000
         /// Entries planned beyond the loaded ones, so that quick flicks always have somewhere to go.
         var extraPlanned = 3
-        /// Planned entries whose addresses are looked up in advance. On a good network their files are opened too.
+        /// Planned entries whose addresses are looked up in advance. On cellular their files are opened too.
         var extraResolved = 2
-        /// Neighbours that may fill their first buffer at the same time. Most of a load is waiting for the server, so
-        /// three at once take about as long as one. Cellular and Low Data Mode reduce it.
-        var parallelLoads = 3
+        /// Videos that may fill their first buffer at the same time. Most of a load is waiting for the server, so
+        /// several at once take about as long as one. Cellular and Low Data Mode reduce it.
+        var parallelLoads = 5
+        /// After this many seconds a load no longer keeps the next one from starting. Archive.org often gives each
+        /// connection only 0.2 MB a second, however fast the line is, and then more videos at once do load sooner.
+        var makesRoomAfter = 2.0
+        /// The most videos that load at the same time in that case.
+        var mostLoads = 12
+        /// Lookups for videos to prime at the same time.
+        var parallelLookups = 5
         /// Slow videos per side that keep a player.
         var slowPlayers = 2
         /// Slots remembered on each side.
@@ -144,8 +163,12 @@ final class PlaybackQueue: ObservableObject {
     /// While the user flicks faster than anyone can watch, only the video on screen loads. Creating and dropping
     /// dozens of players a second can lock up AVFoundation.
     var flickHold: Double?
-    private var lastMove = 0.0
+    var lastMove = 0.0
+    /// Seconds between the last two moves.
+    var lastInterval = Double.infinity
     private var place = 0
+    /// The slots that hold a player until the user has moved away from them. Any other slot with a player is priming.
+    var liveIDs: Set<UUID> = []
 
     /// Identifiers planned in an unordered feed, oldest first.
     var recent: [String] = []
@@ -218,6 +241,8 @@ final class PlaybackQueue: ObservableObject {
         isRunning = true
         updateMemory()
         direction = .forward
+        lastMove = 0
+        lastInterval = .infinity
         startTicker()
         if !source.isUnordered,
            let first = position.flatMap({ source.descriptor(at: $0) }) ?? source.descriptor(after: nil, context: context) {
@@ -235,6 +260,7 @@ final class PlaybackQueue: ObservableObject {
         behind = []
         ahead = []
         current = nil
+        liveIDs = []
         failureStreak = 0
         planHold = nil
         // Changes to the list so far do not concern the next session. Planning again would drop the entry it starts with.
@@ -295,7 +321,8 @@ final class PlaybackQueue: ObservableObject {
         if isForward { ahead.removeFirst() } else { behind.removeLast() }
         place += isForward ? 1 : -1
         self.direction = direction
-        if now - lastMove < 0.25 { flickHold = now + 0.15 }
+        lastInterval = now - lastMove
+        if lastInterval < 0.25 { flickHold = now + 0.15 }
         lastMove = now
         land(on: target, how: direction.rawValue)
         return target
@@ -516,7 +543,11 @@ final class PlaybackQueue: ObservableObject {
 
     private func rebuildPlayers() {
         AudioSessionManager().configureForPlayback()
-        for slot in allSlots where slot.player != nil { park(slot) }
+        // Assets do not outlive the service that filled them
+        for slot in allSlots where slot.player != nil || slot.holdsData {
+            park(slot)
+            slot.releaseData()
+        }
         update()
     }
 
@@ -598,7 +629,8 @@ final class PlaybackQueue: ObservableObject {
         if before?.slot != state.slot || before?.ready != state.ready {
             SwipeMetrics.event("ready", [
                 "dir": direction.rawValue, "feed": feed, "value": "\(state.ready)", "id": id,
-                "player": player == nil ? "" : id, "buffered": String(format: "%.1f", slot?.bufferedAhead ?? 0),
+                "primed": "\(slot?.isPrimed ?? false)",
+                "player": player == nil ? "" : id, "buffered": String(format: "%.1f", slot?.bufferedAhead ?? 0.0),
             ])
         }
     }
@@ -609,6 +641,10 @@ final class PlaybackQueue: ObservableObject {
             "feed": configuration.feedName, "ahead": "\(ready(ahead))", "behind": "\(ready(behind.reversed()))",
             "planned": "\(ahead.count)", "slow": "\(allSlots.filter(\.isSlow).count)",
             "players": "\(allSlots.filter { $0.player != nil }.count)",
+            "stock_ahead": "\(ahead.prefix { $0.isSwipeReady }.count)",
+            "stock_behind": "\(behind.reversed().prefix { $0.isSwipeReady }.count)",
+            "primed_ahead": "\(ahead.filter(\.isPrimed).count)", "primed_behind": "\(behind.filter(\.isPrimed).count)",
+            "mem": "\(MemoryGauge.footprintMB)",
         ])
     }
 }

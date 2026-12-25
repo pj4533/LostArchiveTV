@@ -113,6 +113,7 @@ actor QueueTestClips {
 
 /// Serves files over HTTP with byte ranges. The first path component picks the behaviour, so one server covers
 /// every case: `/ok/x.mp4`, `/status-503/x.mp4`, `/silent/x.mp4`, `/slow-2/x.mp4`, `/stop-20000/x.mp4`, `/noise/x.mp4`. `/cut-20000/x.mp4` stops only while `isCutOff` is true.
+/// `/paced-300000/x.mp4` sends that many bytes a second.
 final class TestVideoServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "TestVideoServer")
@@ -120,6 +121,7 @@ final class TestVideoServer: @unchecked Sendable {
     private var requestLog: [String] = []
     private var connections: [NWConnection] = []
     private var cutOff = false
+    private var sent: [String: Int] = [:]
 
     /// Like a lost network: data stops, and a request made meanwhile is never answered, not even later.
     var isCutOff: Bool {
@@ -182,6 +184,9 @@ final class TestVideoServer: @unchecked Sendable {
         queue.sync { requestLog.filter { $0.hasPrefix("/\(behaviour)/") }.count }
     }
 
+    /// Bytes of a paced file that went out so far.
+    func sentBytes(path: String) -> Int { queue.sync { sent[path] ?? 0 } }
+
     private func accept(_ connection: NWConnection) {
         connections.append(connection)
         connection.start(queue: queue)
@@ -211,7 +216,11 @@ final class TestVideoServer: @unchecked Sendable {
         case "status":
             send("HTTP/1.1 \(Int(number)) Status\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", Data(), connection)
         case "slow":
-            queue.asyncAfter(deadline: .now() + number) { self.sendFile(lines, self.file, connection) }
+            queue.asyncAfter(deadline: .now() + number) {
+                if !self.cutOff { self.sendFile(lines, self.file, connection) }
+            }
+        case "paced":
+            sendFile(lines, file, connection, pace: (path, Int(number)))
         case "stop":
             sendFile(lines, file, connection, limit: Int(number))
         case "cut":
@@ -224,7 +233,8 @@ final class TestVideoServer: @unchecked Sendable {
     }
 
     /// - Parameter limit: no byte of the file after this one is ever sent, and the connection stays open.
-    private func sendFile(_ lines: [String], _ content: Data, _ connection: NWConnection, limit: Int? = nil) {
+    private func sendFile(_ lines: [String], _ content: Data, _ connection: NWConnection, limit: Int? = nil,
+                          pace: (path: String, bytes: Int)? = nil) {
         var first = 0, last = content.count - 1
         var isPartial = false
         if let header = lines.first(where: { $0.lowercased().hasPrefix("range: bytes=") }) {
@@ -239,8 +249,22 @@ final class TestVideoServer: @unchecked Sendable {
         var head = "HTTP/1.1 \(isPartial ? "206 Partial Content" : "200 OK")\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\n"
         head += "Content-Length: \(last - first + 1)\r\n"
         if isPartial { head += "Content-Range: bytes \(first)-\(last)/\(content.count)\r\n" }
+        if let pace {
+            send(head + "Connection: close\r\n\r\n", Data(), connection, closes: false)
+            return trickle(content.subdata(in: first..<(last + 1)), pace, connection)
+        }
         let sent = limit.map { max(0, min(last + 1, $0) - first) } ?? (last - first + 1)
         send(head + "Connection: close\r\n\r\n", content.subdata(in: first..<(first + sent)), connection, closes: limit == nil)
+    }
+
+    private func trickle(_ rest: Data, _ pace: (path: String, bytes: Int), _ connection: NWConnection) {
+        let part = Data(rest.prefix(pace.bytes / 20)), after = Data(rest.dropFirst(part.count))
+        connection.send(content: part, isComplete: after.isEmpty, completion: .contentProcessed { error in
+            guard error == nil else { return }
+            self.sent[pace.path, default: 0] += part.count
+            guard !after.isEmpty else { return }
+            self.queue.asyncAfter(deadline: .now() + 0.05) { self.trickle(after, pace, connection) }
+        })
     }
 
     private func send(_ head: String, _ body: Data, _ connection: NWConnection, closes: Bool = true) {

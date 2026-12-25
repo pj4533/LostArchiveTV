@@ -28,6 +28,16 @@ struct NetworkConditions: Equatable, Sendable {
         return maximum
     }
 
+    /// How many videos to prime, see `PlaybackQueue`. Most cost about 3 MB, so only where data is free.
+    func primed(maximum: Int) -> Int { isGenerous ? maximum : 0 }
+
+    /// How many videos may load at the same time.
+    func parallel(maximum: Int) -> Int {
+        if isConstrained { return min(1, maximum) }
+        if isExpensive { return min(2, maximum) }
+        return maximum
+    }
+
     /// Neither metered nor in Low Data Mode, such as wifi at home.
     var isGenerous: Bool { !isExpensive && !isConstrained }
 }

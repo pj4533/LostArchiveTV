@@ -158,6 +158,11 @@ func makeQueue(_ source: FeedSource, _ library: Library, _ configuration: Playba
 @MainActor
 extension PlaybackQueue {
     var livePlayers: Int { allSlots.filter { $0.player != nil }.count }
+    /// Without the ones that only load the first seconds of videos further away. There are never many of those.
+    var keptPlayers: Int {
+        #expect(livePlayers <= 7 + configuration.mostLoads)
+        return allSlots.filter { $0.player != nil && ($0 === current || liveIDs.contains($0.id)) }.count
+    }
     var isPlayingCurrent: Bool { (current?.player?.rate ?? 0) > 0 }
 
     func readyAhead(_ count: Int) -> Bool { ahead.count >= count && ahead.prefix(count).allSatisfy(\.isReady) }

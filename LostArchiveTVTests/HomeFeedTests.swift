@@ -245,19 +245,19 @@ struct HomeFeedTests {
     func longRun_keepsTheDataOfTheNearestVideosOnly_andStillGoesBack() async throws {
         let model = try await makeModel()
         let queue = model.feedQueue
-        for _ in 0..<12 {
+        for _ in 0..<16 {
             await eventually("ready") { queue.current != nil && queue.next?.isReady == true }
             queue.advance()
         }
-        await eventually("released") { queue.behind.filter(\.holdsData).count <= queue.configuration.keepData }
+        await eventually("released") { queue.behind.filter(\.holdsData).count <= queue.configuration.primeDepth }
         let first = try #require(queue.behind.first)
         #expect(!first.holdsData && first.video != nil && first.player == nil)
-        for _ in 0..<12 {
+        for _ in 0..<16 {
             queue.goBack()
             await eventually("ready again") { queue.current?.isReady == true }
         }
         #expect(queue.current === first && queue.isPlayingCurrent)
-        #expect(queue.ahead.filter(\.holdsData).count <= queue.configuration.keepData)
+        #expect(queue.ahead.filter(\.holdsData).count <= queue.configuration.primeDepth)
         queue.endSession()
     }
 }

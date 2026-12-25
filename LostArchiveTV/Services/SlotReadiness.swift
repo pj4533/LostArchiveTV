@@ -27,6 +27,8 @@ enum SlotReadiness {
         var lacksPicture = false
         /// All loaded seconds, wherever they are. Growth means that data is still arriving.
         var totalLoaded = 0.0
+        /// Everything downloaded into the asset so far, also by players before this one.
+        var bytes: Int64 = 0
     }
 
     static func isReady(_ snapshot: Snapshot) -> Bool {
@@ -34,10 +36,21 @@ enum SlotReadiness {
         return snapshot.isLikelyToKeepUp || snapshot.isBufferFull || isBuffered(snapshot)
     }
 
+    /// Seconds of video to load before a player is released, so that the next one on the same asset can start from them.
+    /// It decodes the first pictures at once, for which 3 seconds were often too little: half of the new players then
+    /// waited for the server, up to a second.
+    static let primedSeconds = 5.0
+
+    /// The promise that data keeps up is worth nothing here, because it ends with this player. New players that found
+    /// one second of video took up to three seconds to get ready.
+    static func isEnoughToPrime(_ snapshot: Snapshot) -> Bool {
+        isReady(snapshot) && (snapshot.isBufferFull || isBuffered(snapshot, seconds: primedSeconds))
+    }
+
     /// Enough is loaded, whatever the player says about it.
-    static func isBuffered(_ snapshot: Snapshot) -> Bool {
+    static func isBuffered(_ snapshot: Snapshot, seconds: Double = neededSeconds) -> Bool {
         // The last fraction of a second is often not reported as loaded, hence the half-second slack.
-        let needed = snapshot.remaining.map { min(neededSeconds, $0 - 0.5) } ?? neededSeconds
+        let needed = snapshot.remaining.map { min(seconds, $0 - 0.5) } ?? seconds
         return snapshot.bufferedAhead >= needed
     }
 }
@@ -49,6 +62,10 @@ extension SlotReadiness {
         return max(0, (Double(bytes) - duration * 300) * 8 / bitrate)
     }
 
+    static func downloadedBytes(of item: AVPlayerItem) -> Int64 {
+        (item.accessLog()?.events ?? []).reduce(Int64(0)) { $0 + max(0, $1.numberOfBytesTransferred) }
+    }
+
     /// For a video without sound, AVPlayer claims that everything is loaded as soon as it knows the length, and
     /// plays on with a frozen picture when no data comes. Only its byte count can be trusted. Many archive films
     /// are silent. Nil when the item has sound, or is not streamed.
@@ -56,7 +73,7 @@ extension SlotReadiness {
         guard item.status == .readyToPlay, (item.asset as? AVURLAsset)?.url.isFileURL == false else { return nil }
         let tracks = item.tracks.compactMap(\.assetTrack)
         guard !tracks.isEmpty, !tracks.contains(where: { $0.mediaType == .audio }) else { return nil }
-        let bytes = (item.accessLog()?.events ?? []).reduce(Int64(0)) { $0 + max(0, $1.numberOfBytesTransferred) }
+        let bytes = downloadedBytes(of: item)
         let bitrate = tracks.reduce(0.0) { $0 + Double($1.estimatedDataRate) }
         return seconds(inBytes: bytes, bitrate: bitrate, duration: item.duration.seconds)
     }
@@ -116,6 +133,7 @@ extension SlotReadiness.Snapshot {
                   remaining: duration.isFinite && now.isFinite ? max(0, duration - now) : nil,
                   time: now.isFinite ? now : 0,
                   isDoubtful: streamed != nil,
-                  totalLoaded: total)
+                  totalLoaded: total,
+                  bytes: SlotReadiness.downloadedBytes(of: item))
     }
 }

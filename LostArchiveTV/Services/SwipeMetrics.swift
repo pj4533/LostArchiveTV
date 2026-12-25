@@ -24,6 +24,9 @@ enum SwipeMetrics {
     static func landed(_ slot: QueueSlot, how: String, feed: String, isOnScreen: @escaping @MainActor () -> Bool) {
         let start = Date()
         event("landed", ["id": slot.identifier, "slot": "\(slot.number)", "dir": how, "feed": feed, "ready": "\(slot.isReady)",
+                         "state": slot.landingState,
+                         "age_ms": slot.loadBegan.map { "\(Int((ProcessInfo.processInfo.systemUptime - $0) * 1000))" } ?? "",
+                         "host": slot.source?.playURL.host ?? "",
                          "buffered": String(format: "%.1f", slot.bufferedAhead),
                          "itemStatus": "\(slot.lastReading?.status.rawValue ?? -1)"])
         let id = slot.identifier

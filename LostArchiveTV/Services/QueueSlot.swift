@@ -40,7 +40,15 @@ final class QueueSlot: ObservableObject, Identifiable {
     /// Pictures of this video to show until it plays, best first.
     @Published var stillFrames: [URL]
 
+    /// The asset holds the first seconds from the place where the video starts. With a player it is ready in a
+    /// few tenths of a second, without waiting for the server. Stays true while it gets that player.
+    @Published var isPrimed = false
+    /// Where those seconds begin. A player that starts anywhere else, even at a keyframe nearby, has to ask the server.
+    var primedTime: Double?
+
     var isReady: Bool { state == .ready }
+    /// A swipe to it plays at once, or a moment later.
+    var isSwipeReady: Bool { isReady || isPrimed }
     var isUnavailable: Bool { if case .unavailable = state { return true } else { return false } }
     var isLoading: Bool { state == .resolving || state == .buffering }
 
@@ -64,11 +72,15 @@ final class QueueSlot: ObservableObject, Identifiable {
 
     // Times are system uptimes in seconds
     var loadStarted = 0.0
+    /// When this load began, across retries. Nil while there is nothing to wait for.
+    var loadBegan: Double?
     var lastProgress = 0.0
     var totalLoaded = 0.0
     var stalledSince: Double?
     /// The video's asset may hold downloaded data, which outlives the player.
     var holdsData = false
+    /// How much, about.
+    var heldBytes: Int64 = 0
     /// Reads the file's index before there is a player.
     var opening: Task<Void, Never>?
     /// When the player began to decode the first pictures.
@@ -105,7 +117,27 @@ final class QueueSlot: ObservableObject, Identifiable {
         opening?.cancel()
         opening = nil
         video = video?.playing(from: source)
+        forgetData()
+    }
+
+    /// The video has a new asset, or will get one.
+    func forgetData() {
         holdsData = false
+        heldBytes = 0
+        primedTime = nil
+        if isPrimed { isPrimed = false }
+    }
+
+    /// For the log: what a landing finds.
+    var landingState: String {
+        switch state {
+        case .ready: return "ready"
+        case .unavailable: return "unavailable"
+        case _ where isPrimed: return "primed"
+        case .waiting: return "waiting"
+        case .idle: return video == nil ? "planned" : "parked"
+        case .resolving, .buffering: return "loading"
+        }
     }
 
     /// Stops loading and lets go of the player.
