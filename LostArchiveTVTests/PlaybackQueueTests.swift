@@ -374,6 +374,8 @@ struct PlaybackQueueControlTests {
         let old = Set(queue.ahead.map(\.identifier))
         queue.reset(keepingCurrent: true)
         #expect(queue.current === current && queue.previous === previous && queue.isPlayingCurrent)
+        // The old ones stay until there are new ones
+        await eventually("all replaced") { !queue.ahead.isEmpty && old.isDisjoint(with: queue.ahead.map(\.identifier)) }
         await eventually("new videos ready") { queue.readyAhead(3) }
         #expect(old.isDisjoint(with: queue.ahead.map(\.identifier)))
         queue.endSession()

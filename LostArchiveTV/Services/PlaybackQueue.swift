@@ -371,6 +371,9 @@ final class PlaybackQueue: ObservableObject {
     }
 
     private func leave(_ slot: QueueSlot) {
+        // Once it played, it has moved on from its first picture
+        if slot.isReady { slot.picture = nil }
+        slot.isPictured = false
         guard let player = slot.player else { return }
         player.pause()
         slot.observer?.report()
@@ -382,8 +385,6 @@ final class PlaybackQueue: ObservableObject {
     func land(on slot: QueueSlot, how: String) {
         current = slot
         lastActivity = now
-        slot.picture = nil
-        slot.isPictured = false
         stopReason = nil
         slot.isVisited = true
         wantsPlayback = true

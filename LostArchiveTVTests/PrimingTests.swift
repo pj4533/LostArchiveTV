@@ -326,7 +326,9 @@ struct PrimingTests {
         await eventually("ready", within: 0.4) { previous.isReady }
         #expect(abs((previous.lastReading?.time ?? 0) - place) < 0.05)
         #expect(queue.goBack() === previous && queue.isPlayingCurrent)
-        #expect(previous.picture == nil, "it moves on from there")
+        #expect(previous.picture != nil, "stays until the player shows its own")
+        queue.advance()
+        #expect(previous.picture == nil, "it has moved on from there")
         queue.setInteracting(false)
         queue.endSession()
     }

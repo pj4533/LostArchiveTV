@@ -240,7 +240,8 @@ struct RandomFeedSourceTests {
         }
         let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30))
         let queue = PlaybackQueue(source: source, configuration: .quick, connectivity: AsyncStream { $0.yield(NetworkConditions()) }) {
-            let isFirst = await library.lookupCount("a") == 0
+            // The two that take part in the race at the start. Lookups run side by side, in any order.
+            let isFirst = await library.lookupCount("a") < 2
             let video = try await library.resolve($0)
             if isFirst, $0.identifier.identifier == "a" { try await Task.sleep(for: .milliseconds(400)) }
             return video

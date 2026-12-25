@@ -46,7 +46,10 @@ extension PlaybackQueue {
 
     /// Before the start position is reached, the playhead says nothing about where the user was.
     private func rememberPosition(_ slot: QueueSlot) {
-        if slot.isVisited, slot.isPositioned, slot.hadPicture, let reading = slot.lastReading { slot.resumeTime = reading.time }
+        guard slot.isVisited, slot.isPositioned, slot.hadPicture, let reading = slot.lastReading else { return }
+        slot.resumeTime = reading.time
+        // The one on screen has moved on from its first picture
+        if slot === current { slot.picture = nil }
     }
 
     func discard(_ slot: QueueSlot) {
