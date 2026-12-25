@@ -27,6 +27,9 @@ class IdentifierSelectionService {
     private let usedPoolKey = "IdentifierSelectionUsedPool"
     private let lastPreferencesHashKey = "IdentifierSelectionLastPreferencesHash"
 
+    /// Videos are picked on background threads, by several feeds at a time. Guards the pools below.
+    private let lock = NSLock()
+
     // In-memory cache of the selection pools
     private var availableSelectionPool: [String] = []
     private var usedSelectionPool: [String] = []
@@ -151,6 +154,10 @@ class IdentifierSelectionService {
     /// - Returns: A randomly selected identifier based on user preferences
     func selectRandomIdentifier(from allIdentifiers: [ArchiveIdentifier], collections: [ArchiveCollection],
                                 excluding: Set<String> = []) -> ArchiveIdentifier? {
+        lock.withLock { select(from: allIdentifiers, excluding: excluding) }
+    }
+
+    private func select(from allIdentifiers: [ArchiveIdentifier], excluding: Set<String>) -> ArchiveIdentifier? {
         // True on a fresh install, where nothing is saved yet
         let useDefault = preferences.shouldUseDefaultCollections()
         
