@@ -14,6 +14,25 @@ struct ArchiveFile: Codable, Equatable {
     let length: String?
     /// For a derivative, the name of the file the Internet Archive made it from.
     var original: String? = nil
+    /// Set to `true` for files that the servers refuse to everybody.
+    var `private`: LenientFlag? = nil
+}
+
+/// A yes or no that some items write as text. Anything unexpected is a no, because it must not make an item unreadable.
+struct LenientFlag: Codable, Equatable {
+    var isSet: Bool
+
+    init(_ isSet: Bool) { self.isSet = isSet }
+
+    init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        isSet = (try? value.decode(Bool.self)) ?? ((try? value.decode(String.self))?.lowercased() == "true")
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var value = encoder.singleValueContainer()
+        try value.encode(isSet)
+    }
 }
 
 extension ArchiveFile {
@@ -30,6 +49,8 @@ extension ArchiveFile {
         }
         return seconds > 0 ? seconds : nil
     }
+
+    var isPrivate: Bool { `private`?.isSet ?? false }
 
     var byteCount: Int64? { size.flatMap { Int64($0) } }
 

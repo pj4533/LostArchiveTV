@@ -213,3 +213,37 @@ struct MetadataAnswerTests {
         #expect(metadata.files.first?.original == "a.avi")
     }
 }
+
+/// Files that the metadata already shows to be of no use. Lengths and sizes of real items.
+struct FileOfNoUseTests {
+    /// The upload promises 888 s, but holds the 144 s that its copy has. The larger one used to be chosen.
+    @Test
+    func uploadThatBrokeOff_goesBehindItsShorterCopy() {
+        let robotics = [
+            archiveFile("lets_talk_robotics_1998.mp4", "MPEG4", size: 35_841_428, length: "887.65"),
+            archiveFile("lets_talk_robotics_1998_512kb.mp4", "512Kb MPEG4", size: 11_526_636, length: "144.37",
+                        original: "lets_talk_robotics_1998.mp4"),
+        ]
+        #expect(PlayableFileSelector.copies(of: robotics[0].name, in: robotics).map(\.name)
+                == ["lets_talk_robotics_1998_512kb.mp4", "lets_talk_robotics_1998.mp4"])
+        #expect(PlayableFileSelector.selectFiles(from: ArchiveItem.oilIndustry).map(\.name) == ["EvolutionOfTheOilIndustry.mp4"])
+        #expect(PlayableFileSelector.selectFiles(from: [robotics[0]]).count == 1, "better than nothing")
+    }
+
+    /// `WTXF_20141010_210000_FOX_29_News_at_Five`, like most TV recordings: every server answers 401 or 403.
+    @Test(arguments: [#""true""#, "true"])
+    func privateFiles_areNotOffered(mark: String) throws {
+        let json = #"{"files":[{"name":"news.mp4","format":"h.264","size":"100","length":"60","private":"# + mark + "}]}"
+        let files = try ArchiveService.decodeMetadata(Data(json.utf8)).files
+        #expect(files.count == 1 && PlayableFileSelector.selectFiles(from: files).isEmpty)
+    }
+
+    /// Only the upload of `youtube-2pudyiPBqvI` is private. And an odd mark must not make an item unreadable.
+    @Test
+    func publicCopies_ofPrivateFiles_stillPlay() throws {
+        let json = #"{"files":[{"name":"a.mkv","format":"Matroska","private":"true"},"#
+            + #"{"name":"a.mp4","format":"h.264","original":"a.mkv"},{"name":"b.mp4","format":"h.264","private":{"x":1}}]}"#
+        let files = try ArchiveService.decodeMetadata(Data(json.utf8)).files
+        #expect(PlayableFileSelector.selectFiles(from: files).map(\.name) == ["a.mp4", "b.mp4"])
+    }
+}

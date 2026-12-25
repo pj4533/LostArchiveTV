@@ -47,9 +47,11 @@ enum PlayableFileSelector {
             .map { _, copies in copies.sorted { preference($0, in: byName) < preference($1, in: byName) } }
     }
 
-    /// Whether the player can use the file. Empty files are leftovers of failed encodes.
+    /// Whether the player can use the file. Empty files are leftovers of failed encodes, and private ones are not served.
     static func isPlayable(_ file: ArchiveFile) -> Bool {
         if let byteCount = file.byteCount, byteCount <= 0 { return false }
+        // Every server answers 401 or 403, with and without a login. TV recordings are the usual case.
+        if file.isPrivate { return false }
         if file.name.lowercased().hasSuffix(".mp4") { return true }
         return ["h.264 IA", "h.264", "MPEG4"].contains(file.format ?? "")
     }
@@ -94,7 +96,7 @@ enum PlayableFileSelector {
     }
 
     private static func rank(_ file: ArchiveFile, in byName: [String: ArchiveFile]) -> Int {
-        if isCutShort(file, in: byName) { return 6 }
+        if isCutShort(file, in: byName) || isBrokenOff(file, in: byName) { return 6 }
         if file.original == nil, isHuge(file) { return 5 }
         switch file.format ?? "" {
         case "h.264 IA": return 0
@@ -111,18 +113,30 @@ enum PlayableFileSelector {
     }
 
     /// True when a copy stops well before its original does.
-    ///
-    /// A length mismatch can also mean that the *original* is damaged: its header promises 1983 s, but the upload
-    /// broke off after 397 s, and the copy holds everything that exists (`EvolutionOfTheOilIndustry`). Such an
-    /// original has fewer bits per promised second than its own smaller copy, which a sound original never has.
     private static func isCutShort(_ file: ArchiveFile, in byName: [String: ArchiveFile]) -> Bool {
         let root = rootOriginal(of: file, in: byName)
-        guard root != file.name, let original = byName[root],
-              let length = file.duration, let originalLength = original.duration,
-              length < originalLength * minimumLengthShare else { return false }
-        if let copyBitrate = file.averageBitrate, let originalBitrate = original.averageBitrate {
-            return originalBitrate >= copyBitrate
+        guard root != file.name, let original = byName[root], isShorter(file, than: original) else { return false }
+        return !isBrokenOff(original, showsIn: file)
+    }
+
+    /// True for an upload that broke off, when there is a copy that holds everything that arrived.
+    private static func isBrokenOff(_ file: ArchiveFile, in byName: [String: ArchiveFile]) -> Bool {
+        byName.values.contains {
+            $0.name != file.name && isPlayable($0) && rootOriginal(of: $0, in: byName) == file.name
+                && isShorter($0, than: file) && isBrokenOff(file, showsIn: $0)
         }
-        return true
+    }
+
+    private static func isShorter(_ copy: ArchiveFile, than original: ArchiveFile) -> Bool {
+        guard let length = copy.duration, let originalLength = original.duration else { return false }
+        return length < originalLength * minimumLengthShare
+    }
+
+    /// A length mismatch can mean that the *original* is damaged: its header promises 1983 s, but the upload broke off
+    /// after 397 s, and the copy holds everything that exists (`EvolutionOfTheOilIndustry`). Such an original has fewer
+    /// bits per promised second than its own smaller copy, which a sound original never has.
+    private static func isBrokenOff(_ original: ArchiveFile, showsIn copy: ArchiveFile) -> Bool {
+        guard let copyBitrate = copy.averageBitrate, let originalBitrate = original.averageBitrate else { return false }
+        return originalBitrate < copyBitrate
     }
 }
