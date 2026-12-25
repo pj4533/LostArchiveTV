@@ -73,6 +73,29 @@ struct ClipTypeTests {
         queue.endSession()
     }
 
+    /// The primed data begins at the keyframe. A player that starts a fraction of a millisecond before it needs the ten
+    /// seconds from the keyframe before, which nobody has loaded. Real: `railroadin_1929`.
+    @Test
+    func unevenKeyframes_primedVideoStartsFromWhatItHas() async throws {
+        let server = try await TestVideoServer.start(serving: try QueueTestClips.file("uneven-keyframes"))
+        defer { server.stop() }
+        let library = Library(good: try QueueTestClips.file("ordinary"), ["odd": .plays([try server.url("paced-8000", "odd.mp4")])], startPosition: 22)
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.lookahead = 1
+        configuration.slowAfter = 20
+        configuration.stallDeadline = 10
+        let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "b", "c", "e", "f", "odd"] + (0..<30).map { "d\($0)" }) }), library, configuration)
+        queue.start()
+        let odd = try #require(queue.ahead.first { $0.identifier == "odd" })
+        await eventually("primed") { odd.isPrimed && odd.player == nil }
+        let place = try #require(odd.primedTime)
+        #expect(abs(place - 20.802493) < 0.001, "\(place)")
+        for _ in 0..<4 { queue.advance() }
+        await eventually("ready from what it has", within: 0.6) { odd.isReady }
+        #expect((odd.lastReading?.time ?? 0) >= place)
+        queue.endSession()
+    }
+
     /// With keyframes at the usual distance the video still starts near the chosen place.
     @Test
     func ordinaryKeyframes_keepTheStartNearTheChosenPlace() async throws {

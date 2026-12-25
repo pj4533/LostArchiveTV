@@ -15,6 +15,8 @@ aac=(-c:a aac -b:a 8k -ac 1 -flags:a +bitexact)
 ff -f lavfi -i "$(picture 40)" -f lavfi -i "$(sound 40)" "${x264[@]}" -g 40 "${aac[@]}" -movflags +faststart ordinary.mp4
 # One keyframe, at the very start
 ff -f lavfi -i "$(picture 40)" -f lavfi -i "$(sound 40)" "${x264[@]}" -g 9999 -keyint_min 9999 "${aac[@]}" -movflags +faststart one-keyframe.mp4
+# A keyframe every 10.4 s, at times that are not whole 600ths of a second. The third is at 20.802493 s.
+ff -f lavfi -i "testsrc=size=128x96:rate=12835/1335:duration=40,format=yuv420p" -f lavfi -i "$(sound 40)" "${x264[@]}" -g 100 -keyint_min 100 "${aac[@]}" -video_track_timescale 12835 -movflags +faststart uneven-keyframes.mp4
 # The same streams as ordinary.mp4 in another order: all pictures, then all sound
 python3 "$here/relayout.py" ordinary.mp4 sound-apart.mp4 --chunks split
 # The index behind the data

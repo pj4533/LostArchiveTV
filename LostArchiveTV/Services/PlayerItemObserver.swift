@@ -85,10 +85,16 @@ final class PlayerItemObserver {
         tokens = []
     }
 
+    /// Never before the given time. Primed data often begins exactly at a keyframe. Rounded down to a 600th of a second, the
+    /// place is just before it, and then the picture needs everything since the keyframe before, which has not loaded.
+    static func exact(_ seconds: Double) -> CMTime {
+        CMTime(value: Int64((seconds * 90_000).rounded(.up)) + 1, timescale: 90_000)
+    }
+
     /// Every seek while the video loads goes through here, so that the output stays on until it has ended.
     func seek(to seconds: Double, toleranceBefore: CMTime, toleranceAfter: CMTime, completion: @escaping @MainActor (Bool) -> Void) {
         seeks += 1
-        item.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: toleranceBefore, toleranceAfter: toleranceAfter
+        item.seek(to: Self.exact(seconds), toleranceBefore: toleranceBefore, toleranceAfter: toleranceAfter
         ) { finished in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
