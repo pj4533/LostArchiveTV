@@ -266,6 +266,30 @@ struct PlaybackQueueFaultTests {
         queue.endSession()
     }
 
+    /// The status of an item can change while it is being read. One early "ready" is enough to let a black video through.
+    @Test
+    func videoWithoutAPicture_isNeverReportedAsReady_howeverFastItOpens() async throws {
+        let bad = try await QueueTestClips.shared.clipWithUnknownPicture(seconds: 30)
+        var opened = 0, wronglyReady = 0
+        for _ in 0..<30 {
+            var isOpen = Set<Int>()
+            let players = (0..<8).map { _ in AVPlayer(url: bad) }
+            let observers = players.enumerated().compactMap { index, player in
+                player.currentItem.map {
+                    PlayerItemObserver(item: $0, start: 0) { event in
+                        guard case .changed(let snapshot) = event, snapshot.status == .readyToPlay else { return }
+                        isOpen.insert(index)
+                        if SlotReadiness.isReady(snapshot) { wronglyReady += 1 }
+                    }
+                }
+            }
+            await eventually("opened") { isOpen.count == players.count }
+            opened += isOpen.count
+            observers.forEach { $0.invalidate() }
+        }
+        #expect(opened == 240 && wronglyReady == 0)
+    }
+
     @Test
     func videoWithoutAPicture_playsFromAnotherCopy() async throws {
         let good = try await QueueTestClips.shared.clip(seconds: 30)

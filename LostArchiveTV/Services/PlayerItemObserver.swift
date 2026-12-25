@@ -87,6 +87,8 @@ final class PlayerItemObserver {
         needsAnotherRead = false
         readQueue.async { [weak self, item, start, generation, hasPicture, openSince] in
             let now = ProcessInfo.processInfo.systemUptime
+            // Before the picture: an item that opens in between would count as ready without having been checked
+            var snapshot = SlotReadiness.Snapshot(item: item, start: start)
             let picture = hasPicture ? .shown : SlotReadiness.picture(of: item, openFor: now - (openSince ?? now))
             let isOpen = item.status == .readyToPlay
             let event: Event
@@ -95,7 +97,6 @@ final class PlayerItemObserver {
             } else if picture == .missing {
                 event = .failed(.noPicture)
             } else {
-                var snapshot = SlotReadiness.Snapshot(item: item, start: start)
                 snapshot.lacksPicture = picture == .doubtful
                 event = .changed(snapshot)
             }
