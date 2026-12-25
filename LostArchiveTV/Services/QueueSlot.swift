@@ -196,6 +196,11 @@ final class QueueSlot: ObservableObject, Identifiable {
         }
     }
 
+    /// For the log: what kind of file it is. Only its extension, until the app looks into files.
+    var kindName: String { (source?.file.name as NSString?)?.pathExtension.lowercased() ?? "" }
+    /// For the log: how its bytes reach the player. So far the player always loads the address itself.
+    var methodName: String { "direct" }
+
     /// Stops loading and lets go of the player.
     func releasePlayer() {
         loadNumber += 1

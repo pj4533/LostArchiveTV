@@ -408,9 +408,9 @@ final class PlaybackQueue: ObservableObject {
         if slot.isReady, let remaining = slot.lastReading?.remaining, remaining < 0.5 {
             slot.player?.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
         }
-        SwipeMetrics.landed(slot, how: how, feed: configuration.feedName) { [weak self, weak slot] in
-            self?.current === slot
-        }
+        SwipeMetrics.landed(slot, how: how, feed: configuration.feedName, isOnScreen: { [weak self, weak slot] in
+            slot != nil && self?.current === slot
+        }, isWanted: { [weak self] in self.map { $0.wantsPlayback && !$0.isPaused } ?? false })
         if !slot.isReady {
             SwipeMetrics.event("landed_unready", ["dir": how, "feed": configuration.feedName, "id": slot.identifier,
                                                   "state": "\(slot.state)".components(separatedBy: "(")[0],
