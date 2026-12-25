@@ -110,13 +110,11 @@ struct VideoInfoOverlay: View {
             } else if trimStep == .trimming,
                       let downloadedURL = downloadedVideoURL,
                       let trimStart {
-                // Trim view - now using our new coordinator approach with pause/resume
                 ZStack {
                     VideoTrimView(
                         videoURL: downloadedURL,
                         currentTime: trimStart.time,
-                        duration: trimStart.duration,
-                        playbackManager: viewModel.playbackManager
+                        duration: trimStart.duration
                     )
                 }
             } else {

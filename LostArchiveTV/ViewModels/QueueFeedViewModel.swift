@@ -99,8 +99,8 @@ class QueueFeedViewModel: BaseVideoViewModel {
         let duration: CMTime
     }
 
-    /// Pauses the current video for trimming. Nil, without a pause, when it has not loaded: the trim screen uses its
-    /// player and needs its length.
+    /// Pauses the current video for trimming. Nil, without a pause, when it has not loaded: then nobody knows yet
+    /// where in the video to start.
     func beginTrimming() -> TrimStart? {
         guard feedQueue.current?.isReady == true, let time = currentVideoTime, let duration = currentVideoDuration,
               time.isNumeric, duration.isNumeric else { return nil }

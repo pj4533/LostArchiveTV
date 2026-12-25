@@ -281,7 +281,7 @@ struct ListFeedTests {
 
     // MARK: - #115
 
-    /// The trim view uses the player on screen. It used to get an empty playback manager.
+    /// The trim view plays the download by itself. The feed gets its player back exactly as it was.
     @Test
     func trimming_hasTheVideoOnScreen() async throws {
         let model = try search(["a", "b"], await library())
@@ -292,11 +292,16 @@ struct ListFeedTests {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("trim-\(UUID().uuidString).mp4")
         try FileManager.default.copyItem(at: try await QueueTestClips.shared.clip(seconds: 30), to: file)
         let trim = VideoTrimViewModel(assetURL: file, currentPlaybackTime: CMTime(seconds: 1, preferredTimescale: 600),
-                                      duration: CMTime(seconds: 30, preferredTimescale: 600), playbackManager: model.playbackManager)
+                                      duration: CMTime(seconds: 30, preferredTimescale: 600))
+        let feedPlayer = try #require(model.feedQueue.current?.player)
+        let settings = (feedPlayer.automaticallyWaitsToMinimizeStalling, feedPlayer.actionAtItemEnd, feedPlayer.currentTime())
         await trim.prepareForTrimming()
-        #expect(trim.error == nil && trim.player === model.feedQueue.current?.player)
+        #expect(trim.failure == nil && trim.player !== feedPlayer && trim.player.currentItem != nil)
+        trim.togglePlayback()
         await eventually("thumbnails") { trim.thumbnails.contains { $0 != nil } }
+        #expect(!model.feedQueue.isPlayingCurrent && feedPlayer.currentTime() == settings.2)
         trim.prepareForDismissal()
+        #expect(feedPlayer.automaticallyWaitsToMinimizeStalling == settings.0 && feedPlayer.actionAtItemEnd == settings.1)
         model.feedQueue.setPaused(false, reason: .trim)
         #expect(model.feedQueue.isPlayingCurrent)
         model.close()

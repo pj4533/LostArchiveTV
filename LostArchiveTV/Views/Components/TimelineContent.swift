@@ -16,11 +16,7 @@ struct TimelineContent: View {
     
     var body: some View {
         ZStack(alignment: .center) {
-            // Calculate window times
-            let timeWindow = viewModel.calculateVisibleTimeWindow()
-            
-            // Render thumbnails if available
-            renderThumbnails(timeWindow: timeWindow)
+            ThumbnailsContainer(thumbnails: viewModel.thumbnails, thumbnailHeight: thumbnailHeight)
             
             // Get handle positions from view model
             let startPos = viewModel.timeToPosition(timeInSeconds: viewModel.startTrimTime.seconds, timelineWidth: timelineWidth)
@@ -47,36 +43,6 @@ struct TimelineContent: View {
     
     // MARK: - Helper Views
 
-    @ViewBuilder
-    private func renderThumbnails(timeWindow: (start: Double, end: Double)) -> some View {
-        Group {
-            if viewModel.thumbnails.isEmpty {
-                // Show placeholder until thumbnails load
-                Rectangle()
-                    .fill(Color.gray.opacity(0.3))
-                    .frame(height: thumbnailHeight)
-                    .overlay(
-                        Text("Loading thumbnails...")
-                            .foregroundColor(.white.opacity(0.7))
-                            .font(.caption)
-                    )
-                    .onAppear {
-                        // Log timeline loading state
-                    }
-            } else {
-                ThumbnailsContainer(
-                    viewModel: viewModel,
-                    timeWindow: timeWindow,
-                    timelineWidth: timelineWidth,
-                    thumbnailHeight: thumbnailHeight
-                )
-                .onAppear {
-                    // Log thumbnails ready
-                }
-            }
-        }
-    }
-    
     private func renderPlayhead(position: CGFloat) -> some View {
         Rectangle()
             .fill(Color.white)
@@ -88,7 +54,7 @@ struct TimelineContent: View {
     private func renderLeftOverlay(position: CGFloat) -> some View {
         Rectangle()
             .fill(Color.black.opacity(0.5))
-            .frame(width: position, height: thumbnailHeight)
+            .frame(width: max(0, position), height: thumbnailHeight)
             .position(x: position/2, y: thumbnailHeight/2)
     }
     
@@ -103,7 +69,7 @@ struct TimelineContent: View {
         Rectangle()
             .fill(Color.clear)
             .border(Color.white, width: 2)
-            .frame(width: width, height: thumbnailHeight)
+            .frame(width: max(0, width), height: thumbnailHeight)
             .position(x: startPos + width/2, y: thumbnailHeight/2)
     }
     
