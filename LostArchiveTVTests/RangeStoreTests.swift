@@ -123,7 +123,9 @@ struct RangeStoreTests {
         let good = try await RangeServer(content)
         let store = Self.store()
         let file = Self.file([try silent.url(), try good.url()], size: content.count)
+        let began = ProcessInfo.processInfo.systemUptime
         #expect(try await store.bytes(0..<Int64(content.count), of: file) == content)
+        #expect(ProcessInfo.processInfo.systemUptime - began < 8, "It waits for a second of silence, and not for the system's minute")
         #expect(silent.requests.count == 1)
         #expect(good.requests.map(\.range) == [100_000..<content.count])
     }
@@ -197,6 +199,46 @@ struct RangeStoreTests {
         let file = Self.file([first, second, third], item: "other")
         #expect(try await store.bytes(0..<1000, of: file) == content)
         #expect(await store.counts(of: file).lastStatus == [first: 404, second: 403, third: 206])
+    }
+
+    @Test func manyReadersWithRandomTrouble_getExactlyTheirBytes() async throws {
+        let content = RangeServer.content(12 * Self.block + 77)
+        let script: RangeServer.Script = { request in
+            switch request.number % 7 {
+            case 1: .cut(request.number * 7919 % 400_000)
+            case 3: .status(500)
+            case 5: .cut(0)
+            default: .content
+            }
+        }
+        let servers = [try await RangeServer(content, script: script), try await RangeServer(content, script: script)]
+        let folder = TestFolder()
+        var configuration = Self.quick
+        configuration.memoryBytes = 3 * Self.block
+        configuration.delays = [0, 0.02]
+        let store = Self.store(configuration, disk: DiskCache(folder: folder.url, mostBytes: 6 * Self.block))
+        let file = Self.file(try servers.map { try $0.url() }, size: content.count)
+
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for index in 0..<40 {
+                let first = index * 104_729 % (content.count - 1), count = 1 + index * 65_537 % 1_500_000
+                let range = first..<min(content.count, first + count)
+                group.addTask {
+                    let reader = Task { try await store.bytes(Int64(range.lowerBound)..<Int64(range.upperBound), of: file) }
+                    if index % 5 == 0 {
+                        try await Task.sleep(for: .milliseconds(index))
+                        reader.cancel()
+                        _ = try? await reader.value
+                    } else {
+                        let bytes = try await reader.value
+                        #expect(bytes == content.subdata(in: range), "\(range)")
+                    }
+                }
+            }
+            try await group.waitForAll()
+        }
+        #expect(await store.counts(of: file).missing == 0)
+        #expect(await store.memoryBytes <= configuration.memoryBytes)
     }
 
     // MARK: - Another content
@@ -330,8 +372,10 @@ struct RangeStoreTests {
         let file = Self.file([try server.url()], size: content.count)
         let reader = Task { try await store.bytes(0..<Int64(content.count), of: file) }
         try #require(try await Self.until { await store.counts(of: file).network == 100_000 })
+        let changed = ProcessInfo.processInfo.systemUptime
         await store.networkChanged(NetworkConditions(isExpensive: true))
         #expect(try await reader.value == content)
+        #expect(ProcessInfo.processInfo.systemUptime - changed < 10, "It does not wait for the 30 s of silence")
         #expect(server.requests.map(\.range.lowerBound) == [0, 100_000])
     }
 
