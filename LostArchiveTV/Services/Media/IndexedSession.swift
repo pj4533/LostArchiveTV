@@ -21,6 +21,7 @@ actor IndexedSession: StoredFilm {
     private nonisolated let priority: OSAllocatedUnfairLock<StorePriority>
 
     private var opening: Task<IndexedFilm, Error>?
+    private var source: StoredIndex?
     private var jobs: [Int: Job] = [:]
     /// Fragments that were made, because the player asks again for what was prepared without it.
     private var made: [Int: Data] = [:]
@@ -67,6 +68,7 @@ actor IndexedSession: StoredFilm {
     /// Stops all loading. A session that has ended is not used again.
     func end() {
         isEnded = true
+        if let source { Task { await source.stop() } }
         opening?.cancel()
         jobs.values.forEach { $0.task.cancel() }
         jobs = [:]
@@ -81,10 +83,11 @@ actor IndexedSession: StoredFilm {
     func film() async throws -> IndexedFilm {
         guard !isEnded else { throw CancellationError() }
         if let opening { return try await opening.value }
-        let task = Task { [store, file, limits, carried, ledger, priority] in
+        let task = Task { [weak self, store, file, limits, carried, ledger, priority] in
             let began = ProcessInfo.processInfo.systemUptime
             let size = try await store.size(of: file, priority: priority.withLock { $0 })
             let content = StoredFile(store: store, file: file) { priority.withLock { $0 } }, source = StoredIndex(content, size: size)
+            await self?.reads(source)
             let index = try await MP4Index.open(source, fileBytes: size)
             await source.indexIs(at: index.place)
             let film = try await IndexedFilm(index: index, content: content, limits: limits, pictures: carried.pictures, sounds: carried.sounds)
@@ -101,6 +104,11 @@ actor IndexedSession: StoredFilm {
             if !(error is MP4Error), opening == task { opening = nil }
             throw error
         }
+    }
+
+    private func reads(_ source: StoredIndex) {
+        self.source = source
+        if isEnded { Task { await source.stop() } }
     }
 
     // MARK: - Preparing without a player

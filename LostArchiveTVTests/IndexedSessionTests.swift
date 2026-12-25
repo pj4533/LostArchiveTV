@@ -92,8 +92,9 @@ extension QueueSuites {
             scene.player.play()
             await eventually("moving", within: 15) { scene.watched.time > 2 }
             #expect(!scene.watched.isDead)
-            #expect(scene.watched.pictures > 20)
-            if let level = scene.watched.level { #expect(level > -40) }
+            // The one with the large index has two pictures a second, and nothing to hear
+            #expect(scene.watched.pictures > 3)
+            if let level = scene.watched.level, try await scene.session.film().sound != nil { #expect(level > -40) }
         }
 
         // MARK: - Controls
@@ -292,14 +293,44 @@ extension QueueSuites {
             await eventually("moving", within: 3) { watched.time > 3003.5 }
         }
 
+        /// Half a megabyte in two seconds. After a piece was asked for, the next ones are loaded, and given up when the player jumps.
+        @Test func loadingAhead_followsThePlayer() async throws {
+            let film = try await RepeatedFilm(times: 20, ballast: 500_000), isStuck = OSAllocatedUnfairLock(initialState: false)
+            let (session, web) = try await IndexedSession.serving(film.data) { _ in isStuck.withLock { $0 } ? .silence : .content }
+            func ask(_ piece: Int) async throws {
+                let answer = try #require(await session.answer(for: FragmentPlaylist.pieceName(piece)))
+                while let part = try await answer.next() { #expect(!part.isEmpty) }
+            }
+            try await ask(0)
+            await eventually("eight seconds more") { session.ledger.stretch(from: 0).seconds > 9 }
+            #expect(session.ledger.stretch(from: 0).seconds < 14)
+
+            isStuck.withLock { $0 = true }
+            let old = Task { try await ask(5) }
+            await eventually("asked") { web.openCount > 0 }
+            old.cancel()
+            await eventually("given up", within: 2) { web.openCount == 0 }
+            // The same while nobody waits for the piece
+            isStuck.withLock { $0 = false }
+            try await ask(5)
+            isStuck.withLock { $0 = true }
+            await session.keep(ahead: 20)
+            await eventually("asked ahead") { web.openCount > 0 }
+            let before = web.abandoned
+            let new = Task { try await ask(30) }
+            await eventually("given up", within: 2) { web.abandoned > before }
+            new.cancel()
+            await session.end()
+        }
+
         @Test func sessionThatIsOver_loadsNothingMore() async throws {
             let film = try await RepeatedFilm.long()
             let (session, web) = try await IndexedSession.serving(film.data, pace: 20_000)
             let building = Task { try await session.build(from: 0) }
             await eventually("asked") { web.requests.count > 2 }
             await session.end()
+            await eventually("no request is left", within: 1) { web.openCount == 0 }
             await #expect(throws: (any Error).self) { try await building.value }
-            await eventually("no request is left") { web.openCount == 0 }
         }
     }
 }

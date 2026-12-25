@@ -43,6 +43,12 @@ struct FragmentPlanTests {
         #expect(plan.pieces.allSatisfy { $0.length >= seconds / 2 })
     }
 
+    @Test func shortRest_belongsToTheFragmentBefore() throws {
+        let plan = try FragmentPlan(picture: try Self.picture(110, keys: nil), sound: try Self.sound(220), bytes: 1000)
+        Self.expectWhole(plan, pictures: 0..<110, sound: 0..<220, nil)
+        #expect(plan.pieces.map(\.pictures.count) == [50, 60])
+    }
+
     @Test func farKeyframes_areTakenAsLongAsTheyAreNotLarge() throws {
         let picture = try Self.picture(keys: [0, 750])
         #expect(try FragmentPlan(picture: picture, sound: nil, bytes: 5_000_000).pieces.count == 2)

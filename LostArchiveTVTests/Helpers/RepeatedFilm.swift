@@ -28,13 +28,15 @@ struct RepeatedFilm: Sendable {
     private static let together = Task { try await RepeatedFilm(times: 1500, isApart: false) }
     private static let apart = Task { try await RepeatedFilm(times: 1500, isApart: true) }
 
-    init(times: Int, isApart: Bool) async throws {
+    /// - Parameter ballast: bytes that mean nothing in every keyframe, for a film that is not small.
+    init(times: Int, isApart: Bool = false, ballast: Int = 0) async throws {
         let clip = try Data(contentsOf: try MP4Suites.MP4IndexTests.clip("carried-aac.mp4")), index = try await MP4Suites.MP4IndexTests.open(clip)
         guard index.tracks.count == 2, index.tracks[0].kind == .picture else { throw MP4Error.damaged("not the expected clip") }
         let pictures = try await index.reader(for: index.tracks[0]).samples(0..<Int.max)
         let packets = try await index.reader(for: index.tracks[1]).samples(0..<Int.max)
         func bytes(_ sample: MP4Sample) -> Data { clip.subdata(in: Int(sample.place)..<Int(sample.place) + sample.size) }
-        let pictureBytes = pictures.map(bytes), packetBytes = packets.map(bytes)
+        let nothing = ballast > 0 ? MP4Build.number(ballast + 2, 4) + Data([12]) + Data(repeating: 0xFF, count: ballast) + Data([0x80]) : Data()
+        let pictureBytes = pictures.map { bytes($0) + ($0.isKey ? nothing : Data()) }, packetBytes = packets.map(bytes)
 
         // Four seconds are 62.5 packets of sound, so every other time there is one more
         var order: [(isPicture: Bool, number: Int)] = [], later: [(isPicture: Bool, number: Int)] = [], keys: [Int] = [], offsets: [Int] = []

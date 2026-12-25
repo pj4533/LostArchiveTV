@@ -28,6 +28,8 @@ actor StoredIndex: ByteRangeReader {
     private var pages: [Int64: Task<Data, Error>] = [:]
     private var uses: [Int64: Int] = [:]
     private var count = 0
+    private var loads: [Int64: Task<Data, Error>] = [:]
+    private var isOver = false
 
     init(_ file: StoredFile, size: Int64) {
         self.file = file
@@ -36,9 +38,16 @@ actor StoredIndex: ByteRangeReader {
 
     func indexIs(at place: Range<Int64>) { index = place }
 
+    /// Ends all loading. Nothing can be read after that.
+    func stop() {
+        isOver = true
+        loads.values.forEach { $0.cancel() }
+    }
+
     func bytes(_ range: Range<Int64>) async throws -> Data {
         guard range.lowerBound >= 0, range.upperBound <= size else { throw RangeStoreError.outside(size: size) }
         guard !range.isEmpty else { return Data() }
+        guard !isOver else { throw CancellationError() }
         if range.count > RangeStore.longestExact || index.map({ !$0.overlaps(range) }) ?? false { return try await file.bytes(range) }
 
         let wanted = range.lowerBound / Self.pageBytes...(range.upperBound - 1) / Self.pageBytes
@@ -67,10 +76,15 @@ actor StoredIndex: ByteRangeReader {
         return data
     }
 
-    /// One request for pages in a row. It goes on when the reader gives up: it is short, and the next one needs it.
+    /// One request for pages in a row. It goes on when the reader gives up, until `stop()`: it is short, and the next one needs it.
     private func load(_ run: ClosedRange<Int64>) {
         let start = run.lowerBound * Self.pageBytes, end = min(size, (run.upperBound + 1) * Self.pageBytes), file = file
         let whole = Task { try await file.store.exactBytes(start..<end, of: file.file, priority: file.priority()) }
+        loads[start] = whole
+        Task {
+            _ = await whole.result
+            loads[start] = nil
+        }
         for page in run {
             pages[page] = Task {
                 let data = try await whole.value, first = Int(page * Self.pageBytes - start)

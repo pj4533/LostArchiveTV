@@ -138,6 +138,12 @@ struct SampleEntryTests {
         #expect(values.allSatisfy { $0 == 0 })
     }
 
+    /// Zeros have no right checksum, so the frame may not promise one.
+    @Test func silentMP3_hasNoChecksum() async throws {
+        let entry = try await Self.entry("carried-mp3.mp4", .sound)
+        #expect(entry.silence(like: Data([0xFF, 0xFA, 0x50, 0xC4]) + Data(repeating: 7, count: 100)) == Data([0xFF, 0xFB, 0x50, 0xC4]) + Data(count: 100))
+    }
+
     @Test func silenceOfOtherKinds_isNotKnown() async throws {
         for name in ["carried-ac3.mp4", "carried-eac3.mp4", "carried-alac.mp4", "carried-opus.mp4", "carried-ima.mov"] {
             #expect(try await Self.entry(name, .sound).silence(like: Data(count: 500)) == nil)
