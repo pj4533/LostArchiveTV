@@ -73,6 +73,8 @@ final class QueueSlot: ObservableObject, Identifiable {
     var observer: PlayerItemObserver?
     /// The forward buffer that the player was told. 0 is what a new player has: the system decides.
     var forwardBuffer = 0.0
+    /// When it was last on screen.
+    var leftAt = -Double.infinity
     var resolveTask: Task<Void, Never>?
     /// Changes whenever the slot starts or stops loading. Results that carry an older number are dropped.
     var loadNumber = 0

@@ -375,6 +375,7 @@ final class PlaybackQueue: ObservableObject {
         if slot.isReady { slot.picture = nil }
         slot.isPictured = false
         guard let player = slot.player else { return }
+        slot.leftAt = now
         player.pause()
         slot.observer?.report()
         player.isMuted = true
@@ -680,14 +681,18 @@ final class PlaybackQueue: ObservableObject {
     /// The video on screen loads as far ahead as the system likes, the others less. This matters seconds after a landing.
     /// Done with the landing itself, it held up the main thread for 10 to 40 ms, just as the page began to move.
     func setForwardBuffers() {
-        guard !isInteracting, now - lastMove > 0.6 else { return }
-        for slot in allSlots {
-            guard let item = slot.player?.currentItem else { continue }
-            let wanted = slot === current ? 0 : configuration.neighbourBuffer
-            guard slot.forwardBuffer != wanted else { continue }
-            slot.forwardBuffer = wanted
-            item.preferredForwardBufferDuration = wanted
+        if !isInteracting, now - lastMove > 0.6, let current { limitForwardBuffer(current, to: 0) }
+        // Not only once the user stops swiping. Until then it would download without limit, at the cost of the next ones.
+        for slot in behind + ahead where now - slot.leftAt > (isInteracting ? 1.5 : 0.5) {
+            limitForwardBuffer(slot, to: configuration.neighbourBuffer)
         }
+    }
+
+    /// - Parameter seconds: 0 leaves it to the system.
+    private func limitForwardBuffer(_ slot: QueueSlot, to seconds: Double) {
+        guard slot.forwardBuffer != seconds, let item = slot.player?.currentItem else { return }
+        slot.forwardBuffer = seconds
+        item.preferredForwardBufferDuration = seconds
     }
 
     // MARK: - Publishing

@@ -384,7 +384,8 @@ struct HomeFeedTests {
             await eventually("ready again") { queue.current?.isReady == true }
         }
         #expect(queue.current === first && queue.isPlayingCurrent)
-        #expect(queue.ahead.filter(\.holdsData).count <= queue.configuration.primeDepth)
+        // Right after the landing, so not yet when the video was ready before it
+        await eventually("released again") { queue.ahead.filter(\.holdsData).count <= queue.configuration.primeDepth }
         queue.endSession()
     }
 

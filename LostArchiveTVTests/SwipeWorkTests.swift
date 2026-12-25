@@ -134,6 +134,30 @@ struct SwipeWorkTests {
         }
     }
 
+    /// The limit used to wait until the user stopped. The video went on downloading, and the next ones got less.
+    @Test
+    func videoThatWasWatched_isLimitedSoon_whileTheUserKeepsSwiping() async throws {
+        // Arrange
+        let model = try await makeModel()
+        let queue = model.feedQueue
+        defer { queue.endSession() }
+        await eventually("ready") { queue.isPlayingCurrent && queue.readyAhead(1) }
+        await eventually("on screen without a limit") { queue.current?.player?.currentItem?.preferredForwardBufferDuration == 0 }
+        let slot = try #require(queue.current)
+
+        // Act: to and fro between the next two, never still for as long as the video on screen needs
+        queue.advance()
+        var isLimited = false
+        for step in 0..<20 where !isLimited {
+            try await Task.sleep(for: .milliseconds(150))
+            if step.isMultiple(of: 2) { queue.advance() } else { queue.goBack() }
+            isLimited = slot.player == nil || slot.forwardBuffer == queue.configuration.neighbourBuffer
+        }
+
+        // Assert
+        #expect(isLimited)
+    }
+
     @Test
     func controls_followTheVideoOnScreen() async throws {
         // Arrange
