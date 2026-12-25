@@ -12,11 +12,6 @@ actor ArchiveService {
     private let dbService: DatabaseService
     private var collections: [ArchiveCollection] = []
 
-    // Cache for all loaded identifiers
-    private var cachedIdentifiers: [ArchiveIdentifier]?
-    // Cache for collection-specific identifiers
-    private var collectionIdentifiersCache: [String: [ArchiveIdentifier]] = [:]
-
     init() {
         self.dbService = DatabaseService.shared
 
@@ -38,225 +33,137 @@ actor ArchiveService {
         collections = try dbService.loadCollections()
     }
 
-    // Method to clear all caches when preferences change
-    func clearIdentifierCaches() {
-        Logger.metadata.debug("Clearing all identifier caches")
-        cachedIdentifiers = nil
-        collectionIdentifiersCache.removeAll()
-    }
-
     // MARK: - Metadata Loading
-    func loadArchiveIdentifiers() async throws -> [ArchiveIdentifier] {
-        // Return cached identifiers if available
-        if let cachedIdentifiers = cachedIdentifiers {
-            Logger.metadata.debug("Using cached identifiers (\(cachedIdentifiers.count) identifiers)")
-            return cachedIdentifiers
+
+    /// One session for all metadata, so requests reuse connections.
+    private static let session: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = 10
+        configuration.timeoutIntervalForResource = 20
+        // Items move between servers, so old answers are not reused from disk. See `metadataLifetime`.
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.urlCache = nil
+        return URLSession(configuration: configuration)
+    }()
+
+    /// How long metadata is reused in memory. It names the server that holds the item, which can change.
+    private static let metadataLifetime: TimeInterval = 30 * 60
+    private static let metadataCacheLimit = 60
+    private var metadataCache: [String: (metadata: ArchiveMetadata, date: Date)] = [:]
+
+    /// - Parameter refresh: asks the server even when a recent answer is in memory, for when the address in that
+    ///   answer did not work.
+    func fetchMetadata(for identifier: String, refresh: Bool = false) async throws -> ArchiveMetadata {
+        if !refresh, let cached = metadataCache[identifier], Date().timeIntervalSince(cached.date) < Self.metadataLifetime {
+            return cached.metadata
         }
+        guard let url = ArchiveAddress.metadata(identifier: identifier) else { throw NetworkError.invalidURL }
+        Logger.network.debug("Fetching metadata from: \(url)")
 
-        Logger.metadata.debug("Loading archive identifiers from SQLite database")
-
-        // Ensure collections are loaded
-        if collections.isEmpty {
-            try loadCollections()
-        }
-
-        var identifiers: [ArchiveIdentifier] = []
-
-        // Load identifiers from each collection (excluding those marked as excluded)
-        for collection in collections where !collection.excluded {
-            let collectionIdentifiers = try dbService.loadIdentifiersForCollection(collection.name)
-            identifiers.append(contentsOf: collectionIdentifiers)
-
-            // Cache the collection identifiers
-            collectionIdentifiersCache[collection.name] = collectionIdentifiers
-        }
-
-        if identifiers.isEmpty {
-            Logger.metadata.error("No identifiers found in the database")
-            throw NSError(domain: "ArchiveService", code: 5, userInfo: [NSLocalizedDescriptionKey: "No identifiers found in the database"])
-        }
-
-        let nonExcludedCollectionsCount = collections.filter { !$0.excluded }.count
-        Logger.metadata.info("Loaded \(identifiers.count) identifiers from \(nonExcludedCollectionsCount) non-excluded collections")
-
-        // Cache the full identifier list
-        cachedIdentifiers = identifiers
-
-        return identifiers
-    }
-    
-    func loadIdentifiersForCollection(_ collectionName: String) async throws -> [ArchiveIdentifier] {
-        // Check if we have these identifiers cached
-        if let cachedCollectionIdentifiers = collectionIdentifiersCache[collectionName] {
-            Logger.metadata.debug("Using cached identifiers for collection: \(collectionName) (\(cachedCollectionIdentifiers.count) identifiers)")
-            return cachedCollectionIdentifiers
-        }
-
-        Logger.metadata.debug("Loading archive identifiers for collection: \(collectionName)")
-
-        let identifiers = try dbService.loadIdentifiersForCollection(collectionName)
-
-        if identifiers.isEmpty {
-            Logger.metadata.warning("No identifiers found for collection: \(collectionName)")
-        } else {
-            Logger.metadata.info("Loaded \(identifiers.count) identifiers from collection \(collectionName)")
-        }
-
-        // Cache the identifiers for this collection
-        collectionIdentifiersCache[collectionName] = identifiers
-
-        return identifiers
-    }
-    
-    func fetchMetadata(for identifier: String) async throws -> ArchiveMetadata {
-        let metadataURL = URL(string: "https://archive.org/metadata/\(identifier)")!
-        Logger.network.debug("Fetching metadata from: \(metadataURL)")
-        
-        // Create URLSession configuration with cache
-        let config = URLSessionConfiguration.default
-        config.requestCachePolicy = .returnCacheDataElseLoad
-        let session = URLSession(configuration: config)
-        
-        let requestStartTime = CFAbsoluteTimeGetCurrent()
+        let start = CFAbsoluteTimeGetCurrent()
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await session.data(from: metadataURL)
+            (data, response) = try await Self.session.data(from: url)
         } catch let urlError as URLError {
-            // Map URLError cases to appropriate NetworkError types
-            Logger.network.error("URL error occurred: \(urlError.localizedDescription)")
+            Logger.network.error("Metadata request failed: \(urlError.localizedDescription)")
             switch urlError.code {
+            case .cancelled:
+                throw CancellationError()
             case .notConnectedToInternet:
                 throw NetworkError.noInternetConnection
             case .timedOut:
                 throw NetworkError.timeout
-            case .cannotFindHost, .cannotConnectToHost, .networkConnectionLost:
-                throw NetworkError.connectionError(message: urlError.localizedDescription)
             default:
-                // For other URLError cases, wrap in a generic connection error
-                throw NetworkError.connectionError(message: "Network request failed: \(urlError.localizedDescription)")
+                throw NetworkError.connectionError(message: urlError.localizedDescription)
             }
         }
-        let requestTime = CFAbsoluteTimeGetCurrent() - requestStartTime
-        
-        if let httpResponse = response as? HTTPURLResponse {
-            Logger.network.debug("Metadata response: HTTP \(httpResponse.statusCode), size: \(data.count) bytes, time: \(requestTime.formatted(.number.precision(.fractionLength(4)))) seconds")
+        let seconds = (CFAbsoluteTimeGetCurrent() - start).formatted(.number.precision(.fractionLength(3)))
+        guard let http = response as? HTTPURLResponse else { throw NetworkError.invalidResponse }
+        Logger.network.debug("Metadata response: HTTP \(http.statusCode), \(data.count) bytes, \(seconds) s")
+        guard http.statusCode == 200 else {
+            throw NetworkError.serverError(statusCode: http.statusCode, message: "Metadata request failed")
         }
-        
-        let decodingStartTime = CFAbsoluteTimeGetCurrent()
-        let metadata = try JSONDecoder().decode(ArchiveMetadata.self, from: data)
-        let decodingTime = CFAbsoluteTimeGetCurrent() - decodingStartTime
-        
-        Logger.metadata.debug("Decoded metadata with \(metadata.files.count) files in \(decodingTime.formatted(.number.precision(.fractionLength(4)))) seconds")
+
+        let metadata = try Self.decodeMetadata(data)
+        if metadataCache.count >= Self.metadataCacheLimit,
+           let oldest = metadataCache.min(by: { $0.value.date < $1.value.date })?.key {
+            metadataCache[oldest] = nil
+        }
+        metadataCache[identifier] = (metadata, Date())
         return metadata
     }
-    
-    func getRandomIdentifier(from identifiers: [ArchiveIdentifier]) -> ArchiveIdentifier? {
-        // Delegate the selection logic to the dedicated IdentifierSelectionService
-        // This provides a clear centralized place for all identifier selection logic
-        return IdentifierSelectionService.shared.selectRandomIdentifier(
-            from: identifiers,
-            collections: collections
-        )
+
+    /// Decodes a metadata answer. Archive.org answers HTTP 200 with `{}` for an unknown item, and without a
+    /// `files` list for one that was taken down.
+    static func decodeMetadata(_ data: Data) throws -> ArchiveMetadata {
+        struct Availability: Decodable {
+            struct AnyFile: Decodable {}
+            let files: [AnyFile]?
+            let error: String?
+        }
+        if let answer = try? JSONDecoder().decode(Availability.self, from: data), answer.files == nil {
+            // An error message says that the server is in trouble, not that the item is gone
+            throw answer.error == nil ? PlaybackFailure.itemUnavailable : .unknown("metadataError")
+        }
+        do {
+            return try JSONDecoder().decode(ArchiveMetadata.self, from: data)
+        } catch {
+            Logger.metadata.error("Could not decode metadata: \(error)")
+            throw NetworkError.parsingError(message: error.localizedDescription)
+        }
+    }
+
+    // MARK: - Home Feed Selection
+
+    /// Picks random identifiers for the active preset, loading nothing but the picked rows.
+    /// - Parameters:
+    ///   - recent: identifiers already in the feed, oldest first. They come back only when a small preset has
+    ///     nothing else left, least recently seen first.
+    ///   - failed: identifiers that would not play. They are the very last resort.
+    func pickHomeIdentifiers(count: Int, recent: [String], failed: Set<String>) throws -> [ArchiveIdentifier] {
+        if collections.isEmpty { try loadCollections() }
+        var seen = recent
+        var picked: [ArchiveIdentifier] = []
+        for _ in 0..<count {
+            guard let pick = pickHomeIdentifier(recent: seen, failed: failed) else { break }
+            picked.append(pick)
+            seen.append(pick.identifier)
+        }
+        return picked
+    }
+
+    private func pickHomeIdentifier(recent: [String], failed: Set<String>) -> ArchiveIdentifier? {
+        var avoided = recent[...]
+        while true {
+            let excluded = failed.union(avoided)
+            let pick = IdentifierSelectionService.shared.selectRandomIdentifier(
+                from: [], collections: collections, excluding: excluded
+            ) ?? randomIdentifierFromAnyCollection()
+            guard let pick else { return nil }
+            if !excluded.contains(pick.identifier) || avoided.isEmpty { return pick }
+            // Everything in this preset was shown recently: allow the older half again.
+            avoided = avoided.dropFirst((avoided.count + 1) / 2)
+        }
+    }
+
+    /// For a preset with no content: any video of any collection, each video being equally likely.
+    private func randomIdentifierFromAnyCollection() -> ArchiveIdentifier? {
+        let sizes = collections.filter { !$0.excluded }.map { ($0.name, (try? dbService.identifierCount(in: $0.name)) ?? 0) }
+        let total = sizes.reduce(0) { $0 + $1.1 }
+        guard total > 0 else { return nil }
+        var index = Int.random(in: 0..<total)
+        for (name, size) in sizes {
+            if index < size { return try? dbService.randomIdentifier(in: name) }
+            index -= size
+        }
+        return nil
     }
     
+    /// One file per distinct video, in a stable order. See `PlayableFileSelector`.
     func findPlayableFiles(in metadata: ArchiveMetadata) -> [ArchiveFile] {
-        let identifier = metadata.metadata?.identifier ?? "unknown"
-        
-        // Log the total number of files available in metadata
-        Logger.files.info("🔍 [\(identifier)] TOTAL FILES: \(metadata.files.count) files found in metadata")
-        
-        // Count all video files before grouping
-        let allVideoFiles = metadata.files.filter { 
-            $0.name.hasSuffix(".mp4") || 
-            $0.format == "h.264 IA" || 
-            $0.format == "h.264" || 
-            $0.format == "MPEG4" 
-        }
-        Logger.files.info("🔍 [\(identifier)] VIDEO FILES: \(allVideoFiles.count) video files found before grouping")
-        
-        // Create file groups by name (without extension)
-        var fileGroups: [String: [ArchiveFile]] = [:]
-        
-        // Group files that represent the same content but in different formats
-        for file in metadata.files {
-            // Skip non-video files or files without names
-            guard file.name.hasSuffix(".mp4") || 
-                  file.format == "h.264 IA" || 
-                  file.format == "h.264" || 
-                  file.format == "MPEG4" else {
-                continue
-            }
-            
-            // Extract base name without extension to group files
-            let baseName = file.name.replacingOccurrences(of: "\\.mp4$", with: "", options: .regularExpression)
-            
-            if fileGroups[baseName] == nil {
-                fileGroups[baseName] = []
-            }
-            fileGroups[baseName]?.append(file)
-        }
-        
-        // Log the number of unique base names (groups)
-        Logger.files.info("🔢 [\(identifier)] UNIQUE VIDEOS: \(fileGroups.count) unique videos found after grouping")
-        
-        // Process each group to select format priority
-        var selectedFiles: [ArchiveFile] = []
-        var formatCounts: [String: Int] = [:]
-        
-        for (_, files) in fileGroups {
-            // Check for each format in priority order
-            let h264IAFile = files.first { $0.format == "h.264 IA" }
-            let h264File = files.first { $0.format == "h.264" }
-            let mp4File = files.first { $0.format == "MPEG4" || $0.name.hasSuffix(".mp4") }
-            
-            // Add the highest priority format available for this file
-            if let file = h264IAFile {
-                selectedFiles.append(file)
-                formatCounts["h.264 IA"] = (formatCounts["h.264 IA"] ?? 0) + 1
-            } else if let file = h264File {
-                selectedFiles.append(file)
-                formatCounts["h.264"] = (formatCounts["h.264"] ?? 0) + 1
-            } else if let file = mp4File {
-                selectedFiles.append(file)
-                formatCounts["MPEG4"] = (formatCounts["MPEG4"] ?? 0) + 1
-            }
-        }
-        
-        // Log format distribution
-        let formatSummary = formatCounts.map { "\($0.key): \($0.value)" }.joined(separator: ", ")
-        Logger.files.info("📊 [\(identifier)] FORMAT DISTRIBUTION: \(formatSummary)")
-        
-        // If we don't have any files after grouping (which could happen if the grouping logic has issues),
-        // fall back to the old method
-        if selectedFiles.isEmpty {
-            Logger.files.warning("⚠️ [\(identifier)] No files selected using per-file priority, falling back to legacy method")
-            
-            // First look for h.264 IA format files (highest priority)
-            let h264IAFiles = metadata.files.filter { $0.format == "h.264 IA" }
-            
-            // If h.264 IA files exist, return those
-            if !h264IAFiles.isEmpty {
-                Logger.files.info("📊 [\(identifier)] LEGACY: Found \(h264IAFiles.count) h.264 IA format files")
-                return h264IAFiles
-            }
-            
-            // Second, look for h.264 format files
-            let h264Files = metadata.files.filter { $0.format == "h.264" }
-            
-            // If h.264 files exist, return those
-            if !h264Files.isEmpty {
-                Logger.files.info("📊 [\(identifier)] LEGACY: No h.264 IA files found. Found \(h264Files.count) h.264 format files")
-                return h264Files
-            }
-            
-            // Finally fall back to MPEG4 files
-            let mp4Files = metadata.files.filter { $0.format == "MPEG4" || ($0.name.hasSuffix(".mp4")) }
-            Logger.files.info("📊 [\(identifier)] LEGACY: No h.264 IA or h.264 files found, falling back to \(mp4Files.count) MPEG4 files")
-            return mp4Files
-        }
-        
-        Logger.files.info("📊 [\(identifier)] FINAL SELECTION: \(selectedFiles.count) playable files selected from \(fileGroups.count) unique videos")
-        return selectedFiles
+        let files = PlayableFileSelector.selectFiles(from: metadata.files)
+        Logger.files.info("[\(metadata.metadata?.identifier ?? "unknown")] \(files.count) videos in \(metadata.files.count) files")
+        return files
     }
     
     /// Selects a file from an array of playable files, deprioritizing very short clips
@@ -277,27 +184,8 @@ actor ArchiveService {
         var filesWithDuration: [(file: ArchiveFile, duration: Double)] = []
         
         for file in files {
-            if let lengthStr = file.length {
-                var estimatedDuration: Double = 0
-                
-                // Parse as direct seconds
-                if let directSeconds = Double(lengthStr) {
-                    estimatedDuration = directSeconds
-                }
-                // Parse as HH:MM:SS format
-                else if lengthStr.contains(":") {
-                    let components = lengthStr.components(separatedBy: ":")
-                    if components.count == 3, 
-                       let hours = Double(components[0]),
-                       let minutes = Double(components[1]),
-                       let seconds = Double(components[2]) {
-                        estimatedDuration = hours * 3600 + minutes * 60 + seconds
-                    }
-                }
-                
-                if estimatedDuration > 0 {
-                    filesWithDuration.append((file: file, duration: estimatedDuration))
-                }
+            if let duration = file.duration {
+                filesWithDuration.append((file: file, duration: duration))
             }
         }
         
@@ -340,41 +228,6 @@ actor ArchiveService {
     }
     
     func getFileDownloadURL(for file: ArchiveFile, identifier: String) -> URL? {
-        return URL(string: "https://archive.org/download/\(identifier)/\(file.name)")
-    }
-    
-    func estimateDuration(fromFile file: ArchiveFile) -> Double {
-        var estimatedDuration: Double = 0
-        
-        if let lengthStr = file.length {
-            Logger.metadata.debug("Found duration string in metadata: \(lengthStr)")
-            
-            // First, try to parse as a direct number of seconds (e.g., "1724.14")
-            if let directSeconds = Double(lengthStr) {
-                estimatedDuration = directSeconds
-                Logger.metadata.debug("Parsed direct seconds value: \(estimatedDuration) seconds")
-            }
-            // If that fails, try to parse as HH:MM:SS format
-            else if lengthStr.contains(":") {
-                let components = lengthStr.components(separatedBy: ":")
-                if components.count == 3, 
-                   let hours = Double(components[0]),
-                   let minutes = Double(components[1]),
-                   let seconds = Double(components[2]) {
-                    estimatedDuration = hours * 3600 + minutes * 60 + seconds
-                    Logger.metadata.debug("Parsed HH:MM:SS format: \(estimatedDuration) seconds")
-                }
-            }
-        }
-        
-        // Set a default approximate duration if we couldn't get one (30 minutes)
-        if estimatedDuration <= 0 {
-            estimatedDuration = 1800
-            Logger.metadata.debug("Using default duration: \(estimatedDuration) seconds")
-        } else {
-            Logger.metadata.debug("Using extracted duration: \(estimatedDuration) seconds")
-        }
-        
-        return estimatedDuration
+        ArchiveAddress.download(identifier: identifier, file: file.name)
     }
 }

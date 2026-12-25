@@ -1,144 +1,100 @@
-# Video Preloading and Caching in LostArchiveTV
+# Preloading and Caching
 
-This document provides a high-level overview of how video loading, caching, and playback work in LostArchiveTV, with a focus on the user experience during swiping interactions. The system has been significantly enhanced to improve reliability and performance.
+Every feed (Home, Search, Favorites, Similar) has one `PlaybackQueue`. It owns the videos, their players and their
+order. Nothing else creates a player for a feed, and everything on screen about loading is read from it.
 
-## Video Caching Architecture
+The rules it follows:
 
-LostArchiveTV uses a sophisticated caching system to ensure smooth playback when users browse through videos. The system has three main components:
+- A swipe is never refused, in either direction, except at the end of a list.
+- A slow video keeps its place and keeps loading. Only a video that is proven unplayable is passed over.
+- "Ready" has one meaning everywhere: the swipe, the coloured edge, the buffer display and the log.
 
-1. **VideoCacheService**: Coordinates the overall caching strategy
-2. **VideoCacheManager**: Manages the actual cache storage and status tracking
-3. **TransitionPreloadManager**: Handles the preparation of videos for swiping transitions
+## The parts
 
-The caching system:
+| File | What it does |
+| --- | --- |
+| `PlaybackQueue` | What views see, moving, pausing, recovery, the clock |
+| `PlaybackQueue+Planning` | Which videos come next, and which of them load |
+| `PlaybackQueue+Loading` | Lookup, player, retries, deadlines |
+| `QueueSlot` | One place in the feed: its video, player, state and playing position |
+| `FeedSource` | Where entries come from. `RandomFeedSource` for Home, `ListFeedSource` for the lists |
+| `VideoResolver` | From identifier to playable video: file choice, addresses, start position |
+| `SlotReadiness` | The one rule for "ready" |
+| `PlayerItemObserver` | Watches one player item |
+| `RowPreparer` | Looks up and opens the videos of the list rows on screen, before one is tapped |
+| `ConnectivityMonitor` | Network conditions as a stream, so tests can supply their own |
+| `QueueFeedViewModel` | Connects a queue to the app. Subclasses: `VideoPlayerViewModel`, `ListFeedViewModel` |
+| `QueuePagerView` | The pages and the swipe gesture |
 
-- Maintains a small cache of preloaded videos (typically 3 videos at a time)
-- Stores both the video assets and their associated metadata
-- Uses a first-in, first-out (FIFO) approach to manage cache size
-- Prepares videos with optimized settings for immediate playback
-- Provides visual feedback on preloading status through UI indicators
+## Life of a slot
 
-Videos in the cache are fully prepared for playback, including:
+`idle` → `resolving` (metadata lookup) → `buffering` (has a player) → `ready`
 
-- Pre-buffered content to minimize loading time
-- Pre-configured playback parameters
-- Random start positions for variety in content viewing
-- Validated buffer status using `loadedTimeRanges` checks
+- `waiting`: every source failed, and another round follows.
+- `unavailable`: proven unplayable, for example removed from the Archive. Home drops it. A list shows a message.
 
-## Phased Preloading Strategy
+A slot is ready when its item can play, it is at its start position, at least 3 seconds are loaded (or AVPlayer says
+it will keep up), and the first pictures are decoded. A player decodes only while it is part of a page, so the first
+pages exist under the loading screen, before any video is current.
 
-To provide a seamless swiping experience, LostArchiveTV uses a phased approach to video preloading:
+AVPlayer reports no error for a file whose picture it cannot decode: the clock runs over a black screen. The queue
+checks the tracks of every opened video, tries other copies of it, and otherwise calls it unavailable (`noPicture`).
 
-### Phase 1: Priority Preloading
-- Focused on immediate swiping transitions
-- Takes precedence over all other caching operations
-- Handled by the TransitionPreloadManager (refactored into extensions)
-- Initiates a hard block on general caching during transitions
-- Provides visual feedback through RetroEdgePreloadIndicator
+## What is loaded
 
-### Phase 2: Background Caching
-- Fills the remainder of the cache after transition preloading is complete
-- Operates as a background task with lower priority
-- Can be gracefully interrupted when transition preloading is needed
-- Uses chunked operations with checkpoint breaks for clean interruption
-- Automatically recovers from stalled states
+- 3 videos in the direction of travel, 2 on expensive networks such as cellular, 1 in Low Data Mode. 2 on the other side.
+- Three neighbours fill their first buffer at a time. On a metered network it is two, or one while the video on screen
+  is still loading.
+- Connecting and reading the index take most of the time. So the 2 videos after those (1 on cellular, none in Low Data
+  Mode) have their files opened without a player, which costs about 1 MB each.
+- The rows of a list on screen are looked up and opened too, three at a time, except on metered networks.
+- After 6 seconds of loading a video is slow. Others load beyond it, and it goes on loading next to them. In Home, a
+  video that is ready may move in front of a slow one, unless a finger is on the screen.
+- Players further away are released. Data of the nearest 5 on each side stays in memory, and 50 places on each side
+  are remembered with their position.
+- After a memory warning only the nearest videos stay loaded.
 
-The system follows this sequence:
+`PlaybackQueue.Configuration` holds these numbers and all deadlines.
 
-1. **Initial Load**: When the app starts, it immediately begins preloading the first video
-2. **Transition Preparation**: Once the first video is playing, prepares next/previous videos for swipe transitions
-3. **Background Caching**: After transition preloading completes, fills the remaining cache slots
-4. **Continuous Monitoring**: Constantly checks cache status and restarts caching as needed
-5. **Recovery Mechanisms**: Automatically detects and resolves stalled caching operations
+## Addresses and retries
 
-This strategy ensures that a video is always ready to play when the user swipes, regardless of their internet connection speed at the moment of swiping.
+A video streams from the item's own server when the metadata names one. Next comes the server with a copy of the item
+(`alternate_locations`). The permanent `archive.org/download/` address is the last one for each file, because its
+redirects are slow, and the only one that is ever stored (favorites). A server that hangs is left for the other one at
+once. In other cases the queue first looks the item up again. When every source has failed, it waits and starts another
+round. Position and place are kept. Videos longer than an hour get more time to open, because their index is large.
 
-## Visual Feedback System
+The login cookie goes only to archive.org hosts over HTTPS, see `ArchiveAddress`.
 
-The app provides visual feedback on the caching process:
+## Recovery
 
-- **RetroEdgePreloadIndicator**: Displays a glowing edge border during preloading
-- **Color Transitions**: Shifts from blue (preloading) to green (preloaded) with a dramatic animation
-- **Corner Indicator**: Shows a green dot when preloading is complete
-- **ShimmerTextEffect**: Adds a shimmer animation to preloaded video notification texts
+| What happened | What the queue does |
+| --- | --- |
+| Network lost | Ready videos go on. Nothing counts as slow or late. A video that stops on screen shows the offline message. |
+| Network back, or a change between wifi and cellular | Whatever received nothing for a second starts again on a new connection. |
+| App in the background | Everything pauses. After more than 4 seconds, unfinished loads start again on return. |
+| Another preset | The old next videos stay until there are new ones and no finger is on the screen. |
+| Trim, settings | Pause with a reason (`setPaused(_:reason:)`). Reasons can overlap in any order. |
+| Phone call | The video goes on afterwards, unless the user had paused it. |
+| Media services reset | Players are rebuilt. |
 
-These visual elements help users understand when the next video is ready for swiping.
+## What the user sees
 
-## Swiping Direction and Video Navigation
+- The coloured edge (`PreloadingIndicatorManager`) is green exactly while the next video is ready. It follows the
+  Home queue, or the queue of the list player while that is open.
+- The buffer display (Settings, "Show Buffer Indicators") shows previous, current and next. Yellow and green mean
+  ready. Orange and red mean loading.
 
-LostArchiveTV supports bidirectional swiping to navigate through content:
+## Checking it
 
-### Swiping Up (Next Video)
-- Transitions to a new random video from the cache
-- Preloads a new video to replace the one just viewed
-- Updates the history to include the new video at the current position
-- If returning to a previously viewed video in history, retrieves it from history
-- Uses high-priority preloading to ensure next videos are always ready
+`SwipeMetrics` logs lines that start with `EVT` in the `metrics` category: `landed`, `playing`, `ready`, `slot_slow`,
+`slot_retry`, `slot_failed` and others. `scripts/swipetest.py` drives the app in the simulator and summarises them:
 
-### Swiping Down (Previous Video)
-- Returns to the previously viewed video in history
-- Maintains the position in the video where the user left off
-- Preserves the user's viewing history for consistent navigation
-- Updates the preloading queue to accommodate the backward navigation
-- Uses the same priority mechanism as forward swiping
+```bash
+scripts/swipetest.py build
+scripts/swipetest.py run --feed home --plan "n*30 p*10" --mode pace --every 2
+```
 
-## History Tracking vs. Video Caching
-
-It's important to understand the distinction between history tracking and video caching:
-
-### History Tracking
-- Maintains a sequential record of videos the user has viewed
-- Allows users to navigate backward and forward through their viewing history
-- Records metadata and viewing positions for consistent experience
-- Manages truncation of forward history when navigating backward then forward again
-- Fixed to properly maintain history during complex navigation patterns
-
-### Video Caching
-- Temporarily stores video data for performance optimization
-- Focuses on reducing load times and buffering
-- Manages a limited set of ready-to-play videos
-- Operates independently of the viewing history system
-- Now uses a priority-based approach that ensures smooth transitions
-
-## Performance Optimizations and Reliability Enhancements
-
-Several techniques ensure optimal performance and reliability:
-
-- **Priority-Based Caching**: Ensures transition preloading takes precedence over general caching
-- **State Management**: Uses explicit state flags to coordinate between different caching operations
-- **Chunked Caching Operations**: Breaks caching into smaller steps with checkpoint breaks for clean interruption
-- **Smart Buffer Management**: Monitors and manages video buffering using loadedTimeRanges checks
-- **Memory Efficiency**: Limits the cache size to balance performance with memory usage
-- **Concurrent Preloading**: Loads videos in the background without affecting the current playback
-- **Resource Cleanup**: Properly disposes of unused video assets to prevent memory leaks
-- **Recovery Mechanisms**: Automatically detects and resolves stalled caching operations
-- **Timeout Handling**: Prevents operations from hanging indefinitely
-- **Comprehensive Logging**: Provides detailed logs for debugging and performance monitoring
-
-## User Experience Benefits
-
-These systems work together to create a smooth user experience:
-
-- **Instant Playback**: Videos start playing immediately when swiped to
-- **Consistent Navigation**: Users can reliably navigate their viewing history
-- **Seamless Transitions**: Smooth animations between videos hide loading processes
-- **Visual Feedback**: Dynamic indicators show when the next video is ready
-- **Offline Resilience**: Cached videos can be viewed even with intermittent connectivity
-- **Collection Preferences**: Content from preferred collections appears more frequently
-- **Reliable Performance**: Enhanced robustness prevents freezes or stuttering
-- **Auto Recovery**: System automatically recovers from interrupted operations
-- **Dramatic Transitions**: Blue-to-green animations indicate successful preloading
-
-## Implementation Details
-
-Key implementation components include:
-
-- **VideoCacheService**: Coordinates caching priorities and manages the caching lifecycle
-- **TransitionPreloadManager**: Split into multiple extension files for better organization
-- **RetroEdgePreloadIndicator**: Provides visual feedback on preloading status
-- **PreloadingIndicatorManager**: Coordinates the display of preloading indicators
-- **VideoCacheManager+CacheStatus**: Tracks the readiness status of cached videos
-- **ShimmerTextEffect**: Adds dynamic text animations for preloaded notifications
-
-The system uses a combination of SwiftUI animations, OSLog-based logging, and actor-based concurrency to ensure robust performance across different network conditions and device capabilities.
-
+The unit tests are in `PlaybackQueue*Tests`, `RecoveryTests`, `HomeFeedTests`, `ListFeedTests` and
+`RowPreparerTests`. They use real
+players and a small local server that can be slow, silent or cut off.

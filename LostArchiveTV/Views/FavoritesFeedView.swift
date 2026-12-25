@@ -1,5 +1,4 @@
 import SwiftUI
-import AVKit
 
 struct FavoritesFeedView: View {
     @ObservedObject var viewModel: FavoritesFeedViewModel
@@ -16,26 +15,7 @@ struct FavoritesFeedView: View {
             )
             .navigationTitle("Favorites")
             .navigationBarTitleDisplayMode(.large)
-            .fullScreenCover(isPresented: $viewModel.showPlayer, onDismiss: {
-                // Stop playback when the player is dismissed
-                Task {
-                    await viewModel.favoritesViewModel.pausePlayback()
-                    viewModel.favoritesViewModel.player = nil
-                }
-                // Unregister from preloading indicator
-                PreloadingIndicatorManager.shared.unregisterProvider()
-            }) {
-                AppContainer {
-                    SwipeablePlayerView(
-                        provider: viewModel.favoritesViewModel, 
-                        isPresented: $viewModel.showPlayer
-                    )
-                    .onAppear {
-                        // Register with preloading indicator when showing
-                        PreloadingIndicatorManager.shared.registerActiveProvider(viewModel.favoritesViewModel)
-                    }
-                }
-            }
+            .listPlayer(isPresented: $viewModel.showPlayer, viewModel: viewModel.favoritesViewModel)
         }
         .onAppear {
             Task {

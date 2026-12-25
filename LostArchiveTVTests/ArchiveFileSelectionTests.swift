@@ -1,0 +1,205 @@
+//
+//  ArchiveFileSelectionTests.swift
+//  LostArchiveTVTests
+//
+//  File choice, addresses and metadata answers, checked against real archive.org items.
+//
+
+import AVFoundation
+import Foundation
+import Testing
+@testable import LATV
+
+func archiveFile(_ name: String, _ format: String, size: Int? = 1_000_000, length: String? = "100",
+                 original: String? = nil) -> ArchiveFile {
+    ArchiveFile(name: name, format: format, size: size.map(String.init), length: length, original: original)
+}
+
+/// Real items, fetched in December 2026. Sizes and lengths are theirs.
+enum ArchiveItem {
+    static let gasolineAge = [
+        archiveFile("GasolineAge.m4v", "MPEG4", size: 1_575_632_725, length: "809.48"),
+        archiveFile("GasolineAge.mp4", "h.264", size: 84_112_294, length: "809.48", original: "GasolineAge.m4v"),
+        archiveFile("GasolineAge.ogv", "Ogg Video", size: 59_977_890, length: "809.48", original: "GasolineAge.m4v"),
+    ]
+    /// The upload promises 1983 s but broke off after 397 s. It cannot be decoded beyond that point.
+    static let oilIndustry = [
+        archiveFile("EvolutionOfTheOilIndustry.m4v", "MPEG4", size: 158_063_321, length: "1982.72"),
+        archiveFile("EvolutionOfTheOilIndustry.mp4", "h.264", size: 40_944_308, length: "397.47",
+                    original: "EvolutionOfTheOilIndustry.m4v"),
+    ]
+    static let bangers = [
+        archiveFile("Bangers & Mash - Voodoo Elvis - 1080p.ia.mp4", "h.264 IA", size: 29_407_521, length: "300.89",
+                    original: "Bangers & Mash - Voodoo Elvis - 1080p.mp4"),
+        archiveFile("Bangers & Mash - Voodoo Elvis - 1080p.mp4", "MPEG4", size: 1_075_454_146, length: "300.87"),
+    ]
+}
+
+struct PlayableFileSelectorTests {
+    @Test
+    func choosesTheStreamingCopy_andCountsOneVideo() {
+        #expect(PlayableFileSelector.selectFiles(from: ArchiveItem.gasolineAge).map(\.name) == ["GasolineAge.mp4"])
+        #expect(PlayableFileSelector.selectFiles(from: ArchiveItem.oilIndustry).map(\.name) == ["EvolutionOfTheOilIndustry.mp4"])
+        #expect(PlayableFileSelector.selectFiles(from: ArchiveItem.bangers).map(\.name)
+                == ["Bangers & Mash - Voodoo Elvis - 1080p.ia.mp4"])
+    }
+
+    @Test
+    func withoutOriginalField_groupsByName() {
+        let files = [archiveFile("X.m4v", "MPEG4"), archiveFile("X.mp4", "h.264"), archiveFile("X.ia.mp4", "h.264 IA"),
+                     archiveFile("X_512kb.mp4", "512Kb MPEG4")]
+        #expect(PlayableFileSelector.videos(in: files).map { $0.map(\.name) }
+                == [["X.ia.mp4", "X.mp4", "X.m4v", "X_512kb.mp4"]])
+    }
+
+    @Test
+    func resultDoesNotDependOnInputOrder() {
+        let files = ArchiveItem.gasolineAge + ArchiveItem.bangers
+            + [2, 10, 1].flatMap { [archiveFile("Part \($0).mpg", "MPEG2"), archiveFile("Part \($0).mp4", "h.264", original: "Part \($0).mpg")] }
+        let expected = PlayableFileSelector.selectFiles(from: files).map(\.name)
+        #expect(expected == ["Bangers & Mash - Voodoo Elvis - 1080p.ia.mp4", "GasolineAge.mp4", "Part 1.mp4", "Part 2.mp4", "Part 10.mp4"])
+        for _ in 0..<30 {
+            #expect(PlayableFileSelector.selectFiles(from: files.shuffled()).map(\.name) == expected)
+        }
+    }
+
+    @Test
+    func hugeOriginal_isTheLastChoiceButStillAChoice() {
+        let huge = archiveFile("Film.mp4", "MPEG4", size: 3_000_000_000, length: "600")
+        let small = archiveFile("Film_512kb.mp4", "512Kb MPEG4", size: 40_000_000, length: "600", original: "Film.mp4")
+        #expect(PlayableFileSelector.selectFiles(from: [huge, small]).map(\.name) == ["Film_512kb.mp4"])
+        #expect(PlayableFileSelector.selectFiles(from: [huge]).map(\.name) == ["Film.mp4"])
+    }
+
+    @Test
+    func emptyAndCutShortCopies_areAvoided() {
+        let original = archiveFile("Film.mp4", "MPEG4", size: 60_000_000, length: "600")
+        let empty = archiveFile("Film.ia.mp4", "h.264 IA", size: 0, length: "600", original: "Film.mp4")
+        let short = archiveFile("Film.ia.mp4", "h.264 IA", size: 4_000_000, length: "60", original: "Film.mp4")
+        #expect(PlayableFileSelector.selectFiles(from: [original, empty]).map(\.name) == ["Film.mp4"])
+        #expect(PlayableFileSelector.copies(of: "Film.mp4", in: [original, short]).map(\.name) == ["Film.mp4", "Film.ia.mp4"])
+    }
+
+    @Test
+    func copies_holdOnlyTheSameVideo() {
+        let files = ArchiveItem.gasolineAge + ArchiveItem.bangers
+        #expect(PlayableFileSelector.copies(of: "GasolineAge.mp4", in: files).map(\.name) == ["GasolineAge.mp4", "GasolineAge.m4v"])
+        #expect(PlayableFileSelector.copies(of: "nothing.mp4", in: files).isEmpty)
+    }
+
+    @Test(arguments: [("1724.14", 1724.14), ("4:05", 245.0), ("1:02:03", 3723), ("0", nil), ("", nil), ("abc", nil), ("1:2:3:4", nil)] as [(String, Double?)])
+    func duration_readsEveryArchiveFormat(length: String, expected: Double?) {
+        #expect(archiveFile("a.mp4", "h.264", length: length).duration == expected)
+    }
+
+    @Test
+    func fileCount_usesTheSameGrouping() {
+        #expect(PlayableFileSelector.selectFiles(from: ArchiveItem.gasolineAge + ArchiveItem.bangers).count == 2)
+    }
+}
+
+struct ArchiveAddressTests {
+    private func metadata(server: String?, dir: String?) -> ArchiveMetadata {
+        ArchiveMetadata(files: [], metadata: nil, server: server, dir: dir)
+    }
+
+    @Test
+    func names_areEscaped() {
+        let address = { ArchiveAddress.download(identifier: "item", file: $0)?.absoluteString }
+        #expect(address("Edition #1.mp4") == "https://archive.org/download/item/Edition%20%231.mp4")
+        #expect(address("What?.mp4") == "https://archive.org/download/item/What%3F.mp4")
+        #expect(address("100%.mp4") == "https://archive.org/download/item/100%25.mp4")
+        #expect(address("disc 1/a+b&c.mp4") == "https://archive.org/download/item/disc%201/a%2Bb%26c.mp4")
+        #expect(address("Köln.mp4") == "https://archive.org/download/item/K%C3%B6ln.mp4")
+        #expect(address("") == nil)
+    }
+
+    @Test
+    func direct_usesServerAndFolder() {
+        let good = metadata(server: "dn800302.us.archive.org", dir: "/0/items/GasolineAge")
+        #expect(ArchiveAddress.direct(metadata: good, file: "a #1.mp4")?.absoluteString
+                == "https://dn800302.us.archive.org/0/items/GasolineAge/a%20%231.mp4")
+    }
+
+    @Test
+    func direct_isNilForMissingOrForeignServers() {
+        for (server, dir) in [(nil, "/0/items/a"), ("ia1.us.archive.org", nil), ("ia1.us.archive.org", ""), ("ia1.us.archive.org", "0/items"),
+                              ("example.com", "/0/items/a"), ("archive.org.example.com", "/0/items/a"),
+                              ("example.com/archive.org", "/0/a"), ("user@archive.org", "/0/a")] as [(String?, String?)] {
+            #expect(ArchiveAddress.direct(metadata: metadata(server: server, dir: dir), file: "a.mp4") == nil)
+        }
+    }
+
+    @Test
+    func allDirect_listsEveryServerOnce_andOnlyArchiveHosts() {
+        var item = metadata(server: "dn1.us.archive.org", dir: "/0/items/a")
+        #expect(ArchiveAddress.allDirect(metadata: item, file: "a.mp4").count == 1)
+        item.alternates = .init(workable: [.init(server: "dn1.us.archive.org", dir: "/0/items/a"),
+                                           .init(server: "example.com", dir: "/0/items/a"),
+                                           .init(server: "dn7.ca.archive.org", dir: "/5/items/a")])
+        #expect(ArchiveAddress.allDirect(metadata: item, file: "a 1.mp4").map(\.absoluteString)
+                == ["https://dn1.us.archive.org/0/items/a/a%201.mp4", "https://dn7.ca.archive.org/5/items/a/a%201.mp4"])
+    }
+
+    @Test
+    func cookie_goesOnlyToArchiveHostsOverHTTPS() throws {
+        for address in ["https://archive.org/download/a/a.mp4", "https://dn800302.us.archive.org/0/items/a/a.mp4"] {
+            let url = try #require(URL(string: address))
+            #expect(ArchiveAddress.headers(for: url, cookie: "session") == ["Cookie": "session"])
+            #expect(ArchiveAddress.headers(for: url, cookie: "").isEmpty)
+            #expect(ArchiveAddress.headers(for: url, cookie: nil).isEmpty)
+        }
+        for address in ["http://archive.org/a.mp4", "https://example.com/a.mp4", "https://notarchive.org/a.mp4", "https://archive.org.example.com/a.mp4"] {
+            let url = try #require(URL(string: address))
+            #expect(ArchiveAddress.headers(for: url, cookie: "session").isEmpty)
+        }
+    }
+
+    @Test
+    func fileName_survivesTheRoundTrip() throws {
+        for name in ["Edition #1.mp4", "What?.mp4", "100%.mp4", "disc 1/a+b&c.mp4", "Köln.mp4"] {
+            let url = try #require(ArchiveAddress.download(identifier: "item", file: name))
+            #expect(ArchiveAddress.fileName(inDownloadURL: url, identifier: "item") == name)
+        }
+        // How older versions of the app stored it
+        let old = try #require(URL(string: "https://archive.org/download/item/Edition#1.mp4"))
+        #expect(ArchiveAddress.fileName(inDownloadURL: old, identifier: "item") == "Edition#1.mp4")
+    }
+}
+
+struct MetadataAnswerTests {
+    private func decode(_ json: String) throws -> ArchiveMetadata { try ArchiveService.decodeMetadata(Data(json.utf8)) }
+
+    @Test
+    func removedItems_areUnavailable() {
+        for json in ["{}", #"{"created":1,"d1":"ia1.us.archive.org","dir":"/1/items/a","is_dark":true}"#] {
+            #expect(throws: PlaybackFailure.itemUnavailable) { try decode(json) }
+        }
+    }
+
+    @Test
+    func unreadableAnswers_areNotTakenForRemovedItems() {
+        for json in ["", "<html>Busy</html>", #"{"files":[{"size":"1"}]}"#, #"{"error":"try again"}"#] {
+            let error = #expect(throws: (any Error).self) { try decode(json) }
+            #expect(PlaybackFailure(error).recovery == .retry, "\(json)")
+        }
+    }
+
+    @Test
+    func otherServers_areRead_andNeverMakeAnItemUnplayable() throws {
+        let item = #"{"server":"ia1.us.archive.org","dir":"/1/items/a","files":[],"alternate_locations":"#
+        let good = try decode(item + #"{"servers":[],"workable":[{"server":"dn7.ca.archive.org","dir":"/0/items/a"}]}}"#)
+        #expect(good.alternates?.workable == [.init(server: "dn7.ca.archive.org", dir: "/0/items/a")])
+        for odd in ["[]", "null", #""none""#, #"{"workable":{}}"#, #"{"workable":[{"server":1}]}"#] {
+            #expect(try decode(item + odd + "}").alternates?.workable.isEmpty ?? true, "\(odd)")
+        }
+    }
+
+    @Test
+    func repeatedFields_doNotMakeAnItemUnplayable() throws {
+        let metadata = try decode(#"{"server":"ia1.us.archive.org","dir":"/1/items/a","files":[{"name":"a.mp4","format":"h.264","original":"a.avi"}],"metadata":{"identifier":"a","title":["One","Two"],"description":["x","y"]}}"#)
+        #expect(metadata.metadata?.title == "One\nTwo")
+        #expect(metadata.server == "ia1.us.archive.org")
+        #expect(metadata.files.first?.original == "a.avi")
+    }
+}

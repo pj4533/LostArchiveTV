@@ -7,7 +7,7 @@ class SearchFeedViewModel: BaseFeedViewModel<SearchFeedItem> {
     private let searchManager: SearchManager
     
     // References to the existing search components
-    @ObservedObject var searchViewModel: SearchViewModel
+    let searchViewModel: SearchViewModel
     /// The text in the search field, which may not have been submitted yet
     @Published var searchQuery = ""
     /// Changing the filter repeats the submitted search with it
@@ -139,7 +139,6 @@ class SearchFeedViewModel: BaseFeedViewModel<SearchFeedItem> {
         if page == 0 {
             items = newItems
             searchViewModel.searchResults = results
-            searchViewModel.currentIndex = 0
         } else {
             items.append(contentsOf: newItems)
             searchViewModel.searchResults.append(contentsOf: results)
@@ -163,16 +162,19 @@ class SearchFeedViewModel: BaseFeedViewModel<SearchFeedItem> {
     
     // MARK: - Playing
     
+    override func itemAppeared(_ item: SearchFeedItem) {
+        searchViewModel.rows.rowAppeared(item.searchResult.identifier)
+    }
+    
+    override func itemDisappeared(_ item: SearchFeedItem) {
+        searchViewModel.rows.rowDisappeared(item.searchResult.identifier)
+    }
+    
     override func selectItem(_ item: SearchFeedItem) {
         // Find the index of the selected item in the search results
         if let index = searchViewModel.searchResults.firstIndex(where: { $0.identifier.identifier == item.id }) {
-            // Ensure the transition manager is ready for preloading
-            if searchViewModel.transitionManager == nil {
-                searchViewModel.transitionManager = VideoTransitionManager()
-            }
-            
             // Play the video using the existing search view model
-            searchViewModel.playVideoAt(index: index)
+            searchViewModel.play(at: index)
             
             // Show the player
             self.showingPlayer = true

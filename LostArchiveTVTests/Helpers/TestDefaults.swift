@@ -30,6 +30,12 @@ final class TestDefaults {
         defaults.removePersistentDomain(forName: suiteName)
     }
 
+    /// A domain for objects that outlive the function that makes them. The next test run deletes it.
+    static func scratch() throws -> UserDefaults {
+        removeLeftovers
+        return try #require(UserDefaults(suiteName: "\(prefix)\(UUID().uuidString)"))
+    }
+
     /// How many times this exact value is stored, under any key, alone or inside an array.
     func copies(of value: Any) -> Int {
         let stored = defaults.persistentDomain(forName: suiteName) ?? [:]
@@ -43,6 +49,11 @@ final class TestDefaults {
     func store(fixture name: String, forKey key: String) throws {
         defaults.set(try Fixture.data(name), forKey: key)
     }
+}
+
+extension FavoritesManager {
+    /// Favorites in a place of their own, so that no other test sees them.
+    static func isolated() throws -> FavoritesManager { FavoritesManager(defaults: try TestDefaults.scratch()) }
 }
 
 enum Fixture {

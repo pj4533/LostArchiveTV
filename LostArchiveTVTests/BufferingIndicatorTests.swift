@@ -2,43 +2,28 @@ import Testing
 import SwiftUI
 @testable import LATV
 
+extension QueueSuites {
 @MainActor
+@Suite(.serialized)
 struct BufferingIndicatorTests {
     
-    @Test(arguments: [
-        (.unknown, .gray),
-        (.empty, .red),
-        (.critical, .red.opacity(0.8)),
-        (.low, .orange),
-        (.sufficient, .yellow),
-        (.good, .green.opacity(0.7)),
-        (.excellent, .green)
-    ] as [(BufferState, Color)])
-    func progressBarColor_matchesState(state: BufferState, expected: Color) {
-        let bar = BufferingProgressBar(videoTitle: "T", bufferProgress: 0.5, bufferSeconds: 15, bufferState: state,
-                                       isActivelyBuffering: false, bufferFillRate: 0, showReadinessMarker: true)
+    /// There is a bar for the next video only when there is a next video. The colours are in `BufferDisplayTests`.
+    @Test
+    func nextVideoBar_isShownOnlyWhenThereIsANextVideo() async throws {
+        let single = try await renderedHeight(["a"])
+        let double = try await renderedHeight(["a", "b"])
         
-        #expect(bar.colorForState == expected)
+        #expect(single > 0)
+        #expect(double > single)
     }
     
-    /// The second bar needs both a monitor and a title.
-    @Test(arguments: [
-        (true, "Next", true),
-        (true, nil, false),
-        (false, "Next", false),
-        (false, nil, false)
-    ] as [(Bool, String?, Bool)])
-    func nextVideoBar_isShownOnlyWhenThereIsANextVideo(hasMonitor: Bool, title: String?, expected: Bool) throws {
-        let single = try renderedHeight(nextMonitor: nil, nextTitle: nil)
-        
-        let height = try renderedHeight(nextMonitor: hasMonitor ? BufferingMonitor() : nil, nextTitle: title)
-        
-        #expect((height > single) == expected)
+    private func renderedHeight(_ names: [String]) async throws -> CGFloat {
+        let library = Library(good: URL(fileURLWithPath: "/dev/null"), Dictionary(uniqueKeysWithValues: names.map { ($0, .never) }))
+        let queue = makeQueue(ListFeedSource(items: { identifiers(names) }), library)
+        queue.start()
+        defer { queue.endSession() }
+        await eventually("on screen") { queue.current != nil && (queue.next != nil) == (names.count > 1) }
+        return try #require(ImageRenderer(content: QueueBufferIndicator(queue: queue).frame(width: 300)).uiImage).size.height
     }
-    
-    private func renderedHeight(nextMonitor: BufferingMonitor?, nextTitle: String?) throws -> CGFloat {
-        let view = BufferingIndicatorView(currentVideoMonitor: BufferingMonitor(), nextVideoMonitor: nextMonitor,
-                                          currentVideoTitle: "Current", nextVideoTitle: nextTitle)
-        return try #require(ImageRenderer(content: view.frame(width: 300)).uiImage).size.height
-    }
+}
 }

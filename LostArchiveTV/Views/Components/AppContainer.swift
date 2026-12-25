@@ -14,10 +14,9 @@ struct AppContainer<Content: View>: View {
             // Main app content
             content
             
-            // Preloading indicator overlay with buffer state
+            // Preloading indicator overlay
             RetroEdgePreloadIndicator(
-                state: preloadingIndicatorManager.state,
-                bufferState: preloadingIndicatorManager.currentBufferState
+                state: preloadingIndicatorManager.state
             )
             .allowsHitTesting(false) // Ensure the indicator doesn't block interaction
         }

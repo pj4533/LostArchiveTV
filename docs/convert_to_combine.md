@@ -1,3 +1,5 @@
+> **Note.** The video cache, transition and buffering classes named here have been removed. See [preloading_and_cacheing.md](preloading_and_cacheing.md) for how loading works now.
+
 # Convert to Combine - Implementation Plan
 
 ## Overview

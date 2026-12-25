@@ -36,8 +36,7 @@ extension SearchViewModel {
             let metadata = try await archiveService.fetchMetadata(for: identifier)
             Logger.caching.debug("🔍 DEBUG: Got metadata with \(metadata.files.count) files")
             
-            // Use the static method from VideoLoadingService to calculate file count
-            let fileCount = VideoLoadingService.calculateFileCount(from: metadata)
+            let fileCount = PlayableFileSelector.selectFiles(from: metadata.files).count
             Logger.caching.debug("🔍 DEBUG: calculateFileCount returned: \(fileCount)")
             
             // Cache the result and trigger UI updates
@@ -50,31 +49,5 @@ extension SearchViewModel {
             Logger.caching.error("🔍 DEBUG: Failed to fetch file count for \(identifier): \(error.localizedDescription)")
             return nil
         }
-    }
-    
-    /// Proactively fetch file counts for search results to improve UI responsiveness
-    /// - Parameter results: The search results to fetch file counts for
-    func prefetchFileCounts(for results: [SearchResult]) async {
-        Logger.caching.info("🔍 DEBUG: Starting prefetch of file counts for \(results.count) results")
-        
-        // Fetch file counts for the first 10 results (or all if less than 10)
-        let prefetchCount = min(10, results.count)
-        
-        for i in 0..<prefetchCount {
-            let identifier = results[i].identifier.identifier
-            
-            // Skip if already cached
-            if _fileCountCache[identifier] != nil {
-                continue
-            }
-            
-            // Fetch file count
-            let _ = await fetchFileCount(for: identifier)
-            
-            // Small delay to avoid overwhelming the server
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        
-        Logger.caching.info("🔍 DEBUG: Completed prefetch of file counts for first \(prefetchCount) results")
     }
 }

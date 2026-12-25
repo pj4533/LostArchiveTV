@@ -1,3 +1,5 @@
+> **Historic.** This describes code that has been removed. See [preloading_and_cacheing.md](preloading_and_cacheing.md) for how loading works now.
+
 # AVURLAsset Preloading Management in LostArchiveTV
 
 This document explains how LostArchiveTV abstracts AVURLAsset usage to enable seamless video playback with bidirectional swiping, similar to TikTok's interface. It details the preloading strategy, memory management implications, and potential improvements.

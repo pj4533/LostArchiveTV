@@ -1,0 +1,133 @@
+//
+//  PlaybackFailure.swift
+//  LostArchiveTV
+//
+
+import AVFoundation
+import Foundation
+
+/// Why a video could not be loaded or played. The single classifier for every error the queue sees.
+enum PlaybackFailure: Error, Equatable {
+    /// The item was removed, is private or never existed.
+    case itemUnavailable
+    /// The item exists but holds no video that iOS can play.
+    case noPlayableFile
+    /// The server has no such file.
+    case fileMissing
+    case undecodable
+    /// The file opens, but holds no picture that iOS can show: an unknown kind of video, or only sound.
+    case noPicture
+    /// Metadata or the first video data did not arrive in time.
+    case timedOut
+    case offline
+    case server(Int)
+    case unknown(String)
+
+    enum Recovery { case skip, retry }
+
+    /// Network trouble can pass, so it is worth retrying. Anything else will fail again.
+    var recovery: Recovery {
+        switch self {
+        case .itemUnavailable, .noPlayableFile, .fileMissing, .undecodable, .noPicture: return .skip
+        case .timedOut, .offline, .server, .unknown: return .retry
+        }
+    }
+
+    /// Trying the same file again cannot give another answer. Other lasting faults could still be the server's.
+    var isCertain: Bool {
+        switch self {
+        case .itemUnavailable, .fileMissing, .noPicture: return true
+        default: return false
+        }
+    }
+
+    /// Short, stable text for `EVT` log lines.
+    var logName: String {
+        switch self {
+        case .server(let code): return "server_\(code)"
+        case .unknown(let detail): return "unknown_\(detail)"
+        default: return "\(self)"
+        }
+    }
+
+    init(_ error: Error?) {
+        guard let error else {
+            self = .unknown("none")
+            return
+        }
+        if let failure = error as? PlaybackFailure {
+            self = failure
+        } else if let networkError = error as? NetworkError {
+            self = Self.classify(networkError)
+        } else {
+            self = Self.classify(error as NSError, depth: 0)
+        }
+    }
+
+    private static func classify(_ error: NetworkError) -> PlaybackFailure {
+        switch error {
+        case .timeout: return .timedOut
+        case .noInternetConnection, .connectionError: return .offline
+        case .serverError(let status, _): return classify(httpStatus: status)
+        case .invalidURL: return .fileMissing
+        case .invalidResponse, .parsingError, .noData: return .unknown("badResponse")
+        }
+    }
+
+    static func classify(httpStatus status: Int) -> PlaybackFailure {
+        switch status {
+        case 404, 410: return .fileMissing
+        case 401, 403: return .itemUnavailable
+        default: return .server(status)
+        }
+    }
+
+    private static func classify(_ error: NSError, depth: Int) -> PlaybackFailure {
+        if let status = error.userInfo["HTTPStatusCode"] as? Int { return classify(httpStatus: status) }
+        if let known = classifyCode(error) { return known }
+        if depth < 5, let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError {
+            let inner = classify(underlying, depth: depth + 1)
+            if case .unknown = inner {} else { return inner }
+        }
+        // AVFoundation reports a page that is not a video as a bad format or a badly configured server. Check the
+        // underlying error first, because it can name the real cause, such as a missing file.
+        if error.domain == AVFoundationErrorDomain,
+           [AVError.fileFormatNotRecognized.rawValue, AVError.serverIncorrectlyConfigured.rawValue].contains(error.code) {
+            return .undecodable
+        }
+        return .unknown("\(error.domain)_\(error.code)")
+    }
+
+    private static func classifyCode(_ error: NSError) -> PlaybackFailure? {
+        switch error.domain {
+        case NSURLErrorDomain:
+            switch error.code {
+            case NSURLErrorTimedOut: return .timedOut
+            case NSURLErrorFileDoesNotExist, NSURLErrorBadURL, NSURLErrorUnsupportedURL: return .fileMissing
+            case NSURLErrorNoPermissionsToReadFile, NSURLErrorUserAuthenticationRequired: return .itemUnavailable
+            case NSURLErrorBadServerResponse, NSURLErrorResourceUnavailable: return .server(error.code)
+            case NSURLErrorCancelled, NSURLErrorUnknown: return nil
+            default: return .offline
+            }
+        case NSCocoaErrorDomain:
+            return [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) ? .fileMissing : nil
+        case NSPOSIXErrorDomain:
+            return error.code == Int(ENOENT) ? .fileMissing : nil
+        case AVFoundationErrorDomain:
+            switch error.code {
+            case AVError.decoderNotFound.rawValue, AVError.decodeFailed.rawValue, AVError.failedToParse.rawValue,
+                 AVError.fileFailedToParse.rawValue,
+                 AVError.undecodableMediaData.rawValue, AVError.fileTypeDoesNotSupportSampleReferences.rawValue:
+                return .undecodable
+            default: return nil
+            }
+        case "CoreMediaErrorDomain":
+            switch error.code {
+            case -12938: return .fileMissing       // HTTP 404
+            case -12660: return .itemUnavailable   // HTTP 403
+            default: return nil
+            }
+        default: return nil
+        }
+    }
+}

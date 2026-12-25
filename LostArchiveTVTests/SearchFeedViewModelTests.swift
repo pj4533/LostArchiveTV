@@ -13,9 +13,11 @@ struct SearchFeedViewModelTests {
     private func makeViewModel(_ backend: SearchBackend) -> SearchFeedViewModel {
         SearchFeedViewModel(
             searchManager: backend.searchManager,
+            // These tests are about the list, so no video ever loads
             searchViewModel: SearchViewModel(
-                searchManager: backend.searchManager,
-                favoritesManager: FavoritesManager(defaults: storage.defaults)
+                favoritesManager: FavoritesManager(defaults: storage.defaults),
+                connectivity: AsyncStream { $0.yield(NetworkConditions()) },
+                resolve: { _ in throw PlaybackFailure.itemUnavailable }
             )
         )
     }
@@ -56,7 +58,7 @@ struct SearchFeedViewModelTests {
     @Test
     func slowPageOfAnOlderSearch_isNotAddedToTheNewOne() async throws {
         // Arrange - the second page of "trains" is on its way
-        let gate = Gate()
+        let gate = ResponseGate()
         let backend = try await SearchBackend { query in
             if query.subject == "trains" && !query.isFirstPage { await gate.wait() }
             return nil
@@ -83,7 +85,7 @@ struct SearchFeedViewModelTests {
     @Test
     func replacedSearch_doesNotStopTheSpinnerOfTheNewOne() async throws {
         // Arrange
-        let gate = Gate()
+        let gate = ResponseGate()
         let backend = try await SearchBackend { _ in
             await gate.wait()
             return nil
@@ -111,7 +113,7 @@ struct SearchFeedViewModelTests {
     @Test(arguments: ["", "  "])
     func submittingAnEmptySearch_cancelsTheRunningOne(empty: String) async throws {
         // Arrange
-        let gate = Gate()
+        let gate = ResponseGate()
         let backend = try await SearchBackend { _ in
             await gate.wait()
             return nil
@@ -134,17 +136,23 @@ struct SearchFeedViewModelTests {
         #expect(viewModel.errorMessage == nil)
     }
     
-    /// Swiping starts from this index, which may lie beyond the end of a shorter list.
+    /// The place in the old results says nothing about the new ones.
     @Test
-    func newResults_startAtTheTop() async throws {
+    func newResults_playFromTheTappedOne() async throws {
         let backend = try await SearchBackend(total: 5)
         let viewModel = makeViewModel(backend)
         await search("trains", in: viewModel)
-        viewModel.searchViewModel.currentIndex = 4
+        viewModel.selectItem(try #require(viewModel.items.last))
+        #expect(viewModel.searchViewModel.currentIdentifier == "trains-4")
+        viewModel.searchViewModel.close()
         
         await search("cats", in: viewModel)
+        viewModel.selectItem(try #require(viewModel.items.first))
         
-        #expect(viewModel.searchViewModel.currentIndex == 0)
+        #expect(viewModel.searchViewModel.currentIdentifier == "cats-0")
+        #expect(viewModel.searchViewModel.feedQueue.next?.identifier == "cats-1")
+        #expect(viewModel.searchViewModel.feedQueue.previous == nil)
+        viewModel.searchViewModel.close()
     }
     
     // MARK: - Errors (#156)
@@ -152,7 +160,7 @@ struct SearchFeedViewModelTests {
     @Test
     func failedPage_keepsTheResultsAndCanBeRetried() async throws {
         // Arrange - only the first request for the second page fails
-        let failures = Counter()
+        let failures = RequestCounter()
         let backend = try await SearchBackend { query in
             guard !query.isFirstPage, await failures.next() == 1 else { return nil }
             return .json(["error": "internal detail"], status: 503)
@@ -260,7 +268,7 @@ struct SearchFeedViewModelTests {
     }
 }
 
-actor Counter {
+actor RequestCounter {
     private var value = 0
     func next() -> Int {
         value += 1

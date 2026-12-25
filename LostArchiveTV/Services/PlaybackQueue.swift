@@ -1,0 +1,570 @@
+//
+//  PlaybackQueue.swift
+//  LostArchiveTV
+//
+
+import AVFoundation
+import Combine
+import Foundation
+import OSLog
+import UIKit
+
+/// The videos of one feed: the one on screen, the ones already seen, and the ones coming up.
+///
+/// The videos around the current one hold real players that are loaded, positioned and paused, so that a swipe in
+/// either direction plays at once. This is the only source of "next", "previous" and "ready".
+///
+/// Rules:
+/// - `advance()` and `goBack()` succeed whenever there is a video on that side. One that is not ready becomes
+///   current all the same, and starts by itself as soon as it can.
+/// - A slow video is never dropped. In an unordered feed a ready one goes ahead of it while it keeps loading.
+/// - Only a video proven unplayable is passed over, and only in an unordered feed. A list keeps its place.
+@MainActor
+final class PlaybackQueue: ObservableObject {
+    typealias Resolver = @Sendable (FeedDescriptor) async throws -> ResolvedVideo
+
+    enum Direction: String { case forward = "next", backward = "prev" }
+
+    enum PauseReason: Hashable { case trim, background, hidden }
+
+    enum Health: Equatable {
+        case ok
+        case offline
+        /// Several videos in a row would not play. New ones are added more slowly.
+        case recovering(failures: Int)
+        /// The feed has nothing to offer.
+        case exhausted
+    }
+
+    struct Configuration {
+        /// Used as the feed name in log lines.
+        var feedName = "queue"
+        /// Videos kept loaded in the direction of travel. Cellular and Low Data Mode reduce it.
+        var lookahead = 3
+        /// Videos kept loaded on the other side.
+        var trailing = 2
+        /// Loaded videos are kept up to this distance, because keeping them costs no data.
+        var keep = 3
+        /// Videos on each side whose downloaded data stays in memory after their player is gone, about 20 MB each. The
+        /// ones further away keep only their place, details and position.
+        var keepData = 5
+        /// Entries planned beyond the loaded ones, so that quick flicks always have somewhere to go.
+        var extraPlanned = 3
+        /// Planned entries whose addresses are looked up in advance. On a good network their files are opened too.
+        var extraResolved = 2
+        /// Neighbours that may fill their first buffer at the same time. Most of a load is waiting for the server, so
+        /// three at once take about as long as one. Cellular and Low Data Mode reduce it.
+        var parallelLoads = 3
+        /// Slow videos per side that keep a player.
+        var slowPlayers = 2
+        /// Slots remembered on each side.
+        var historyLimit = 50
+        /// Loading longer than this is slow. Nothing is given up.
+        var slowAfter = 6.0
+        /// No new data for this long means trying another source. Grows with each round.
+        var stallDeadline = 8.0
+        /// The same for an item's own server, once the video has opened. Some servers answer and then send next to
+        /// nothing, while the permanent address leads to another server that works.
+        var directStallDeadline = 4.0
+        var lookupDeadline = 12.0
+        /// iOS suspends an app a few seconds after it left the screen.
+        var suspendedAfter = 4.0
+        /// Waits between rounds of attempts. The last one repeats.
+        var backoff = [1.0, 2, 4, 8, 15]
+        var tick = 0.25
+        /// Forward buffer of videos that are not on screen.
+        var neighbourBuffer = 10.0
+    }
+
+    /// The current slot with its nearest neighbours, in feed order, and where they are on an endless strip of pages.
+    struct Deck: Equatable {
+        struct Page: Equatable, Identifiable {
+            let slot: QueueSlot
+            /// Position on the strip. A slot keeps it while the user moves past, so a page never jumps on screen.
+            let place: Int
+            var id: UUID { slot.id }
+
+            static func == (lhs: Page, rhs: Page) -> Bool { lhs.slot === rhs.slot && lhs.place == rhs.place }
+        }
+
+        var pages: [Page] = []
+        /// The place of the current slot.
+        var place = 0
+    }
+
+    // MARK: - What views see
+
+    /// What to put on screen. Changes in one step with every move.
+    @Published private(set) var deck = Deck()
+    @Published private(set) var current: QueueSlot?
+    @Published private(set) var next: QueueSlot?
+    @Published private(set) var previous: QueueSlot?
+    @Published private(set) var canAdvance = false
+    @Published private(set) var canGoBack = false
+    @Published private(set) var health: Health = .ok
+
+    /// Called when the current slot gets a player: on landing, when a slow one has loaded, and after a retry.
+    /// The queue unmutes, positions and starts the player itself.
+    var onCurrentPlayer: ((QueueSlot, AVPlayer) -> Void)?
+
+    // MARK: - State
+
+    let source: FeedSource
+    let resolve: Resolver
+    let configuration: Configuration
+
+    /// Slots before the current one. The last is the nearest.
+    var behind: [QueueSlot] = []
+    /// Slots after the current one. The first is the nearest.
+    var ahead: [QueueSlot] = []
+    var direction = Direction.forward
+    var network = NetworkConditions()
+    var isRunning = false
+    /// False once the user pauses. Every landing sets it back to true.
+    private(set) var wantsPlayback = true
+    private(set) var isInteracting = false
+    private(set) var pauseReasons: Set<PauseReason> = []
+    /// After a memory warning, only the nearest videos stay loaded.
+    var isMemoryTight = false
+    /// The list or the pool of videos changed, so the ones coming up have to be chosen again.
+    var needsReplan = false
+    /// Entries to remove as soon as no finger is on the video.
+    var evicted: Set<String> = []
+    /// While the user flicks faster than anyone can watch, only the video on screen loads. Creating and dropping
+    /// dozens of players a second can lock up AVFoundation.
+    var flickHold: Double?
+    private var lastMove = 0.0
+    private var place = 0
+
+    /// Identifiers planned in an unordered feed, oldest first.
+    var recent: [String] = []
+    var unplayable: Set<String> = []
+    /// Videos in a row that proved unplayable.
+    var failureStreak = 0
+    var planHold: Double?
+    var isUpdateScheduled = false
+
+    private var ticker: Task<Void, Never>?
+    private var networkTask: Task<Void, Never>?
+    private var subscriptions: Set<AnyCancellable> = []
+    private let connectivity: AsyncStream<NetworkConditions>
+    private var lastTick = 0.0
+    private var backgroundSince: Double?
+    /// Why the current player stopped. Nil while it plays.
+    private var stopReason: AVPlayer.RateDidChangeReason?
+    private var resumesAfterInterruption = false
+    private var logged: [Direction: (slot: UUID?, player: ObjectIdentifier?, ready: Bool)] = [:]
+
+    var isPaused: Bool { !pauseReasons.isEmpty }
+    var now: Double { ProcessInfo.processInfo.systemUptime }
+    var allSlots: [QueueSlot] { behind + (current.map { [$0] } ?? []) + ahead }
+
+    init(source: FeedSource, configuration: Configuration = Configuration(),
+         connectivity: AsyncStream<NetworkConditions>? = nil, resolve: @escaping Resolver) {
+        self.source = source
+        self.configuration = configuration
+        self.connectivity = connectivity ?? ConnectivityMonitor.conditions()
+        self.resolve = resolve
+        source.onChange = { [weak self] in self?.sourceDidChange() }
+
+        NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.memoryIsTight() } }
+            .store(in: &subscriptions)
+        NotificationCenter.default.publisher(for: AVAudioSession.mediaServicesWereResetNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.rebuildPlayers() } }
+            .store(in: &subscriptions)
+        NotificationCenter.default.publisher(for: AVPlayer.rateDidChangeNotification)
+            .sink { [weak self] note in
+                // At once where possible, because the app can leave the screen right after the player stopped
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { self?.rateDidChange(note) }
+                } else {
+                    DispatchQueue.main.async { MainActor.assumeIsolated { self?.rateDidChange(note) } }
+                }
+            }
+            .store(in: &subscriptions)
+        NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] note in MainActor.assumeIsolated { self?.interruptionDidChange(note) } }
+            .store(in: &subscriptions)
+        networkTask = Task { [weak self, connectivity = self.connectivity] in
+            for await conditions in connectivity { self?.networkDidChange(conditions) }
+        }
+    }
+
+    deinit {
+        ticker?.cancel()
+        networkTask?.cancel()
+    }
+
+    // MARK: - Session
+
+    /// Starts the feed. A list starts with the entry at `position`, which is never overtaken. An unordered feed
+    /// loads several entries and starts with the first one that is ready.
+    func start(at position: FeedPosition? = nil) {
+        endSession()
+        isRunning = true
+        isMemoryTight = false
+        direction = .forward
+        startTicker()
+        if !source.isUnordered,
+           let first = position.flatMap({ source.descriptor(at: $0) }) ?? source.descriptor(after: nil, context: context) {
+            ahead = [QueueSlot(descriptor: first)]
+        }
+        update()
+    }
+
+    /// Stops everything and releases every player. `start` begins again.
+    func endSession() {
+        isRunning = false
+        ticker?.cancel()
+        ticker = nil
+        allSlots.forEach(discard)
+        behind = []
+        ahead = []
+        current = nil
+        failureStreak = 0
+        planHold = nil
+        // Changes to the list so far do not concern the next session. Planning again would drop the entry it starts with.
+        needsReplan = false
+        evicted = []
+        publish()
+    }
+
+    /// The pool of videos changed. The ones already seen stay, and everything coming up is chosen again. The old next
+    /// videos stay until there are new ones, and until no finger is on the video, so there is always one to swipe to.
+    func reset(keepingCurrent: Bool) {
+        source.reset()
+        failureStreak = 0
+        planHold = nil
+        if keepingCurrent, isRunning {
+            if current == nil {
+                ahead.forEach(discard)
+                ahead = []
+            } else {
+                needsReplan = true
+            }
+            update()
+        } else {
+            recent = []
+            start()
+        }
+    }
+
+    /// Removes an entry the user no longer wants, except when it is on screen.
+    func evict(identifier: String) {
+        evicted.insert(identifier)
+        source.reset()
+        update()
+    }
+
+    // MARK: - Moving
+
+    /// Moves to the next video. Nil only when the feed has nothing after the current one.
+    @discardableResult
+    func advance() -> QueueSlot? { move(.forward) }
+
+    /// Moves to the previous video. Nil only at the first one.
+    @discardableResult
+    func goBack() -> QueueSlot? { move(.backward) }
+
+    private func move(_ direction: Direction) -> QueueSlot? {
+        guard isRunning else { return nil }
+        let isForward = direction == .forward
+        if (isForward ? ahead : behind).isEmpty { plan() }
+        guard let target = isForward ? ahead.first : behind.last else { return nil }
+
+        if let left = current {
+            leave(left)
+            // An entry that was taken off the list while on screen is gone once the user moves on
+            let isGone = left.descriptor.position.map { source.descriptor(at: $0) == nil } ?? false
+            if isGone { discard(left) } else if isForward { behind.append(left) } else { ahead.insert(left, at: 0) }
+        }
+        if isForward { ahead.removeFirst() } else { behind.removeLast() }
+        place += isForward ? 1 : -1
+        self.direction = direction
+        if now - lastMove < 0.25 { flickHold = now + 0.15 }
+        lastMove = now
+        land(on: target, how: direction.rawValue)
+        return target
+    }
+
+    private func leave(_ slot: QueueSlot) {
+        guard let player = slot.player else { return }
+        player.pause()
+        slot.observer?.report()
+        player.isMuted = true
+        player.currentItem?.preferredForwardBufferDuration = configuration.neighbourBuffer
+    }
+
+    /// Makes a slot current. It plays at once when it is ready, and otherwise as soon as it can.
+    func land(on slot: QueueSlot, how: String) {
+        current = slot
+        stopReason = nil
+        slot.isVisited = true
+        wantsPlayback = true
+        if slot.state == .waiting { slot.retryAt = now }
+        if slot.isReady, let remaining = slot.lastReading?.remaining, remaining < 0.5 {
+            slot.player?.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+        SwipeMetrics.landed(slot, how: how, feed: configuration.feedName) { [weak self, weak slot] in
+            self?.current === slot
+        }
+        if !slot.isReady {
+            SwipeMetrics.event("landed_unready", ["dir": how, "feed": configuration.feedName, "id": slot.identifier,
+                                                  "state": "\(slot.state)".components(separatedBy: "(")[0],
+                                                  "slow": "\(slot.isSlow)"])
+        }
+        announceCurrentPlayer()
+        plan()
+        publish()
+        logDepth()
+        scheduleUpdate()
+    }
+
+    /// Hands the player of the current slot over, and starts it when it is at the right place.
+    func announceCurrentPlayer() {
+        guard let slot = current, let player = slot.player else { return }
+        player.currentItem?.preferredForwardBufferDuration = 0
+        onCurrentPlayer?(slot, player)
+        playCurrentIfPossible()
+    }
+
+    func playCurrentIfPossible() {
+        guard let slot = current, let player = slot.player, slot.isPositioned, wantsPlayback, !isPaused else { return }
+        player.isMuted = false
+        guard player.rate == 0 || player.timeControlStatus == .waitingToPlayAtSpecifiedRate else { return }
+        if slot.isReady {
+            // `play()` would wait until the player expects to get through the whole video without a pause. On a slow
+            // server that takes seconds, with seconds of video already loaded.
+            player.playImmediately(atRate: 1)
+        } else if player.rate == 0 {
+            player.play()
+        }
+    }
+
+    // MARK: - Control
+
+    /// The user paused or resumed the current video.
+    func setPlaying(_ isPlaying: Bool) {
+        wantsPlayback = isPlaying
+        if isPlaying { playCurrentIfPossible() } else { current?.player?.pause() }
+    }
+
+    /// Pauses playback and all loading while any reason holds. Reasons can come and go in any order.
+    func setPaused(_ paused: Bool, reason: PauseReason) {
+        let wasPaused = isPaused
+        if paused { pauseReasons.insert(reason) } else { pauseReasons.remove(reason) }
+        guard isPaused != wasPaused else { return }
+        if isPaused {
+            noticeUserPause()
+            current?.player?.pause()
+        } else {
+            shiftDeadlines(by: .infinity)
+            playCurrentIfPossible()
+            update()
+        }
+    }
+
+    /// The app went to the background, or came back. Everything that failed or was cut off meanwhile starts again.
+    func setInBackground(_ isInBackground: Bool) {
+        if isInBackground {
+            backgroundSince = backgroundSince ?? now
+            setPaused(true, reason: .background)
+        } else {
+            // The system closes the connections of an app that it suspends, without telling
+            if let since = backgroundSince, now - since > configuration.suspendedAfter { reconnect(idleFor: 0) }
+            backgroundSince = nil
+            setPaused(false, reason: .background)
+            revalidate()
+        }
+    }
+
+    /// The player's own controls pause it without telling the queue. Call this before anything else can pause it, so
+    /// that a video the user paused stays paused.
+    func noticeUserPause() {
+        guard !isPaused, let slot = current, slot.isReady, let player = slot.player else { return }
+        if player.timeControlStatus == .paused, stopReason == .setRateCalled { wantsPlayback = false }
+    }
+
+    private func rateDidChange(_ note: Notification) {
+        guard let player = current?.player, note.object as? AVPlayer === player else { return }
+        stopReason = player.rate == 0 ? note.userInfo?[AVPlayer.rateDidChangeReasonKey] as? AVPlayer.RateDidChangeReason : nil
+    }
+
+    /// A phone call or an alarm stops the player. Afterwards the video goes on, unless the user had paused it.
+    private func interruptionDidChange(_ note: Notification) {
+        guard let value = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return }
+        switch AVAudioSession.InterruptionType(rawValue: value) {
+        case .began:
+            resumesAfterInterruption = wantsPlayback && stopReason != .setRateCalled
+        case .ended:
+            let options = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            if AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume), resumesAfterInterruption {
+                setPlaying(true)
+            }
+            resumesAfterInterruption = false
+        default: break
+        }
+    }
+
+    /// While a finger is on the video, the next and previous videos stay what they are.
+    func setInteracting(_ interacting: Bool) {
+        guard isInteracting != interacting else { return }
+        isInteracting = interacting
+        // Later, so that loading work does not delay the start of the page animation
+        if !interacting { scheduleUpdate() }
+    }
+
+    /// Tries everything that failed again now: the network returned, or the app came to the foreground.
+    func revalidate() {
+        failureStreak = 0
+        planHold = nil
+        for slot in allSlots {
+            if slot.state == .waiting { slot.retryAt = now }
+            if slot.isUnavailable {
+                slot.state = .idle
+                clearFailures(slot)
+            }
+        }
+        update()
+    }
+
+    /// Keeps players only for the videos next to the current one, while another feed plays. A device can hold a
+    /// limited number of them. The others load again, from what they already have, when this feed goes on.
+    func rest() {
+        for slot in allSlots where slot.player != nil && slot !== current && slot !== next && slot !== previous {
+            park(slot)
+        }
+    }
+
+    // MARK: - Events
+
+    func networkDidChange(_ conditions: NetworkConditions) {
+        let returned = !network.isSatisfied && conditions.isSatisfied
+        // From wifi to cellular, for example. Connections do not move along.
+        let moved = network.isExpensive != conditions.isExpensive
+        network = conditions
+        guard returned || moved else { return update() }
+        reconnect(idleFor: 1)
+        if returned { revalidate() } else { update() }
+    }
+
+    /// Starts over what waits for data on a connection that is probably gone. Waiting for the deadline instead would
+    /// cost seconds, and count against a source that works. Takes a new asset, because an asset holds on to its
+    /// connection.
+    /// - Parameter seconds: leaves alone what received something within this time.
+    private func reconnect(idleFor seconds: Double) {
+        for slot in allSlots where slot.opening != nil && slot.player == nil { slot.releaseData() }
+        for slot in allSlots where slot.isLoading || (slot === current && slot.stalledSince != nil) {
+            guard now - slot.lastProgress >= seconds else { continue }
+            park(slot)
+            slot.releaseData()
+        }
+    }
+
+    private func sourceDidChange() {
+        if isRunning, !source.isUnordered { needsReplan = true }
+        update()
+    }
+
+    private func memoryIsTight() {
+        Logger.caching.warning("Memory warning: keeping fewer videos loaded")
+        isMemoryTight = true
+        update()
+    }
+
+    private func rebuildPlayers() {
+        AudioSessionManager().configureForPlayback()
+        for slot in allSlots where slot.player != nil { park(slot) }
+        update()
+    }
+
+    // MARK: - Clock
+
+    private func startTicker() {
+        lastTick = now
+        ticker = Task { [weak self, interval = configuration.tick] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(interval)) } catch { return }
+                guard let self else { return }
+                self.tick()
+            }
+        }
+    }
+
+    private func tick() {
+        // While the app is suspended or the main thread is busy, no data can arrive. Do not hold that against a slot.
+        let gap = now - lastTick - configuration.tick
+        lastTick = now
+        if gap > 1 { shiftDeadlines(by: gap) }
+        guard isRunning, !isPaused else { return }
+        // Without a network nobody is late. Only a video that stops on screen gives way to the offline message.
+        if !network.isSatisfied { shiftDeadlines(by: gap + configuration.tick, exceptCurrent: true) }
+        checkDeadlines()
+        if let planHold, now >= planHold {
+            self.planHold = nil
+            update()
+        }
+        if let flickHold, now >= flickHold {
+            self.flickHold = nil
+            update()
+        }
+    }
+
+    // MARK: - Publishing
+
+    func publish() {
+        let next = ahead.first, previous = behind.last
+        if self.next !== next { self.next = next }
+        if self.previous !== previous { self.previous = previous }
+        let deck = Deck(pages: pages(), place: place)
+        if self.deck != deck { self.deck = deck }
+        if canAdvance != (next != nil) { canAdvance = next != nil }
+        if canGoBack != (previous != nil) { canGoBack = previous != nil }
+        let health: Health = !network.isSatisfied ? .offline
+            : failureStreak >= Self.streakLimit ? .recovering(failures: failureStreak)
+            : isRunning && current == nil && ahead.isEmpty && !source.isLoading ? .exhausted : .ok
+        if self.health != health { self.health = health }
+        log(next, .forward)
+        log(previous, .backward)
+    }
+
+    /// As many pages on each side as videos are kept loaded. A player decodes its first picture only once it is part
+    /// of a page. With fewer pages the sound started on time, but the picture of every tenth video came up to two
+    /// seconds later. For the same reason the first videos of a feed get their pages before one of them is current.
+    private func pages() -> [Deck.Page] {
+        let before = behind.suffix(configuration.lookahead)
+        return (before + (current.map { [$0] } ?? []) + ahead.prefix(configuration.lookahead)).enumerated().map { index, slot in
+            Deck.Page(slot: slot, place: place - before.count + index)
+        }
+    }
+
+    /// The test harness follows the neighbours through these lines.
+    private func log(_ slot: QueueSlot?, _ direction: Direction) {
+        let before = logged[direction]
+        let player = slot?.player
+        let state = (slot: slot?.id, player: player.map(ObjectIdentifier.init), ready: slot?.isReady ?? false)
+        logged[direction] = state
+        let feed = configuration.feedName, id = slot?.identifier ?? ""
+        if state.player != nil, before?.player != state.player {
+            SwipeMetrics.event("player_set", ["dir": direction.rawValue, "feed": feed, "id": id])
+        }
+        if before?.slot != state.slot || before?.ready != state.ready {
+            SwipeMetrics.event("ready", [
+                "dir": direction.rawValue, "feed": feed, "value": "\(state.ready)", "id": id,
+                "player": player == nil ? "" : id, "buffered": String(format: "%.1f", slot?.bufferedAhead ?? 0),
+            ])
+        }
+    }
+
+    private func logDepth() {
+        func ready(_ slots: some Sequence<QueueSlot>) -> Int { slots.prefix { $0.isReady }.count }
+        SwipeMetrics.event("queue_depth", [
+            "feed": configuration.feedName, "ahead": "\(ready(ahead))", "behind": "\(ready(behind.reversed()))",
+            "planned": "\(ahead.count)", "slow": "\(allSlots.filter(\.isSlow).count)",
+            "players": "\(allSlots.filter { $0.player != nil }.count)",
+        ])
+    }
+}

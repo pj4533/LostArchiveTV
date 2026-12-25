@@ -75,7 +75,7 @@ struct TrimDownloadTests {
     @Test
     func cancel_justBeforeTheEnd_doesNotOpenTheTrimScreen() async throws {
         // Arrange
-        let gate = Gate()
+        let gate = ResponseGate()
         let server = try await LocalServer { _ in
             await gate.wait()
             return LocalServer.Response(body: Self.video)

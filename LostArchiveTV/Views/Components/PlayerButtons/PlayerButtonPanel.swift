@@ -7,6 +7,8 @@ struct PlayerButtonPanel<Provider: VideoControlProvider>: View {
     var backAction: (() -> Void)? = nil
     var trimAction: (() -> Void)
     var identifier: String?
+    /// For a page that shows another video than the provider's current one.
+    var isFavorite: Bool?
     
     var body: some View {
         HStack {
@@ -34,7 +36,7 @@ struct PlayerButtonPanel<Provider: VideoControlProvider>: View {
                 
                 // Favorite button
                 FavoriteButton(
-                    isFavorite: provider.isFavorite,
+                    isFavorite: isFavorite ?? provider.isFavorite,
                     action: { provider.toggleFavorite() },
                     disabled: provider.currentIdentifier == nil
                 )
@@ -58,18 +60,14 @@ struct PlayerButtonPanel<Provider: VideoControlProvider>: View {
                 // Similar videos button
                 SimilarButton(
                     action: {
-                        // Pause playback before navigating
-                        Task {
-                            await provider.pausePlayback()
-                            // Navigate to similar videos if an identifier exists
-                            if let identifier = provider.currentIdentifier {
-                                NotificationCenter.default.post(
-                                    name: .showSimilarVideos,
-                                    object: nil,
-                                    userInfo: ["identifier": identifier]
-                                )
-                            }
-                        }
+                        // The video pauses while the new screen covers it, and goes on when the user is back. A pause
+                        // from here would count as the user's own and stay.
+                        guard let identifier = provider.currentIdentifier else { return }
+                        NotificationCenter.default.post(
+                            name: .showSimilarVideos,
+                            object: nil,
+                            userInfo: ["identifier": identifier]
+                        )
                     },
                     disabled: provider.currentIdentifier == nil
                 )
@@ -98,4 +96,9 @@ struct PlayerButtonPanel<Provider: VideoControlProvider>: View {
             .padding(.trailing, 8)
         }
     }
+}
+
+extension Notification.Name {
+    /// Asks for the videos that are similar to the one with the `identifier` in `userInfo`.
+    static let showSimilarVideos = Notification.Name("showSimilarVideos")
 }

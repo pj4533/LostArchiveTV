@@ -65,9 +65,13 @@ struct BaseFeedView<Item: FeedItem, ViewModel: BaseFeedViewModel<Item>>: View {
         List {
             ForEach(viewModel.items) { item in
                 FeedItemCell(item: item)
+                    // The empty space beside the text opens the video as well
+                    .contentShape(Rectangle())
                     .onTapGesture {
                         viewModel.selectItem(item)
                     }
+                    .onAppear { viewModel.itemAppeared(item) }
+                    .onDisappear { viewModel.itemDisappeared(item) }
                     .listRowBackground(Color.black)
             }
             

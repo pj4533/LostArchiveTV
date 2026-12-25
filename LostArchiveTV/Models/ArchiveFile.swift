@@ -7,9 +7,35 @@
 
 import Foundation
 
-struct ArchiveFile: Codable {
+struct ArchiveFile: Codable, Equatable {
     let name: String
     let format: String?
     let size: String?
     let length: String?
+    /// For a derivative, the name of the file the Internet Archive made it from.
+    var original: String? = nil
+}
+
+extension ArchiveFile {
+    /// Running time in seconds, or nil when the metadata has no usable length.
+    /// Archive.org writes lengths as plain seconds, `M:SS` or `H:MM:SS`.
+    var duration: Double? {
+        guard let length else { return nil }
+        let parts = length.trimmingCharacters(in: .whitespaces).split(separator: ":", omittingEmptySubsequences: false)
+        guard (1...3).contains(parts.count) else { return nil }
+        var seconds = 0.0
+        for part in parts {
+            guard let value = Double(part), value.isFinite, value >= 0 else { return nil }
+            seconds = seconds * 60 + value
+        }
+        return seconds > 0 ? seconds : nil
+    }
+
+    var byteCount: Int64? { size.flatMap { Int64($0) } }
+
+    /// Average bits per second over the whole file, when both size and length are known.
+    var averageBitrate: Double? {
+        guard let duration, let byteCount, byteCount > 0 else { return nil }
+        return Double(byteCount) * 8 / duration
+    }
 }

@@ -1,3 +1,5 @@
+> **Note.** The video cache, transition and buffering classes named here have been removed. See [preloading_and_cacheing.md](preloading_and_cacheing.md) for how loading works now.
+
 # Notification Behaviors Baseline Documentation
 
 This document establishes the baseline behavior for notifications in LostArchiveTV as of Phase 1 of the Combine conversion project. These behaviors are tested and verified to ensure no regression during the conversion.

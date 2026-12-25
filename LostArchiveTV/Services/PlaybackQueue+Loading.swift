@@ -1,0 +1,425 @@
+//
+//  PlaybackQueue+Loading.swift
+//  LostArchiveTV
+//
+//  How one slot gets from a planned entry to a player that is ready, and what happens when that fails.
+//
+//  A failed or stalled video is tried again from the next source: a freshly looked up address, the permanent
+//  address, then other copies of the same video. When all have failed it waits a little and starts over.
+//
+
+import AVFoundation
+import Foundation
+import OSLog
+
+extension PlaybackQueue {
+    // MARK: - Starting
+
+    func startLoading(_ slot: QueueSlot, mayCreatePlayer: Bool = true) {
+        switch slot.state {
+        case .idle where slot.video == nil: lookUp(slot)
+        case .idle where mayCreatePlayer: createPlayer(slot)
+        case .waiting where now >= slot.retryAt: lookUp(slot)
+        default: break
+        }
+    }
+
+    /// Reads the index of a video that has no player yet. Connecting and reading the index take longer than loading the
+    /// first seconds, so the video is ready in half the time once it gets its player.
+    func openAhead(_ slot: QueueSlot) {
+        guard slot.state == .idle, slot.player == nil, !slot.holdsData, let asset = slot.video?.asset else { return }
+        slot.holdsData = true
+        slot.opening = Task { [weak slot] in
+            let isOpen = (try? await asset.load(.tracks, .duration)) != nil
+            guard let slot, slot.video?.asset === asset else { return }
+            slot.opening = nil
+            guard !isOpen, slot.player == nil else { return }
+            // An asset that failed stays that way. The player starts with a new one, and deals with the reason.
+            slot.releaseData()
+            slot.holdsData = true
+        }
+    }
+
+    /// Stops loading but keeps the slot's place, its video and its position.
+    func park(_ slot: QueueSlot) {
+        rememberPosition(slot)
+        slot.releasePlayer()
+        if slot.state != .waiting, !slot.isUnavailable { slot.state = .idle }
+    }
+
+    /// Before the start position is reached, the playhead says nothing about where the user was.
+    private func rememberPosition(_ slot: QueueSlot) {
+        if slot.isVisited, slot.isPositioned, let reading = slot.lastReading { slot.resumeTime = reading.time }
+    }
+
+    func discard(_ slot: QueueSlot) {
+        slot.releasePlayer()
+        if !slot.isUnavailable { slot.state = .idle }
+    }
+
+    func clearFailures(_ slot: QueueSlot) {
+        slot.attempts = 0
+        slot.round = 0
+        slot.failures = [:]
+        slot.failedLookups = 0
+        slot.isSlow = false
+    }
+
+    // MARK: - Lookup
+
+    private func lookUp(_ slot: QueueSlot) {
+        slot.releasePlayer()
+        slot.state = .resolving
+        slot.loadStarted = now
+        slot.lastProgress = now
+        slot.descriptor.isRetry = slot.attempts > 0
+        slot.descriptor.avoidedFiles = Set(allSlots.compactMap {
+            $0 !== slot && $0.identifier == slot.identifier ? $0.descriptor.chosenFile : nil
+        })
+        slot.resolveTask = Task { [weak self, weak slot, resolve, descriptor = slot.descriptor, number = slot.loadNumber] in
+            let result: Result<ResolvedVideo, Error>
+            do { result = .success(try await resolve(descriptor)) } catch { result = .failure(error) }
+            guard let self, let slot, slot.loadNumber == number else { return }
+            slot.resolveTask = nil
+            switch result {
+            case .success(let resolved): self.lookupSucceeded(slot, resolved)
+            case .failure(let error): self.lookupFailed(slot, PlaybackFailure(error))
+            }
+            self.update()
+        }
+    }
+
+    private func lookupSucceeded(_ slot: QueueSlot, _ resolved: ResolvedVideo) {
+        slot.failedLookups = 0
+        slot.sources = resolved.sources
+        slot.state = .idle
+        if slot.video == nil {
+            slot.video = resolved.video
+            slot.source = resolved.sources.first
+            slot.descriptor.chosenFile = resolved.video.mp4File.name
+            if !resolved.stillFrames.isEmpty { slot.stillFrames = resolved.stillFrames }
+        } else {
+            useNextSource(slot)
+        }
+    }
+
+    private func lookupFailed(_ slot: QueueSlot, _ failure: PlaybackFailure) {
+        slot.releasePlayer()
+        slot.attempts += 1
+        if network.isSatisfied { slot.isSlow = true }
+        logRetry(slot, failure, step: "lookup")
+        guard network.isSatisfied else { return wait(slot) }
+
+        switch failure {
+        case _ where failure.recovery == .skip:
+            slot.failedLookups += 1
+            // Ask twice, because a server in trouble can also answer that an item does not exist
+            if slot.failedLookups >= 2 { return giveUp(slot, failure) }
+        case .unknown:
+            slot.failedLookups += 1
+            if slot.failedLookups >= 4 { return giveUp(slot, failure) }
+        default:
+            // The server that answers lookups is in trouble, but the known sources may still work
+            if slot.sources.contains(where: { slot.failures[$0.playURL] == nil }) { return useNextSource(slot) }
+        }
+        wait(slot)
+    }
+
+    // MARK: - Sources
+
+    private func nextSource(of slot: QueueSlot) -> PlaybackSource? {
+        slot.sources.first { slot.failures[$0.playURL] == nil }
+    }
+
+    private func useNextSource(_ slot: QueueSlot) {
+        guard let source = nextSource(of: slot) else { return endRound(slot) }
+        slot.source = source
+        slot.opening?.cancel()
+        slot.opening = nil
+        slot.video = slot.video?.playing(from: source)
+        slot.holdsData = false
+        slot.state = .idle
+    }
+
+    /// Every source has failed once.
+    private func endRound(_ slot: QueueSlot) {
+        let failures = Array(slot.failures.values)
+        let isCertain = failures.allSatisfy(\.isCertain)
+        let isBroken = failures.allSatisfy { failure in
+            if case .unknown = failure { return true } else { return failure.recovery == .skip }
+        }
+        // A missing file is certain, because the lookup was fresh. So is a picture that iOS cannot show. Other faults
+        // could still be the server's, so they count only when a whole second round confirms them.
+        if isCertain || (isBroken && slot.round >= 1) {
+            return giveUp(slot, failures.first { $0.recovery == .skip } ?? failures.first ?? .unknown("none"))
+        }
+        slot.round += 1
+        slot.failures = [:]
+        wait(slot)
+    }
+
+    private func wait(_ slot: QueueSlot) {
+        let step = max(slot.round, slot.failedLookups, slot.attempts - slot.sources.count, 1) - 1
+        let delay = configuration.backoff.isEmpty ? 1 : configuration.backoff[min(step, configuration.backoff.count - 1)]
+        slot.state = .waiting
+        // The user is looking at the current one, so never make them wait long for the next attempt
+        slot.retryAt = now + (slot === current ? min(delay, 4) : delay)
+    }
+
+    /// The video is proven unplayable. This is the only way for a video to be passed over.
+    private func giveUp(_ slot: QueueSlot, _ failure: PlaybackFailure) {
+        slot.releasePlayer()
+        slot.isSlow = false
+        slot.state = .unavailable(failure)
+        SwipeMetrics.event("slot_failed", ["feed": configuration.feedName, "id": slot.identifier,
+                                           "reason": failure.logName, "attempts": "\(slot.attempts)"])
+        guard source.isUnordered else { return }
+        unplayable.insert(slot.identifier)
+        failureStreak += 1
+        if failureStreak >= Self.streakLimit {
+            let step = min(failureStreak - Self.streakLimit, configuration.backoff.count - 1)
+            planHold = now + (step >= 0 ? configuration.backoff[step] : 1)
+        }
+    }
+
+    private func logRetry(_ slot: QueueSlot, _ failure: PlaybackFailure, step: String) {
+        SwipeMetrics.event("slot_retry", ["feed": configuration.feedName, "id": slot.identifier,
+                                          "reason": failure.logName, "attempt": "\(slot.attempts)", "step": step,
+                                          "host": slot.source?.playURL.host ?? ""])
+    }
+
+    // MARK: - Player
+
+    private func createPlayer(_ slot: QueueSlot) {
+        guard let video = slot.video else { return }
+        slot.releasePlayer()
+        slot.state = .buffering
+        slot.loadStarted = now
+        slot.lastProgress = now
+
+        let item = AVPlayerItem(asset: video.asset)
+        item.preferredForwardBufferDuration = configuration.neighbourBuffer
+        let player = AVPlayer(playerItem: item)
+        player.isMuted = true
+        slot.player = player
+        slot.holdsData = true
+        slot.startTime = slot.resumeTime ?? video.startPosition
+        // Seek before anything is loaded, so that no data is wasted on the beginning of the file
+        if slot.startTime > 0 { seek(slot, item) }
+        slot.observer = PlayerItemObserver(item: item, start: slot.startTime) { [weak self, weak slot, number = slot.loadNumber] event in
+            guard let self, let slot, slot.loadNumber == number else { return }
+            self.handle(event, for: slot, item)
+        }
+        if slot === current { announceCurrentPlayer() }
+    }
+
+    private func seek(_ slot: QueueSlot, _ item: AVPlayerItem) {
+        slot.isSeeking = true
+        slot.seekAttempts += 1
+        // A picture can only be decoded from the keyframe before it, and archive films have one every 3 to 8 seconds.
+        // The first start is a random place, so it may as well be a keyframe: less to load and to decode before the
+        // first picture. When returning to a video, repeating up to a second is better than skipping one.
+        let isFirst = slot.resumeTime == nil
+        item.seek(to: CMTime(seconds: slot.startTime, preferredTimescale: 600),
+                  toleranceBefore: CMTime(seconds: isFirst ? 10 : 1, preferredTimescale: 600),
+                  toleranceAfter: CMTime(seconds: isFirst ? 2 : 0, preferredTimescale: 600)
+        ) { [weak slot, number = slot.loadNumber] finished in
+            let reached = item.currentTime().seconds
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let slot, slot.loadNumber == number else { return }
+                    slot.isSeeking = false
+                    if finished { slot.isPositioned = true }
+                    if finished, isFirst, reached.isFinite, reached < slot.startTime { slot.startTime = reached }
+                    slot.lastReading = nil
+                    slot.observer?.playheadMoved(start: slot.startTime)
+                }
+            }
+        }
+    }
+
+    private func handle(_ event: PlayerItemObserver.Event, for slot: QueueSlot, _ item: AVPlayerItem) {
+        switch event {
+        case .failed(let failure):
+            playbackFailed(slot, failure)
+        case .changed(let snapshot):
+            if snapshot.totalLoaded > slot.totalLoaded + 0.01 { slot.lastProgress = now }
+            // Opening the video is progress too: long ones begin with a large index
+            if snapshot.status == .readyToPlay, !slot.isOpened {
+                slot.isOpened = true
+                slot.lastProgress = now
+            }
+            slot.totalLoaded = snapshot.totalLoaded
+            slot.lastReading = snapshot
+            if abs(slot.bufferedAhead - snapshot.bufferedAhead) >= 0.25 || (snapshot.bufferedAhead == 0) != (slot.bufferedAhead == 0) { slot.bufferedAhead = snapshot.bufferedAhead }
+            guard slot.state == .buffering, snapshot.status == .readyToPlay, position(slot, item) else { return }
+            if slot === current { playCurrentIfPossible() }
+            if SlotReadiness.isReady(snapshot) { preroll(slot) }
+        }
+    }
+
+    /// Makes sure that the playhead is at the start position. False while it is still on its way.
+    private func position(_ slot: QueueSlot, _ item: AVPlayerItem) -> Bool {
+        let start = StartPositionPolicy.corrected(start: slot.startTime, actualDuration: item.duration.seconds)
+        if start != slot.startTime {
+            slot.startTime = start
+            slot.observer?.playheadMoved(start: start)
+            slot.isPositioned = false
+            seek(slot, item)
+            return false
+        }
+        if slot.isPositioned { return true }
+        if slot.isSeeking { return false }
+        if slot.startTime > 0, slot.seekAttempts < 4 {
+            seek(slot, item)
+            return false
+        }
+        slot.isPositioned = true
+        return true
+    }
+
+    /// Decodes the first pictures. A player that has only the data starts up to a second late, even though it
+    /// claims to play, so a neighbour counts as ready after this and not before.
+    private func preroll(_ slot: QueueSlot) {
+        guard slot !== current, let player = slot.player, player.status == .readyToPlay, player.rate == 0 else {
+            return becomeReady(slot)
+        }
+        if let started = slot.prerollStarted {
+            // Sound and picture can be far apart in the file, so a preroll can need more data than is loaded. Only
+            // when that data is there and still nothing happens, the player is not going to tell.
+            if now - started > Self.prerollPatience, slot.lastReading.map(SlotReadiness.isBuffered) == true { becomeReady(slot) }
+            return
+        }
+        slot.prerollStarted = now
+        player.preroll(atRate: 1) { [weak self, weak slot, number = slot.loadNumber] _ in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    // Unfinished means that the user got here first and it plays already
+                    guard let self, let slot, slot.loadNumber == number, slot.state == .buffering else { return }
+                    self.becomeReady(slot)
+                }
+            }
+        }
+    }
+
+    private static let prerollPatience = 2.0
+
+    private func becomeReady(_ slot: QueueSlot) {
+        SwipeMetrics.event("slot_ready", ["feed": configuration.feedName, "id": slot.identifier, "slot": "\(slot.number)",
+                                          "ms": "\(Int((now - slot.loadStarted) * 1000))", "attempts": "\(slot.attempts)",
+                                          "why": slot.lastReading?.summary ?? "",
+                                          "host": slot.source?.playURL.host ?? ""])
+        slot.state = .ready
+        slot.isSlow = false
+        failureStreak = 0
+        planHold = nil
+        if slot === current { playCurrentIfPossible() }
+        publish()
+        scheduleUpdate()
+    }
+
+    /// The current source of a slot does not work, or has stopped sending data.
+    func playbackFailed(_ slot: QueueSlot, _ failure: PlaybackFailure) {
+        guard slot.player != nil else { return }
+        rememberPosition(slot)
+        slot.releasePlayer()
+        slot.attempts += 1
+        if network.isSatisfied { slot.isSlow = true }
+        logRetry(slot, failure, step: "play")
+        if !network.isSatisfied {
+            wait(slot)
+        } else {
+            let isFirstInRound = slot.failures.isEmpty
+            if let source = slot.source { slot.failures[source.playURL] = failure }
+            if failure == .noPicture {
+                Logger.videoPlayback.warning("No picture in \(slot.identifier)/\(slot.source?.file.name ?? "")")
+                // It is the file, wherever it comes from. Only another copy can be better.
+                for other in slot.sources where other.file.name == slot.source?.file.name { slot.failures[other.playURL] = failure }
+                useNextSource(slot)
+            } else if failure == .timedOut, nextSource(of: slot)?.isDirect == true {
+                // The server hangs, and another one holds the same item. Going there at once saves seconds.
+                useNextSource(slot)
+            } else if isFirstInRound {
+                // Look the addresses up again before moving on: the item may have moved to another server
+                slot.state = .waiting
+                slot.retryAt = now
+            } else {
+                useNextSource(slot)
+            }
+        }
+        publish()
+        scheduleUpdate()
+    }
+
+    // MARK: - Deadlines
+
+    /// The index at the start of a file grows with its length, and the player does not report its progress. That of
+    /// `av-geeks-1000`, 17 hours long, is 96 MB. Starting over every few seconds, it would never load. Films of up to
+    /// an hour get no extra time, because for them silence means that the server is in trouble.
+    static func extraOpeningTime(duration: Double?) -> Double {
+        guard let duration, duration > 3600 else { return 0 }
+        // About 1.6 kB per second of video, at 800 kB a second
+        return (duration - 3600) * 0.002
+    }
+
+    func checkDeadlines() {
+        var isChanged = false
+        for slot in allSlots {
+            switch slot.state {
+            case .resolving:
+                if now - slot.loadStarted > configuration.lookupDeadline {
+                    lookupFailed(slot, .timedOut)
+                    isChanged = true
+                }
+            case .buffering:
+                // Not every kind of progress is announced
+                slot.observer?.report()
+                let isDirect = slot.source?.isDirect ?? false
+                let patience = isDirect && slot.isOpened && slot.round == 0 ? configuration.directStallDeadline
+                    : configuration.stallDeadline * Double(min(slot.round + 1, 4))
+                let opening = slot.isOpened ? 0 : Self.extraOpeningTime(duration: slot.video?.mp4File.duration)
+                if now - slot.lastProgress > patience + opening { playbackFailed(slot, .timedOut) }
+            case .waiting:
+                if now >= slot.retryAt { isChanged = true }
+            case .ready where slot === current:
+                checkPlayback(slot)
+            default: break
+            }
+            if !slot.isSlow, slot.state == .resolving || slot.state == .buffering,
+               now - slot.loadStarted > configuration.slowAfter {
+                slot.isSlow = true
+                isChanged = true
+                SwipeMetrics.event("slot_slow", ["feed": configuration.feedName, "id": slot.identifier,
+                                                 "state": "\(slot.state)", "host": slot.source?.playURL.host ?? ""])
+            }
+        }
+        if isChanged { update() }
+    }
+
+    /// Watches the video on screen: playback that waits for data which never comes needs another source.
+    private func checkPlayback(_ slot: QueueSlot) {
+        guard let player = slot.player else { return }
+        slot.observer?.report()
+        guard let reading = slot.lastReading else { return }
+        // A silent video "plays" on without data, with a frozen picture
+        let isFrozen = player.timeControlStatus == .playing && reading.isDoubtful && reading.bufferedAhead < 0.25
+        if player.timeControlStatus == .waitingToPlayAtSpecifiedRate || isFrozen {
+            let since = slot.stalledSince ?? now
+            slot.stalledSince = since
+            if now - max(since, slot.lastProgress) > configuration.stallDeadline { playbackFailed(slot, .timedOut) }
+        } else {
+            slot.stalledSince = nil
+            // The source has proven itself
+            if slot.attempts > 0, reading.time > slot.startTime + 5 { clearFailures(slot) }
+        }
+    }
+
+    /// Time in which no data could arrive does not count.
+    func shiftDeadlines(by gap: Double, exceptCurrent: Bool = false) {
+        for slot in allSlots where !(exceptCurrent && slot === current) {
+            slot.loadStarted = min(now, slot.loadStarted + gap)
+            slot.lastProgress = min(now, slot.lastProgress + gap)
+            slot.stalledSince = slot.stalledSince.map { min(now, $0 + gap) }
+        }
+    }
+}

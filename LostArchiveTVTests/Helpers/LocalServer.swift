@@ -135,7 +135,7 @@ final class LocalServer: Sendable {
 }
 
 /// Holds something back until the test opens it.
-actor Gate {
+actor ResponseGate {
     private var isOpen = false
     private var waiting: [CheckedContinuation<Void, Never>] = []
     
