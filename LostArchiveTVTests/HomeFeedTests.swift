@@ -220,6 +220,29 @@ struct HomeFeedTests {
         queue.endSession()
     }
 
+    /// Issue #77: the settings on the error screen are the way out of a preset without a playable video.
+    @Test
+    func otherPreset_endsTheErrorScreen() async throws {
+        let stuck = Dictionary(uniqueKeysWithValues: (0..<24).map { ("v\($0)", Library.Entry.never) })
+        let model = try await makeModel(stuck)
+        model.errorMessage = "The Internet Archive is not responding. Still trying to load a video."
+        await always("stuck", for: 0.3) { model.feedQueue.current == nil && model.errorMessage != nil }
+        var pool = HomeFeedPool.current()
+        for round in 0..<3 where model.feedQueue.current == nil {
+            pool.presetID = "another \(round)"
+            model.applySettings(pool)
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        await eventually("plays") { model.feedQueue.isPlayingCurrent }
+        #expect(model.errorMessage == nil && !model.isInitializing)
+        // As the settings do while they are open
+        await model.pausePlayback()
+        #expect(!model.feedQueue.isPlayingCurrent)
+        await model.resumePlayback()
+        #expect(model.feedQueue.isPlayingCurrent)
+        model.feedQueue.endSession()
+    }
+
     @Test
     func pages_keepTheirPlace_whileTheUserMovesOn() async throws {
         let model = try await makeModel()
