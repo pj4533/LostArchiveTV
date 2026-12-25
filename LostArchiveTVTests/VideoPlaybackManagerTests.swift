@@ -96,16 +96,6 @@ struct VideoPlaybackManagerTests {
     }
 
     @Test
-    func seek_movesThePlayer_andReportsTheEnd() async throws {
-        let player = try await makePlayer()
-        let manager = manager(following: player)
-        let finished = await withCheckedContinuation { continuation in
-            manager.seek(to: CMTime(seconds: 5, preferredTimescale: 600)) { continuation.resume(returning: $0) }
-        }
-        #expect(finished && abs(player.currentTime().seconds - 5) <= 0.2)
-    }
-
-    @Test
     func doubleSpeed_endsAtNormalSpeed() async throws {
         let player = try await makePlayer()
         let manager = manager(following: player)
@@ -115,6 +105,16 @@ struct VideoPlaybackManagerTests {
         manager.resetPlaybackRate()
         #expect(player.rate == 1)
         manager.pause()
+    }
+
+    @Test
+    func seek_movesThePlayer_andReportsTheEnd() async throws {
+        let player = try await makePlayer()
+        let manager = manager(following: player)
+        let finished = await withCheckedContinuation { continuation in
+            manager.seek(to: CMTime(seconds: 5, preferredTimescale: 600)) { continuation.resume(returning: $0) }
+        }
+        #expect(finished && abs(player.currentTime().seconds - 5) <= 0.2)
     }
 
     @Test
