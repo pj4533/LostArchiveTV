@@ -14,6 +14,8 @@ run options:
                                  pace:  swipe every --every seconds whether ready or not
                                  flick: like pace, default 0.35 s
   --every S   --max-wait S       seconds between swipes / give-up time (defaults 3 and 60)
+  --rest S                       seconds to wait before the first swipe, and before the tap that opens a list entry
+                                 (default 0), so that the app can load its stock of videos
   --out DIR                      output folder (default: a new one in $TMPDIR)
   --query TEXT                   search text (default "train")
   --ids a,b,c                    play only these archive.org identifiers: home gets a custom preset,
@@ -29,6 +31,12 @@ What the report means (every figure is split into next and prev):
   accepted / blocked   a swipe that did / did not move the feed; at_end are swipes past the end of a list
   lost                 swipes sent that the app never saw as a swipe
   unready              landings on a video that was not loaded yet
+  states               what the landings found: ready, primed (first seconds loaded, no player yet), loading, waiting ...
+  unready_landings     each landing that was neither ready nor primed: how long that video had been loading (age_ms), and
+                       whether the app had called it slow or had to retry it
+  within_500ms         landings with the picture within 500 ms. A video the user left before that counts as a miss
+  peak_mem_mb          the most memory the app used, read at every landing
+  primed               videos primed, their size in MB and the time it took
   picture_ms           finger up until the new video moves, for all landings and for ready ones only
   start_picture_ms     from the first landing (the end of the loading screen, or the tap on a list entry) until it moves
   launch_to_picture_s  the same from the start of the app, for home
@@ -230,6 +238,7 @@ def run(args):
             drv.record()
         drv.note("begin " + json.dumps({"feed": args.feed, "mode": args.mode, "plan": args.plan,
                                          "launched": launched}))
+        time.sleep(args.rest)
         steps = [s for tok in args.plan.split() for s in [tok[0]] * int((tok.split("*") + ["1"])[1])]
         every = args.every if args.every is not None else (0.35 if args.mode == "flick" else 3)
         if args.mode == "flick":  # one axe session, so process start-up does not space the flicks out
@@ -283,6 +292,7 @@ def open_feed(drv, args):
         drv.axe("key", 40)  # return
         time.sleep(8)
     drv.shot(args.feed + "-list")
+    time.sleep(args.rest)
     drv.note("open player")
     before = sum(e["evt"] == "landed" for e in drv.events())
     drv.axe("tap", "-x", round(drv.w * 0.42), "-y", round(drv.h * {"search": 0.443, "favorites": 0.38, "similar": 0.32}[args.feed]))  # 2nd row
@@ -377,6 +387,9 @@ def report(out):
         bad = sum(e["evt"] == "ready" and e["value"] == "true" and e["id"] != e.get("player") for e in window)
         ready = land["ready"] == "true" if "ready" in land else True  # without a queue, only ready videos are reached
         rows.append({"n": i, "dir": drag["dir"] if drag else "-", "id": land["id"], "ready": ready,
+                     "state": land.get("state", "ready" if ready else "unready"), "age_ms": land.get("age_ms"), "host": land.get("host"),
+                     "slow": any(e["evt"] == "slot_slow" and e["id"] == land["id"] and e["t"] <= stop for e in events),
+                     "retried": any(e["evt"] == "slot_retry" and e["id"] == land["id"] and e["t"] <= stop for e in events),
                      "picture_ms": round((moving - since) * 1000) if moving else None,
                      "on_screen_s": round(stop - land["t"], 2), "next_ready_s": first_ready("next"),
                      "prev_ready_s": first_ready("prev"), "buffered_at_landing_s": float(land["buffered"]),
@@ -392,6 +405,15 @@ def report(out):
         "lost": {d: sent.count(d) - sum(e["dir"] == d for e in drags) for d in ("next", "prev")},
         "accepted": accepted, "blocked": blocked, "at_end": at_end,
         "unready": split(lambda g: f"{sum(not r['ready'] for r in g)} of {len(g)}"),
+        "states": split(lambda g: {s: sum(r["state"] == s for r in g) for s in sorted({r["state"] for r in g})}),
+        "within_500ms": split(lambda g: f"{sum(r['picture_ms'] is not None and r['picture_ms'] <= 500 for r in g)} of {len(g)}"),
+        "over_500ms": [f"{r['n']} {r['dir']} {r['id']} {r['picture_ms']} ms, {r['state']}, on screen {r['on_screen_s']} s"
+                       for r in rows if r["dir"] != "-" and (r["picture_ms"] is None or r["picture_ms"] > 500)],
+        "unready_landings": [{k: r[k] for k in ("n", "dir", "id", "state", "age_ms", "slow", "retried", "host", "picture_ms")}
+                             for r in rows if r["dir"] != "-" and r["state"] not in ("ready", "primed")],
+        "peak_mem_mb": max((int(e.get("mem", 0)) for e in events if e["evt"] == "queue_depth"), default=0),
+        "primed": {"mb": stats([float(e["mb"]) for e in events if e["evt"] == "slot_primed"]),
+                   "ms": stats([int(e["ms"]) for e in events if e["evt"] == "slot_primed"])},
         "picture_ms": split(lambda g: stats([r["picture_ms"] for r in g if r["picture_ms"] is not None])),
         "picture_ms_when_ready": split(lambda g: stats([r["picture_ms"] for r in g if r["ready"] and r["picture_ms"] is not None])),
         "start_picture_ms": rows[0]["picture_ms"] if rows else None,
@@ -409,9 +431,9 @@ def report(out):
         "wrong_ready": sum(r["wrong_ready"] for r in rows), "preloaded_player_replaced": replaced,
         "landings": len(rows), "distinct_ids": len({r["id"] for r in rows}), "out": out}
     json.dump({"summary": summary, "rows": rows}, open(f"{out}/metrics.json", "w"), indent=1)
-    print(f"{'#':>3} {'dir':>4} {'ready':>5} {'picture_ms':>10} {'next_ready':>10} {'prev_ready':>10} {'buffered':>8} {'on_screen':>9}  id")
+    print(f"{'#':>3} {'dir':>4} {'state':>8} {'picture_ms':>10} {'next_ready':>10} {'prev_ready':>10} {'buffered':>8} {'on_screen':>9}  id")
     for r in rows:
-        print(f"{r['n']:>3} {r['dir']:>4} {'yes' if r['ready'] else 'NO':>5} {str(r['picture_ms']):>10} {str(r['next_ready_s']):>10} "
+        print(f"{r['n']:>3} {r['dir']:>4} {r['state']:>8} {str(r['picture_ms']):>10} {str(r['next_ready_s']):>10} "
               f"{str(r['prev_ready_s']):>10} {r['buffered_at_landing_s']:>8} {r['on_screen_s']:>9}  {r['id'][:50]}")
     print(json.dumps(summary, indent=1))
 
@@ -425,6 +447,7 @@ def main():
     p.add_argument("--mode", choices=["wait", "pace", "flick"], default="wait")
     p.add_argument("--every", type=float)
     p.add_argument("--max-wait", type=float, default=60)
+    p.add_argument("--rest", type=float, default=0)
     p.add_argument("--out")
     p.add_argument("--query", default="train")
     p.add_argument("--ids")
