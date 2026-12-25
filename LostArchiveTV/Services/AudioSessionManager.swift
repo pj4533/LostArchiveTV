@@ -49,7 +49,6 @@ class AudioSessionManager {
         let category = audioSession.category.rawValue
         let mode = audioSession.mode.rawValue
         let isOtherPlaying = audioSession.isOtherAudioPlaying
-        let isActive = audioSession.isOtherAudioPlaying ? "Yes" : "No"
 
         // Get additional detailed information
         let outputVolume = audioSession.outputVolume
@@ -60,7 +59,7 @@ class AudioSessionManager {
 
         return """
         Category=\(category), Mode=\(mode), \
-        OtherPlaying=\(isOtherPlaying), Active=\(isActive), \
+        OtherPlaying=\(isOtherPlaying), \
         OutputVolume=\(outputVolume), InputAvailable=\(inputAvailable), \
         SampleRate=\(sampleRate), PreferredRate=\(preferredSampleRate), \
         OutputLatency=\(outputLatency)

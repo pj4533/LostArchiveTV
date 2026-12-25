@@ -42,9 +42,14 @@ enum TrimmedVideoFile {
     /// Call this only at launch, when nothing is being exported.
     static func removeLeftovers(in directories: [URL] = [.documentsDirectory, .temporaryDirectory]) {
         for directory in directories {
-            let files = (try? FileManager.default.contentsOfDirectory(
-                at: directory, includingPropertiesForKeys: [.isRegularFileKey]
-            )) ?? []
+            let files: [URL]
+            do {
+                files = try FileManager.default.contentsOfDirectory(
+                    at: directory, includingPropertiesForKeys: [.isRegularFileKey])
+            } catch {
+                Logger.files.error("Could not look for leftovers in \(directory.lastPathComponent): \(error.localizedDescription)")
+                continue
+            }
             
             for file in files where isOurs(file) {
                 guard (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }

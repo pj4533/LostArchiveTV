@@ -18,11 +18,6 @@ class PineconeService {
         Logger.network.debug("PineconeService initialized with ephemeral URLSession")
     }
     
-    private var baseURL: URL {
-        // Constructs URL using the host
-        URL(string: "\(host)/query")!
-    }
-    
     /// What to compare the indexed videos with
     enum Reference {
         case vector([Float])
@@ -32,11 +27,12 @@ class PineconeService {
     
     /// The closest videos in the index, best match first. With `.identifier`, these include that video itself.
     func query(_ reference: Reference, filter: [String: Any]? = nil, topK: Int = 20) async throws -> [SearchResult] {
-        var request = URLRequest(url: baseURL)
+        guard let url = URL(string: "\(host)/query") else { throw NetworkError.invalidURL }
+        var request = URLRequest(url: url)
         request.httpMethod = "POST"
         
         // Log the URL we're calling
-        Logger.network.debug("Pinecone Query URL: \(self.baseURL.absoluteString)")
+        Logger.network.debug("Pinecone Query URL: \(url.absoluteString)")
         
         // Set the Pinecone API key as the Authorization header
         request.addValue(apiKey, forHTTPHeaderField: "Api-Key")

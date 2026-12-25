@@ -112,7 +112,7 @@ struct PresetSelectionView: View {
         } else {
             // Use notification for duplicate case
             NotificationCenter.default.post(
-                name: Notification.Name("ShowIdentifierNotification"),
+                name: .identifierSaved,
                 object: nil,
                 userInfo: [
                     "title": result.title,

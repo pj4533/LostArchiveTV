@@ -109,27 +109,7 @@ class PresetManager: ObservableObject {
             logger.error("Cannot add identifier - no preset selected")
             return false
         }
-        
-        var updatedPreset = preset
-        
-        // Don't add duplicates
-        guard !updatedPreset.savedIdentifiers.contains(where: { $0.identifier == newIdentifier.identifier }) else {
-            return false
-        }
-        
-        updatedPreset.savedIdentifiers.append(newIdentifier)
-        preferences.updatePreset(updatedPreset)
-        
-        // Update current preset if this is the selected one
-        if updatedPreset.isSelected {
-            currentPreset = updatedPreset
-        }
-        
-        // Send Combine event and update published identifiers
-        presetEvents.send(.identifierAdded(newIdentifier, presetId: preset.id))
-        identifiers = loadIdentifiers()
-        
-        return true
+        return addIdentifier(newIdentifier, toPresetWithId: preset.id)
     }
     
     /// Removes an identifier from the currently selected preset
@@ -141,27 +121,7 @@ class PresetManager: ObservableObject {
             logger.error("Cannot remove identifier - no preset selected")
             return false
         }
-        
-        var updatedPreset = preset
-        
-        // Check if the identifier exists before trying to remove
-        guard updatedPreset.savedIdentifiers.contains(where: { $0.id == id }) else {
-            return false
-        }
-        
-        updatedPreset.savedIdentifiers.removeAll(where: { $0.id == id })
-        preferences.updatePreset(updatedPreset)
-        
-        // Update current preset if this is the selected one
-        if updatedPreset.isSelected {
-            currentPreset = updatedPreset
-        }
-        
-        // Send Combine event and update published identifiers
-        presetEvents.send(.identifierRemoved(id: id, presetId: preset.id))
-        identifiers = loadIdentifiers()
-        
-        return true
+        return removeIdentifier(withId: id, fromPresetWithId: preset.id)
     }
     
     /// Removes an identifier from a specific preset
@@ -188,7 +148,7 @@ class PresetManager: ObservableObject {
         preferences.updatePreset(updatedPreset)
         
         // Update current preset if we're removing from the selected preset
-        if let selected = currentPreset, selected.id == presetId {
+        if updatedPreset.isSelected || currentPreset?.id == presetId {
             currentPreset = updatedPreset
             identifiers = loadIdentifiers()
         }
@@ -225,7 +185,7 @@ class PresetManager: ObservableObject {
         preferences.updatePreset(updatedPreset)
         
         // Update current preset if we're adding to the selected preset
-        if let selected = currentPreset, selected.id == presetId {
+        if updatedPreset.isSelected || currentPreset?.id == presetId {
             currentPreset = updatedPreset
             identifiers = loadIdentifiers()
         }
