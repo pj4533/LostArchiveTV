@@ -8,13 +8,11 @@ import SwiftUI
 
 /// Plays at double speed while the user holds a finger on the video.
 struct DoubleSpeedGesture: ViewModifier {
-    let provider: VideoProvider
+    let provider: any VideoControlProvider
     /// Double speed ends when this changes: the feed moved to another video.
     let video: AnyHashable?
 
     @State private var isActive = false
-
-    private var control: (any VideoControlProvider)? { provider as? any VideoControlProvider }
 
     func body(content: Content) -> some View {
         ZStack {
@@ -42,11 +40,10 @@ struct DoubleSpeedGesture: ViewModifier {
     }
 
     private func begin() {
-        guard let control else { return }
         Logger.videoPlayback.debug("Double speed on")
         isActive = true
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        control.setTemporaryPlaybackRate(rate: 2)
+        provider.setTemporaryPlaybackRate(rate: 2)
         announce("Double speed playback activated")
     }
 
@@ -54,7 +51,7 @@ struct DoubleSpeedGesture: ViewModifier {
         guard isActive else { return }
         Logger.videoPlayback.debug("Double speed off")
         isActive = false
-        control?.resetPlaybackRate()
+        provider.resetPlaybackRate()
         announce("Normal playback speed resumed")
     }
 

@@ -12,11 +12,6 @@ actor ArchiveService {
     private let dbService: DatabaseService
     private var collections: [ArchiveCollection] = []
 
-    // Cache for all loaded identifiers
-    private var cachedIdentifiers: [ArchiveIdentifier]?
-    // Cache for collection-specific identifiers
-    private var collectionIdentifiersCache: [String: [ArchiveIdentifier]] = [:]
-
     init() {
         self.dbService = DatabaseService.shared
 
@@ -38,76 +33,8 @@ actor ArchiveService {
         collections = try dbService.loadCollections()
     }
 
-    // Method to clear all caches when preferences change
-    func clearIdentifierCaches() {
-        Logger.metadata.debug("Clearing all identifier caches")
-        cachedIdentifiers = nil
-        collectionIdentifiersCache.removeAll()
-    }
-
     // MARK: - Metadata Loading
-    func loadArchiveIdentifiers() async throws -> [ArchiveIdentifier] {
-        // Return cached identifiers if available
-        if let cachedIdentifiers = cachedIdentifiers {
-            Logger.metadata.debug("Using cached identifiers (\(cachedIdentifiers.count) identifiers)")
-            return cachedIdentifiers
-        }
 
-        Logger.metadata.debug("Loading archive identifiers from SQLite database")
-
-        // Ensure collections are loaded
-        if collections.isEmpty {
-            try loadCollections()
-        }
-
-        var identifiers: [ArchiveIdentifier] = []
-
-        // Load identifiers from each collection (excluding those marked as excluded)
-        for collection in collections where !collection.excluded {
-            let collectionIdentifiers = try dbService.loadIdentifiersForCollection(collection.name)
-            identifiers.append(contentsOf: collectionIdentifiers)
-
-            // Cache the collection identifiers
-            collectionIdentifiersCache[collection.name] = collectionIdentifiers
-        }
-
-        if identifiers.isEmpty {
-            Logger.metadata.error("No identifiers found in the database")
-            throw NSError(domain: "ArchiveService", code: 5, userInfo: [NSLocalizedDescriptionKey: "No identifiers found in the database"])
-        }
-
-        let nonExcludedCollectionsCount = collections.filter { !$0.excluded }.count
-        Logger.metadata.info("Loaded \(identifiers.count) identifiers from \(nonExcludedCollectionsCount) non-excluded collections")
-
-        // Cache the full identifier list
-        cachedIdentifiers = identifiers
-
-        return identifiers
-    }
-    
-    func loadIdentifiersForCollection(_ collectionName: String) async throws -> [ArchiveIdentifier] {
-        // Check if we have these identifiers cached
-        if let cachedCollectionIdentifiers = collectionIdentifiersCache[collectionName] {
-            Logger.metadata.debug("Using cached identifiers for collection: \(collectionName) (\(cachedCollectionIdentifiers.count) identifiers)")
-            return cachedCollectionIdentifiers
-        }
-
-        Logger.metadata.debug("Loading archive identifiers for collection: \(collectionName)")
-
-        let identifiers = try dbService.loadIdentifiersForCollection(collectionName)
-
-        if identifiers.isEmpty {
-            Logger.metadata.warning("No identifiers found for collection: \(collectionName)")
-        } else {
-            Logger.metadata.info("Loaded \(identifiers.count) identifiers from collection \(collectionName)")
-        }
-
-        // Cache the identifiers for this collection
-        collectionIdentifiersCache[collectionName] = identifiers
-
-        return identifiers
-    }
-    
     /// One session for all metadata, so requests reuse connections.
     private static let session: URLSession = {
         let configuration = URLSessionConfiguration.default
@@ -232,15 +159,6 @@ actor ArchiveService {
         return nil
     }
     
-    func getRandomIdentifier(from identifiers: [ArchiveIdentifier]) -> ArchiveIdentifier? {
-        // Delegate the selection logic to the dedicated IdentifierSelectionService
-        // This provides a clear centralized place for all identifier selection logic
-        return IdentifierSelectionService.shared.selectRandomIdentifier(
-            from: identifiers,
-            collections: collections
-        )
-    }
-    
     /// One file per distinct video, in a stable order. See `PlayableFileSelector`.
     func findPlayableFiles(in metadata: ArchiveMetadata) -> [ArchiveFile] {
         let files = PlayableFileSelector.selectFiles(from: metadata.files)
@@ -311,10 +229,5 @@ actor ArchiveService {
     
     func getFileDownloadURL(for file: ArchiveFile, identifier: String) -> URL? {
         ArchiveAddress.download(identifier: identifier, file: file.name)
-    }
-    
-    func estimateDuration(fromFile file: ArchiveFile) -> Double {
-        // Assume 30 minutes when the metadata has no usable length
-        file.duration ?? 1800
     }
 }

@@ -27,7 +27,7 @@ private struct ListPlayerCover: ViewModifier {
             }
             .onChange(of: isPresented) { _, isPresented in
                 if isPresented {
-                    PreloadingIndicatorManager.shared.registerActiveProvider(viewModel)
+                    PreloadingIndicatorManager.shared.show(viewModel.feedQueue)
                 } else {
                     viewModel.leave()
                 }
@@ -39,6 +39,6 @@ private struct ListPlayerCover: ViewModifier {
         // Another entry can be chosen while the player is still closing
         guard !isPresented else { return }
         viewModel.close()
-        PreloadingIndicatorManager.shared.unregisterProvider()
+        PreloadingIndicatorManager.shared.showHome()
     }
 }

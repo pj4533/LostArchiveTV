@@ -11,10 +11,9 @@ import SwiftUI
 /// What every video feed has in common. `PlaybackQueue` loads, plays and repairs the videos. This class describes the
 /// current one to the views and passes on what the user does.
 @MainActor
-class QueueFeedViewModel: BaseVideoViewModel, VideoProvider {
+class QueueFeedViewModel: BaseVideoViewModel {
     let favoritesManager: FavoritesManager
     let feedQueue: PlaybackQueue
-    var queue: PlaybackQueue? { feedQueue }
 
     var feedSubscriptions = Set<AnyCancellable>()
     private var slotSubscription: AnyCancellable?
@@ -23,11 +22,6 @@ class QueueFeedViewModel: BaseVideoViewModel, VideoProvider {
         self.favoritesManager = favoritesManager
         feedQueue = queue
         super.init()
-
-        // The queue knows how much is buffered. Asking the player as well would hold up the main thread.
-        currentBufferingMonitor = nil
-        nextBufferingMonitor = nil
-        previousBufferingMonitor = nil
         followQueue()
     }
 
@@ -102,10 +96,6 @@ class QueueFeedViewModel: BaseVideoViewModel, VideoProvider {
         guard let player, player.rate > 0 else { return }
         super.resetPlaybackRate()
     }
-
-    func pauseBackgroundOperations() async { feedQueue.setPaused(true, reason: .trim) }
-
-    func resumeBackgroundOperations() async { feedQueue.setPaused(false, reason: .trim) }
 
     func scenePhaseDidChange(_ phase: ScenePhase) {
         switch phase {

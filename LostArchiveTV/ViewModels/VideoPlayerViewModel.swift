@@ -27,8 +27,7 @@ class VideoPlayerViewModel: QueueFeedViewModel {
         pool = .current()
         super.init(favoritesManager: favoritesManager, queue: queue ?? Self.makeQueue())
 
-        SharedViewModelProvider.shared.videoPlayerViewModel = self
-        PreloadingIndicatorManager.shared.registerActiveProvider(self)
+        PreloadingIndicatorManager.shared.registerHome(feedQueue)
         followHealth()
         observeSettings()
         start()

@@ -34,12 +34,11 @@ struct SlotBufferBar: View {
     var body: some View {
         BufferingProgressBar(
             videoTitle: slot.video?.title ?? slot.identifier,
-            bufferProgress: min(slot.bufferedAhead / BufferingMonitor.targetBufferSeconds, 1),
+            bufferProgress: min(slot.bufferedAhead / BufferingProgressBar.fullSeconds, 1),
             bufferSeconds: slot.bufferedAhead,
             bufferState: Self.state(isReady: slot.isReady, seconds: slot.bufferedAhead),
             isActivelyBuffering: slot.isLoading,
-            bufferFillRate: trend,
-            showReadinessMarker: false
+            bufferFillRate: trend
         )
         .onChange(of: slot.bufferedAhead) { old, new in trend = new - old }
     }

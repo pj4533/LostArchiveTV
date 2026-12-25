@@ -94,8 +94,7 @@ struct PlayableFileSelectorTests {
 
     @Test
     func fileCount_usesTheSameGrouping() {
-        let metadata = ArchiveMetadata(files: ArchiveItem.gasolineAge + ArchiveItem.bangers, metadata: nil)
-        #expect(VideoLoadingService.calculateFileCount(from: metadata) == 2)
+        #expect(PlayableFileSelector.selectFiles(from: ArchiveItem.gasolineAge + ArchiveItem.bangers).count == 2)
     }
 }
 
@@ -154,14 +153,6 @@ struct ArchiveAddressTests {
         // How older versions of the app stored it
         let old = try #require(URL(string: "https://archive.org/download/item/Edition#1.mp4"))
         #expect(ArchiveAddress.fileName(inDownloadURL: old, identifier: "item") == "Edition#1.mp4")
-    }
-
-    @Test
-    func identifierInLogs_isFoundInBothKindsOfAddress() throws {
-        for address in ["https://archive.org/download/GasolineAge/a.mp4", "https://dn800302.us.archive.org/0/items/GasolineAge/a.mp4"] {
-            let player = AVPlayer(url: try #require(URL(string: address)))
-            #expect(SwipeMetrics.identifier(of: player) == "GasolineAge")
-        }
     }
 }
 

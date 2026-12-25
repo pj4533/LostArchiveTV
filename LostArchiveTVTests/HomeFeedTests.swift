@@ -146,10 +146,10 @@ struct HomeFeedTests {
     func trimming_pausesTheFeed_untilItEnds_whateverElseHappens() async throws {
         let model = try await makeModel()
         await eventually("playing") { model.feedQueue.isPlayingCurrent }
-        await model.pauseBackgroundOperations()
+        model.feedQueue.setPaused(true, reason: .trim)
         #expect(!model.feedQueue.isPlayingCurrent)
         model.setHidden(true)
-        await model.resumeBackgroundOperations()
+        model.feedQueue.setPaused(false, reason: .trim)
         #expect(!model.feedQueue.isPlayingCurrent, "still behind another tab")
         model.setHidden(false)
         #expect(model.feedQueue.isPlayingCurrent)
@@ -193,8 +193,8 @@ struct HomeFeedTests {
         var pool = HomeFeedPool.current()
         pool.presetID = "another"
         model.applySettings(pool)
-        await eventually("others are coming") { queue.current === current && queue.readyAhead(1) }
-        #expect(coming.isDisjoint(with: queue.ahead.map(\.id)))
+        await eventually("others are coming") { coming.isDisjoint(with: queue.ahead.map(\.id)) && queue.readyAhead(1) }
+        #expect(queue.current === current)
         queue.endSession()
     }
 
@@ -237,22 +237,6 @@ struct HomeFeedTests {
         #expect(queue.current === first && queue.isPlayingCurrent)
         #expect(queue.ahead.filter(\.holdsData).count <= queue.configuration.keepData)
         queue.endSession()
-    }
-
-    @Test
-    func edgeOfTheScreen_agreesWithTheNextVideo() async throws {
-        let model = try await makeModel(["v1": .never, "v2": .never, "v3": .never, "v4": .never, "v5": .never, "v6": .never])
-        let indicator = PreloadingIndicatorManager.shared
-        indicator.registerActiveProvider(model)
-        await eventually("started") { model.feedQueue.current != nil }
-        #expect(model.feedQueue.next?.isReady == false && indicator.state == .preloading)
-        model.feedQueue.endSession()
-
-        let healthy = try await makeModel()
-        indicator.registerActiveProvider(healthy)
-        await eventually("green") { healthy.feedQueue.next?.isReady == true && indicator.state == .preloaded }
-        healthy.feedQueue.endSession()
-        indicator.resetForTesting()
     }
 }
 }

@@ -18,9 +18,6 @@ extension VideoTrimViewModel {
         logger.debug("Preparing for trimming started")
         self.isLoading = true
 
-        // Set global trim mode flag to optimize performance
-        EnvironmentService.isInTrimMode = true
-
         do {
             // Verify the file exists and has content
             logger.debug("Checking file at path: \(self.assetURL.path)")
@@ -195,12 +192,6 @@ extension VideoTrimViewModel {
         }
 
         // Audio session is managed by VideoPlaybackManager, not needed here
-
-        if Task.isCancelled == false {
-            // Reset global trim mode flag
-            EnvironmentService.isInTrimMode = false
-            logger.debug("🧹 TRIM_DISMISS: Reset isInTrimMode flag")
-        }
 
         // Clean up temp files if they exist and are in temporary directory
         if let localURL = self.localVideoURL,

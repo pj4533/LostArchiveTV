@@ -1,216 +1,89 @@
-import Testing
-import Combine
+//
+//  PreloadingIndicatorManagerTests.swift
+//  LostArchiveTVTests
+//
+//  The coloured edge of the screen and the buffer display. Both must agree with the queue.
+//
+
 import Foundation
+import SwiftUI
+import Testing
 @testable import LATV
 
+extension QueueSuites {
 @MainActor
 @Suite(.serialized)
 struct PreloadingIndicatorManagerTests {
-    
-    // Helper to ensure clean state for each test
-    private func setupCleanState() async {
-        VideoCacheService.resetForTesting()
-        TransitionPreloadManager.resetForTesting()
-        PreloadingIndicatorManager.shared.resetForTesting()
-        // Longer delay to ensure subscriptions are properly established
-        try? await Task.sleep(for: .milliseconds(100))
+    private func list(_ names: [String], _ entries: [String: Library.Entry] = [:]) async throws -> PlaybackQueue {
+        let queue = makeQueue(ListFeedSource(items: { identifiers(names) }),
+                              Library(good: try await QueueTestClips.shared.clip(seconds: 30), entries))
+        queue.start()
+        return queue
     }
-    
-    // MARK: - Preloading Notification Tests
-    
+
     @Test
-    func setPreloading_fromNotificationPath_changesState() async {
-        await setupCleanState()
-        
-        // Arrange
-        let manager = PreloadingIndicatorManager.shared
-        // Explicitly set to notPreloading after setup to ensure clean state
-        manager.state = .notPreloading
-        #expect(manager.state == .notPreloading)
-        
-        // Act - Test the actual behavior method that notifications would trigger
-        manager.setPreloading()
-        
-        // Assert
-        #expect(manager.state == .preloading)
+    func green_exactlyWhileTheNextVideoIsReady() async throws {
+        let indicator = PreloadingIndicatorManager()
+        let queue = try await list(["a", "b", "stuck", "d"], ["stuck": .never])
+        indicator.registerHome(queue)
+        #expect(indicator.state == .preloading)
+        await eventually("next ready") { queue.next?.isReady == true }
+        #expect(indicator.state == .preloaded)
+        queue.advance()
+        #expect(queue.next?.identifier == "stuck" && indicator.state == .preloading)
+        queue.goBack()
+        #expect(indicator.state == .preloaded)
+        queue.endSession()
+        #expect(indicator.state == .preloading)
     }
-    
+
     @Test
-    func updateStateFromTransitionManager_behaviorTest() async {
-        await setupCleanState()
-        
-        // Arrange
-        let manager = PreloadingIndicatorManager.shared
-        
-        // Test 1: When in preloading state with low buffer
-        manager.state = .preloading
-        manager.updateStateFromTransitionManager(bufferState: .low)
-        
-        // Should remain in preloading state with low buffer
-        #expect(manager.state == .preloading)
-        
-        // Test 2: When in preloading state with sufficient buffer
-        manager.state = .preloading
-        manager.updateStateFromTransitionManager(bufferState: .sufficient)
-        
-        // Should transition to preloaded with sufficient buffer
-        #expect(manager.state == .preloaded)
+    func listPlayer_takesOver_andGivesBackToTheHomeFeed() async throws {
+        let indicator = PreloadingIndicatorManager()
+        let home = try await list(["a", "b", "c"])
+        let results = try await list(["x", "stuck", "z"], ["stuck": .never])
+        indicator.registerHome(home)
+        await eventually("home is ready") { indicator.state == .preloaded }
+        indicator.show(results)
+        await always("the list is not", for: 0.3) { indicator.state == .preloading }
+        indicator.showHome()
+        #expect(indicator.state == .preloaded)
+        home.endSession()
+        results.endSession()
     }
-    
+
     @Test
-    func setPreloading_changesStateFromNotPreloading() async {
-        await setupCleanState()
-        
-        // Arrange
-        let manager = PreloadingIndicatorManager.shared
-        manager.state = .notPreloading
-        
-        // Act
-        manager.setPreloading()
-        
-        // Assert
-        #expect(manager.state == .preloading)
+    func homeFeed_registersItself() async throws {
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30))
+        let model = VideoPlayerViewModel(favoritesManager: FavoritesManager(), queue: makeQueue(countingSource(), library))
+        await eventually("green") {
+            model.feedQueue.next?.isReady == true && PreloadingIndicatorManager.shared.state == .preloaded
+        }
+        model.feedQueue.endSession()
+        #expect(PreloadingIndicatorManager.shared.state == .preloading)
     }
-    
-    @Test
-    func setPreloading_doesNotChangePreloadedState() async {
-        await setupCleanState()
-        
-        // Arrange
-        let manager = PreloadingIndicatorManager.shared
-        manager.state = .preloaded
-        
-        // Act
-        manager.setPreloading()
-        
-        // Assert - should remain preloaded
-        #expect(manager.state == .preloaded)
+}
+}
+
+@MainActor
+struct BufferDisplayTests {
+    /// Green and yellow promise that a swipe plays at once. A short clip is ready with few seconds.
+    @Test(arguments: [
+        (true, 0.5, BufferState.sufficient), (true, 12, .sufficient), (true, 25, .good), (true, 40, .excellent),
+        (false, 0, .empty), (false, 1, .critical), (false, 5, .low), (false, 40, .low),
+    ])
+    func barColour_agreesWithTheQueue(isReady: Bool, seconds: Double, expected: BufferState) {
+        let state = SlotBufferBar.state(isReady: isReady, seconds: seconds)
+        #expect(state == expected && state.isReady == isReady)
     }
-    
-    @Test
-    func setPreloaded_changesStateToPreloaded() async {
-        await setupCleanState()
-        
-        // Arrange
-        let manager = PreloadingIndicatorManager.shared
-        manager.state = .notPreloading
-        
-        // Act
-        manager.setPreloaded()
-        
-        // Assert
-        #expect(manager.state == .preloaded)
-    }
-    
-    @Test
-    func reset_changesStateToPreloading() async {
-        await setupCleanState()
-        
-        // Arrange
-        let manager = PreloadingIndicatorManager.shared
-        manager.state = .preloaded
-        
-        // Act
-        manager.reset()
-        
-        // Assert - reset() keeps the state in .preloading (never goes black)
-        #expect(manager.state == .preloading)
-    }
-    
-    // MARK: - BufferStatusChanged Notification Tests
-    
-    @Test
-    func bufferStatusChangedNotification_triggersUpdateFromTransitionManager() async {
-        await setupCleanState()
-        
-        // Arrange
-        let manager = PreloadingIndicatorManager.shared
-        
-        // Act
-        NotificationCenter.default.post(
-            name: Notification.Name("BufferStatusChanged"),
-            object: nil
-        )
-        
-        // Wait for notification processing
-        try? await Task.sleep(for: .milliseconds(100))
-        
-        // Assert - updateStateFromTransitionManager requires SharedViewModelProvider
-        // which isn't available in tests, so just verify no crash
-        #expect(true)
-    }
-    
-    @Test
-    func multipleNotificationTypes_areHandledCorrectly() async {
-        await setupCleanState()
-        
-        // Arrange & Act
-        let manager = PreloadingIndicatorManager.shared
-        
-        // Send multiple notifications in sequence
-        VideoCacheService.preloadingStatusPublisher.send(.started)
-        TransitionPreloadManager.bufferStatusPublisher.send(.sufficient)
-        VideoCacheService.preloadingStatusPublisher.send(.completed)
-        
-        // Wait for all notifications
-        try? await Task.sleep(for: .milliseconds(200))
-        
-        // Assert - verify no crashes from rapid notifications
-        #expect(true)
-    }
-    
-    // MARK: - State Transition Tests
-    
-    @Test
-    func stateTransitions_followExpectedPattern() async {
-        await setupCleanState()
-        
-        let manager = PreloadingIndicatorManager.shared
-        
-        // Initial state - after setupCleanState
-        #expect(manager.state == .notPreloading)
-        
-        // Start preloading
-        manager.setPreloading()
-        #expect(manager.state == .preloading)
-        
-        // Complete preloading
-        manager.setPreloaded()
-        #expect(manager.state == .preloaded)
-        
-        // Reset - should stay in preloading (never goes black)
-        manager.reset()
-        #expect(manager.state == .preloading)
-    }
-    
-    @Test
-    func preloadingState_publishesChanges() async {
-        await setupCleanState()
-        
-        let manager = PreloadingIndicatorManager.shared
-        var receivedStates: [PreloadingState] = []
-        var cancellables = Set<AnyCancellable>()
-        
-        // Subscribe to state changes, including initial value
-        manager.$state
-            .sink { state in
-                receivedStates.append(state)
-            }
-            .store(in: &cancellables)
-        
-        // Change states - ensure we actually trigger state changes
-        manager.setPreloading()  // Should change from notPreloading to preloading
-        manager.setPreloaded()   // Should change from preloading to preloaded
-        manager.reset()          // Should change from preloaded to notPreloading
-        
-        // Wait briefly for all changes to propagate
-        try? await Task.sleep(for: .milliseconds(100))
-        
-        // Verify all state changes were published
-        // We should have initial state + 3 changes = 4 total
-        #expect(receivedStates.count >= 4)
-        #expect(receivedStates.contains(.preloading))
-        #expect(receivedStates.contains(.preloaded))
-        #expect(receivedStates.contains(.notPreloading))
+
+    @Test(arguments: [
+        (.unknown, .gray), (.empty, .red), (.critical, .red.opacity(0.8)), (.low, .orange), (.sufficient, .yellow),
+        (.good, .green.opacity(0.7)), (.excellent, .green),
+    ] as [(BufferState, Color)])
+    func barColour_followsTheState(state: BufferState, expected: Color) {
+        let bar = BufferingProgressBar(videoTitle: "T", bufferProgress: 0.5, bufferSeconds: 15, bufferState: state,
+                                       isActivelyBuffering: false, bufferFillRate: 0)
+        #expect(bar.colorForState == expected)
     }
 }

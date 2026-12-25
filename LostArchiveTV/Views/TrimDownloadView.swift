@@ -2,7 +2,7 @@ import SwiftUI
 import OSLog
 import AVFoundation
 
-struct TrimDownloadView<Provider: VideoProvider & ObservableObject>: View {
+struct TrimDownloadView<Provider: VideoControlProvider>: View {
     @ObservedObject var provider: Provider
     var onDownloadComplete: (URL?) -> Void
     var videoURL: URL? // Add videoURL parameter for direct file access

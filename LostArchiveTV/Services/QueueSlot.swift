@@ -43,7 +43,6 @@ final class QueueSlot: ObservableObject, Identifiable {
     var isReady: Bool { state == .ready }
     var isUnavailable: Bool { if case .unavailable = state { return true } else { return false } }
     var isLoading: Bool { state == .resolving || state == .buffering }
-    var stillFrameURL: URL? { stillFrames.first }
 
     // MARK: - Bookkeeping, for the queue only
 

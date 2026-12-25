@@ -9,55 +9,8 @@ import Foundation
 @Suite(.serialized)
 struct NotificationRegressionTests {
     
-    // Helper to ensure clean state for each test
-    private func setupCleanState() async {
-        VideoCacheService.resetForTesting()
-        TransitionPreloadManager.resetForTesting()
-        PreloadingIndicatorManager.shared.resetForTesting()
-        // Longer delay to ensure subscriptions are properly established
-        try? await Task.sleep(for: .milliseconds(100))
-    }
-    
-    // MARK: - Integration Tests
-    
-    @Test
-    func preloadingCycle_stateTransitions() async {
-        await setupCleanState()
-        
-        // Arrange
-        let manager = PreloadingIndicatorManager.shared
-        var stateChanges: [PreloadingState] = []
-        var cancellables = Set<AnyCancellable>()
-        
-        // Track state changes
-        manager.$state
-            .sink { state in
-                stateChanges.append(state)
-            }
-            .store(in: &cancellables)
-        
-        // Act - simulate a full preloading cycle through direct state manipulation
-        // Note: reset() keeps state in .preloading (never goes black)
-        manager.reset() // Reset to preloading state
-        manager.setPreloading() // Already in preloading, might be no-op
-        manager.setPreloaded() // Simulate cache completed
-        manager.reset() // Reset back to preloading
-        
-        // Assert - verify state transitions
-        // As of issue #98, reset() no longer transitions to .notPreloading
-        // The indicator always stays visible (in .preloading state)
-        // #expect(stateChanges.contains(.notPreloading)) - Removed: reset() now keeps state in .preloading
-        #expect(stateChanges.contains(.preloading))
-        #expect(stateChanges.contains(.preloaded))
-        
-        // Verify final state - reset() keeps it in preloading
-        #expect(manager.state == .preloading)
-    }
-    
     @Test
     func sequentialOperations_maintainDataIntegrity() async {
-        await setupCleanState()
-        
         // Arrange
         let manager = PresetManager.shared
         
@@ -102,29 +55,6 @@ struct NotificationRegressionTests {
         
         // Cleanup
         HomeFeedPreferences.deletePreset(withId: "sequential-test")
-    }
-    
-    // MARK: - Memory Management Tests
-    
-    @Test
-    func notificationObservers_properlyCleanedUp() async {
-        // This test verifies that observers don't create retain cycles
-        weak var weakManager: PreloadingIndicatorManager?
-        
-        // PreloadingIndicatorManager is a singleton, so we'll use the shared instance
-        let manager = PreloadingIndicatorManager.shared
-        weakManager = manager
-        
-        // Trigger some notifications
-        VideoCacheService.preloadingStatusPublisher.send(.started)
-        
-        // Wait for cleanup
-        try? await Task.sleep(for: .milliseconds(100))
-        
-        // Assert - manager should be deallocated if using singleton
-        // Note: PreloadingIndicatorManager is a singleton, so it won't be deallocated
-        // This test structure is here as a template for non-singleton observers
-        #expect(weakManager != nil) // Singleton behavior
     }
     
     // MARK: - Error Condition Tests

@@ -354,12 +354,6 @@ final class PlaybackQueue: ObservableObject {
         if !interacting { scheduleUpdate() }
     }
 
-    /// The player on screen reported an error that the queue did not see itself.
-    func currentDidFail(_ error: Error?) {
-        guard let current, current.player != nil else { return }
-        playbackFailed(current, PlaybackFailure(error))
-    }
-
     /// Tries everything that failed again now: the network returned, or the app came to the foreground.
     func revalidate() {
         failureStreak = 0

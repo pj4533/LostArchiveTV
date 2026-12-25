@@ -185,7 +185,7 @@ struct PlaybackQueueFaultTests {
         queue.start()
         await eventually("first plays") { queue.isPlayingCurrent }
         let slow = try #require(queue.advance())
-        #expect(slow.identifier == "slow" && !slow.isReady && slow.stillFrameURL != nil)
+        #expect(slow.identifier == "slow" && !slow.isReady && slow.stillFrames.first != nil)
         await eventually("starts by itself, with sound") {
             slow.isReady && queue.isPlayingCurrent && slow.player?.isMuted == false
         }
@@ -290,7 +290,7 @@ struct PlaybackQueueFaultTests {
         _ = await first.seek(to: CMTime(seconds: 10, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         // Sooner than the regular reading of the playhead
         await eventually("jump noticed", within: 0.2) { (queue.current?.lastReading?.time ?? 0) >= 10 }
-        queue.currentDidFail(URLError(.networkConnectionLost))
+        queue.playbackFailed(try #require(queue.current), PlaybackFailure(URLError(.networkConnectionLost)))
         await eventually("plays again") { queue.isPlayingCurrent && queue.current?.player !== first }
         let position = queue.current?.player?.currentTime().seconds ?? 0
         #expect(position > 8.9 && position < 13, "resumed at \(position)")
