@@ -93,6 +93,7 @@ struct VideoInfoOverlay: View {
                 showSettings: $showSettings,
                 identifier: slot.identifier,
                 isFavorite: viewModel.isFavorite(slot),
+                canFavorite: viewModel.canToggleFavorite(slot),
                 canTrim: slot.isReady,
                 startTrimFlow: startTrimFlow
             )

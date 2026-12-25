@@ -143,6 +143,10 @@ class QueueFeedViewModel: BaseVideoViewModel {
 
     func isFavorite(_ slot: QueueSlot) -> Bool { favoritesManager.isFavoriteIdentifier(slot.identifier) }
 
+    /// A favorite is a certain file of the item, which is known once the video has been looked up. One can always be
+    /// removed.
+    func canToggleFavorite(_ slot: QueueSlot) -> Bool { slot.video != nil || isFavorite(slot) }
+
     /// Saves the very file and start position on screen. A favorite can be removed even if its video does not load.
     override func toggleFavorite() {
         guard let slot = feedQueue.current else { return }

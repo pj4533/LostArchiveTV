@@ -11,6 +11,7 @@ struct PlayerButtonPanel<Provider: VideoControlProvider>: View {
     var identifier: String?
     /// For a page that shows another video than the provider's current one.
     var isFavorite: Bool?
+    var canFavorite = true
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     
     var body: some View {
@@ -41,7 +42,7 @@ struct PlayerButtonPanel<Provider: VideoControlProvider>: View {
                 FavoriteButton(
                     isFavorite: isFavorite ?? provider.isFavorite,
                     action: { provider.toggleFavorite() },
-                    disabled: provider.currentIdentifier == nil
+                    disabled: provider.currentIdentifier == nil || !canFavorite
                 )
 
                 // Save identifier button

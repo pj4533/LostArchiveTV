@@ -213,6 +213,24 @@ struct ListFeedTests {
         model.close()
     }
 
+    /// The heart used to look usable and then do nothing.
+    @Test
+    func heart_waitsForTheVideo_unlessItIsAFavorite() async throws {
+        let manager = try makeFavorites(["saved"])
+        let model = try search(["new", "saved", "good"], await library(["new": .never, "saved": .never]), manager)
+        model.play(at: 0)
+        let new = try #require(model.feedQueue.current)
+        #expect(!model.canToggleFavorite(new))
+        model.toggleFavorite()
+        #expect(manager.favorites.map(\.identifier) == ["saved"], "nothing to save yet")
+        model.feedQueue.advance()
+        #expect(model.canToggleFavorite(try #require(model.feedQueue.current)))
+        model.feedQueue.advance()
+        await eventually("playing") { model.feedQueue.isPlayingCurrent }
+        #expect(model.canToggleFavorite(try #require(model.feedQueue.current)))
+        model.close()
+    }
+
     // MARK: - Hearts in Favorites
 
     @Test
