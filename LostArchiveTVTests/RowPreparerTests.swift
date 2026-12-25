@@ -226,5 +226,104 @@ struct RowPreparerTests {
         await eventually("all prepared") { rows.preparedRows.count == 12 }
         #expect(rows.primedRows == Set(names.prefix(8)))
     }
+
+    // MARK: - Rows that do not get ready
+
+    private func row(_ name: String) -> ArchiveIdentifier { ArchiveIdentifier(identifier: name, collection: "test") }
+
+    /// The upload broke off, so there is no picture at the start position, and the player would look for one for ever.
+    @Test
+    func rowWithoutAPicture_letsItsPlayerGo() async throws {
+        let server = try await TestVideoServer.start(serving: try QueueTestClips.file("cut-off"))
+        defer { server.stop() }
+        let library = Library(good: try QueueTestClips.file("ordinary"), ["a": .plays([try server.url("ok", "a.mp4")])], startPosition: 30)
+        let rows = makeRows(library)
+        rows.primerPatience.picture = 1
+        rows.rowAppeared(row("a"))
+        await eventually("tries") { rows.primingRows == ["a"] }
+        await eventually("ends") { rows.primingRows.isEmpty }
+        let requests = server.requestCount("ok")
+        rows.refresh()
+        await always("not again", for: 1) { rows.primingRows.isEmpty && server.requestCount("ok") == requests }
+        #expect(rows.preparedRows == ["a"] && rows.primedRows.isEmpty, "the index still helps")
+    }
+
+    @Test
+    func rowWhoseServerStops_letsItsPlayerGo() async throws {
+        let clip = try await QueueTestClips.shared.clip(seconds: 120)
+        let server = try await TestVideoServer.start(serving: clip)
+        defer { server.stop() }
+        let rows = makeRows(try await library(["a": .plays([try server.url("stop-100000", "a.mp4")])]))
+        rows.primerPatience.stall = 1
+        rows.rowAppeared(row("a"))
+        await eventually("tries") { rows.primingRows == ["a"] }
+        await eventually("ends", within: 5) { rows.primingRows.isEmpty }
+        #expect(rows.preparedRows == ["a"] && rows.primedRows.isEmpty)
+    }
+
+    /// A slow row is what needs the head start most, so it goes on beyond its place in the queue of rows.
+    @Test
+    func slowRow_goesOnUntilItIsPrimed_andTheOthersDoNotWait() async throws {
+        let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 120))
+        defer { server.stop() }
+        var entries: [String: Library.Entry] = [:]
+        for name in ["a", "b", "c"] { entries[name] = .plays([try server.url("paced-100000", "\(name).mp4")]) }
+        let rows = makeRows(try await library(entries))
+        rows.primerPatience.stall = 1
+        identifiers(["a", "b", "c", "d"]).forEach(rows.rowAppeared)
+        await eventually("the fast one is there first") { rows.primedRows == ["d"] && rows.primingRows == ["a", "b", "c"] }
+        await eventually("all", within: 20) { rows.primedRows == ["a", "b", "c", "d"] }
+        #expect(rows.primingRows.isEmpty)
+    }
+
+    @Test(arguments: ["metered", "gone"])
+    func rowThatNobodyWantsAnyMore_stopsLoading(why: String) async throws {
+        let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 120))
+        defer { server.stop() }
+        let rows = makeRows(try await library(["a": .plays([try server.url("paced-60000", "a.mp4")])]))
+        rows.patience = 20
+        var conditions = NetworkConditions()
+        rows.conditions = { conditions }
+        rows.rowAppeared(row("a"))
+        await eventually("loading") { rows.primingRows == ["a"] }
+        if why == "metered" { conditions.isExpensive = true } else { rows.rowDisappeared(row("a")) }
+        await eventually("stopped", within: 1) { rows.primingRows.isEmpty }
+        #expect(rows.primedRows.isEmpty)
+        guard why == "gone" else { return }
+        rows.rowAppeared(row("a"))
+        await eventually("goes on when it is back", within: 20) { rows.primedRows == ["a"] }
+    }
+
+    /// Without this, a tap after the player was closed took the slow way.
+    @Test
+    func rowsCutShortByAPlayer_areFinishedAfterwards() async throws {
+        let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 120))
+        defer { server.stop() }
+        let library = try await library(["a": .plays([try server.url("paced-60000", "a.mp4")])])
+        let rows = makeRows(library)
+        rows.patience = 20
+        rows.rowAppeared(row("a"))
+        await eventually("loading") { rows.primingRows == ["a"] }
+        rows.isSuspended = true
+        await eventually("stopped", within: 0.2) { rows.primingRows.isEmpty }
+        await always("quiet", for: 0.5) { rows.primingRows.isEmpty && rows.primedRows.isEmpty }
+        rows.isSuspended = false
+        await eventually("finished", within: 20) { rows.primedRows == ["a"] }
+        #expect(await library.lookupCount("a") == 1)
+    }
+
+    /// Opened when it was far down, and now near the top.
+    @Test
+    func rowThatComesNear_isPrimed() async throws {
+        let rows = makeRows(try await library())
+        let names = "abcdefghij".map { String($0) }
+        rows.place = { names.firstIndex(of: $0) }
+        identifiers(names).forEach(rows.rowAppeared)
+        await eventually("prepared") { rows.preparedRows.count == 10 && rows.isIdle }
+        #expect(!rows.primedRows.contains("j"))
+        identifiers(["a", "b"]).forEach(rows.rowDisappeared)
+        rows.rowAppeared(row("k"))
+        await eventually("primed") { rows.primedRows.isSuperset(of: ["i", "j"]) }
+    }
 }
 }

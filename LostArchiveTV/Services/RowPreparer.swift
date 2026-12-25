@@ -24,7 +24,10 @@ final class RowPreparer {
         let startsAtBeginning: Bool
         /// Set once the file is open.
         var opened: ResolvedVideo?
+        /// While its first seconds load.
         var primer: AssetPrimer?
+        /// Its first seconds do not come, so nobody tries again.
+        var isHopeless = false
         var primed: PrimedStart?
         var picture: Data?
     }
@@ -34,12 +37,16 @@ final class RowPreparer {
     private static let limit = 12
     /// Rows that hold their first seconds. As many as fit on a screen. The others are only opened.
     private static let primedLimit = 8
+    /// Rows that load their first seconds, with the slow ones that no longer keep a place. Each has a player.
+    private static let mostPrimers = 6
     /// Addresses can change, and servers close connections that are not used.
     private static let lifetime: TimeInterval = 10 * 60
     /// Rows that scroll past quickly are left alone.
     var delay = 0.2
     /// A row that takes longer makes room for the others.
     var patience = 8.0
+    /// When loading the first seconds of a row ends without them.
+    var primerPatience = AssetPrimer.Patience()
     /// The network as the queue sees it.
     var conditions: () -> NetworkConditions = { NetworkConditions() }
 
@@ -154,10 +161,22 @@ final class RowPreparer {
         let conditions = conditions()
         guard !isSuspended, conditions.isGenerous, conditions.isSatisfied else { return }
         for (name, entry) in entries where !isValid(entry) { drop(name, entry.id) }
-        let missing = visible.filter { entries[$0.identifier] == nil && !failed.contains($0.identifier) }
-            .enumerated().map { (row: $1, order: (place($1.identifier) ?? .max, $0)) }
-            .sorted { $0.order < $1.order }
-        for (row, _) in missing where busy.count < Self.places && entries[row.identifier] == nil { prepare(row, conditions) }
+        for (index, row) in nearestRows.enumerated() where busy.count < Self.places && !failed.contains(row.identifier) {
+            guard let entry = entries[row.identifier] else {
+                prepare(row, conditions)
+                continue
+            }
+            // Loading was cut short, for example by a video that was played, or the row was further down
+            if index < Self.primedLimit, let opened = entry.opened, entry.primed == nil, entry.primer == nil, !entry.isHopeless,
+               primingRows.count < Self.mostPrimers, !busy.contains(entry.id) {
+                work(on: row.identifier, entry.id) { await $0.prime(opened, row.identifier, entry.id) }
+            }
+        }
+    }
+
+    /// The rows on screen, from the top. Nobody knows the order they were announced in.
+    private var nearestRows: [ArchiveIdentifier] {
+        visible.enumerated().map { (row: $1, order: (place($1.identifier) ?? .max, $0)) }.sorted { $0.order < $1.order }.map(\.row)
     }
 
     private func prepare(_ row: ArchiveIdentifier, _ conditions: NetworkConditions) {
@@ -166,16 +185,23 @@ final class RowPreparer {
         let entry = Entry(lookup: lookup, conditions: conditions, startsAtBeginning: startsAtBeginning())
         makeRoom()
         entries[name] = entry
-        busy.insert(entry.id)
-        Task { [weak self] in
+        work(on: name, entry.id) {
             if let resolved = try? await lookup.value, (try? await resolved.video.asset.load(.tracks, .duration)) != nil {
-                await self?.prime(resolved, name, entry.id)
+                await $0.prime(resolved, name, entry.id)
             }
-            self?.finish(name, entry.id)
+        }
+    }
+
+    /// Takes a place until the work is done, or takes too long.
+    private func work(on name: String, _ id: UUID, _ work: @escaping @MainActor (RowPreparer) async -> Void) {
+        busy.insert(id)
+        Task { [weak self] in
+            if let self { await work(self) }
+            self?.finish(name, id)
         }
         Task { [weak self, patience] in
             try? await Task.sleep(for: .seconds(patience))
-            self?.finish(name, entry.id)
+            self?.finish(name, id)
         }
     }
 
@@ -183,27 +209,33 @@ final class RowPreparer {
     private func prime(_ resolved: ResolvedVideo, _ name: String, _ id: UUID) async {
         guard entries[name]?.id == id else { return }
         entries[name]?.opened = resolved
-        let nearest = visible.map(\.identifier).enumerated().sorted { (place($0.element) ?? .max, $0.offset) < (place($1.element) ?? .max, $1.offset) }
-        guard !isSuspended, nearest.prefix(Self.primedLimit).contains(where: { $0.element == name }),
-              entries.values.filter({ $0.primer != nil }).count < Self.limit else { return }
-        let primer = AssetPrimer(resolved.video)
+        guard !isSuspended, nearestRows.prefix(Self.primedLimit).contains(where: { $0.identifier == name }),
+              entries.values.filter({ $0.primer != nil }).count < Self.mostPrimers else { return }
+        let primer = AssetPrimer(resolved.video, patience: primerPatience)
+        primer.isWanted = { [weak self] in self?.isStillWanted(name) ?? false }
         entries[name]?.primer = primer
         let primed = await primer.run { [weak self] picture in
             guard let self, self.entries[name]?.id == id else { return }
             self.entries[name]?.picture = picture
         }
         guard entries[name]?.id == id else { return }
+        entries[name]?.primer = nil
         entries[name]?.primed = primed
+        entries[name]?.isHopeless = primer.gaveUp
         // The queue deals with the reason, with a new asset
         guard primer.hasFailed else { return }
         failed.insert(name)
         drop(name, id)
     }
 
+    /// The network can become a metered one, and the row can leave the screen, also with its whole list.
+    private func isStillWanted(_ name: String) -> Bool {
+        conditions().isGenerous && conditions().isSatisfied && visible.contains { $0.identifier == name }
+    }
+
     /// Done, or out of time. A row that is open may go on, but the next one no longer waits for it.
     private func finish(_ name: String, _ id: UUID) {
-        guard busy.remove(id) != nil else { return }
-        if entries[name]?.id == id, entries[name]?.opened == nil {
+        if busy.remove(id) != nil, entries[name]?.id == id, entries[name]?.opened == nil {
             failed.insert(name)
             drop(name, id)
         }
@@ -232,6 +264,8 @@ final class RowPreparer {
     var isIdle: Bool { busy.isEmpty }
     /// Rows whose video is open.
     var preparedRows: Set<String> { Set(entries.filter { !busy.contains($0.value.id) }.keys) }
+    /// Rows with a player.
+    var primingRows: Set<String> { Set(entries.filter { $0.value.primer != nil }.keys) }
     /// Rows whose first seconds are loaded.
     var primedRows: Set<String> { Set(entries.filter { $0.value.primed != nil }.keys) }
 }

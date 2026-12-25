@@ -17,28 +17,58 @@ struct PrimedStart: Equatable, Sendable {
 
 /// Loads the first seconds of a video for a list row, as `PlaybackQueue` does for the videos further away. The player is
 /// gone afterwards, and the asset keeps the data.
+///
+/// It always ends: a player that waits for ever for a picture or for a server would download, or look for the picture, for ever.
 @MainActor
 final class AssetPrimer {
+    struct Patience {
+        /// No new data for this long. Until the file is open, longer for long videos, see `PlaybackQueue.openingTime`.
+        var stall = 8.0
+        /// Everything is there but the picture.
+        var picture = SlotReadiness.pictureDeadline
+        /// A slow server may go on sending for a while, because the video needs a head start then.
+        var longest = 45.0
+    }
+
     private let player: AVPlayer
     private let observer: PlayerItemObserver
+    private let patience: Patience
+    private let duration: Double?
+    private let isExact: Bool
     private var start: Double
     private var isPositioned: Bool
     private var result: CheckedContinuation<PrimedStart?, Never>?
     private var isStopped = false
+    /// Asked several times a second. Loading stops when the answer is no.
+    var isWanted: () -> Bool = { true }
     /// The asset is of no use any more, either.
     private(set) var hasFailed = false
+    /// It ended by itself, without a result. Another attempt would end in the same way.
+    private(set) var gaveUp = false
 
-    init(_ video: CachedVideo) {
+    private var watch: Task<Void, Never>?
+    private var isOpened = false
+    private var lastProgress = 0.0
+    private var progress = (bytes: Int64(0), seconds: 0.0)
+    private var pictureDue: Double?
+    private var now: Double { ProcessInfo.processInfo.systemUptime }
+
+    /// - Parameter place: where the user left the video. It goes on there and nowhere else. Without one it starts at a
+    ///   keyframe near its start position.
+    init(_ video: CachedVideo, at place: Double? = nil, patience: Patience = Patience()) {
         let item = AVPlayerItem(asset: video.asset)
         player = AVPlayer(playerItem: item)
         player.isMuted = true
-        start = video.startPosition
+        start = place ?? video.startPosition
+        isExact = place != nil
         isPositioned = start <= 0
+        duration = video.mp4File.duration
+        self.patience = patience
         observer = PlayerItemObserver(item: item, start: start) { _ in }
     }
 
     /// - Parameter picture: gets what the video starts with. It can come a moment after the result.
-    /// - Returns: nil when the video cannot play, or `stop` came first.
+    /// - Returns: nil when the video cannot play, when nothing more comes, or `stop` came first.
     func run(picture: @escaping @MainActor (Data) -> Void = { _ in }) async -> PrimedStart? {
         guard !isStopped else { return nil }
         return await withCheckedContinuation { continuation in
@@ -47,15 +77,19 @@ final class AssetPrimer {
             observer.handler = { [weak self] event in self?.handle(event) }
             if !isPositioned {
                 // The place that the queue would choose too
-                observer.seek(to: start, toleranceBefore: PlaybackQueue.firstTolerance.before,
-                              toleranceAfter: PlaybackQueue.firstTolerance.after) { [weak self] finished in
+                observer.seek(to: start, toleranceBefore: isExact ? .zero : PlaybackQueue.firstTolerance.before,
+                              toleranceAfter: isExact ? .zero : PlaybackQueue.firstTolerance.after) { [weak self] finished in
                     guard let self, !self.isStopped else { return }
-                    guard finished else { return self.finish(nil) }
+                    guard finished else {
+                        self.gaveUp = true
+                        return self.finish(nil)
+                    }
                     self.isPositioned = true
                     self.observer.playheadMoved(start: self.start)
                 }
             }
             observer.report()
+            startWatch()
         }
     }
 
@@ -68,14 +102,41 @@ final class AssetPrimer {
             hasFailed = !isStopped
             finish(nil)
         case .changed(let snapshot):
-            guard isPositioned, SlotReadiness.isEnoughToPrime(snapshot) else { return }
+            if snapshot.bytes > progress.bytes || snapshot.totalLoaded > progress.seconds + 0.01 || (snapshot.status == .readyToPlay && !isOpened) {
+                lastProgress = now
+                progress = (max(progress.bytes, snapshot.bytes), snapshot.totalLoaded)
+            }
+            isOpened = isOpened || snapshot.status == .readyToPlay
+            guard isPositioned else { return }
+            pictureDue = SlotReadiness.lacksOnlyPicture(snapshot) ? pictureDue ?? now : nil
+            guard SlotReadiness.isEnoughToPrime(snapshot) else { return }
             finish(PrimedStart(time: snapshot.time, bytes: snapshot.bytes))
+        }
+    }
+
+    private func startWatch() {
+        let began = now
+        lastProgress = began
+        watch = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                guard let self, !self.isStopped else { return }
+                guard self.isWanted() else { return self.stop() }
+                // Not every kind of progress is announced
+                self.observer.report()
+                let quiet = self.isOpened ? self.patience.stall : PlaybackQueue.openingTime(self.duration, patience: self.patience.stall)
+                let isPictureLate = self.pictureDue.map { self.now - $0 > self.patience.picture } ?? false
+                guard isPictureLate || self.now - self.lastProgress > quiet || self.now - began > max(self.patience.longest, quiet) else { continue }
+                self.gaveUp = true
+                return self.finish(nil)
+            }
         }
     }
 
     private func finish(_ primed: PrimedStart?) {
         guard !isStopped else { return }
         isStopped = true
+        watch?.cancel()
         observer.invalidate()
         player.replaceCurrentItem(with: nil)
         result?.resume(returning: primed)
