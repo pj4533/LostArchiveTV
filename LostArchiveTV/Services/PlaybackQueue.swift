@@ -229,8 +229,8 @@ final class PlaybackQueue: ObservableObject {
     /// Why the current player stopped. Nil while it plays.
     private var stopReason: AVPlayer.RateDidChangeReason?
     private var resumesAfterInterruption = false
-    /// When `setPlaying(false)` last paused the video.
-    private var pausedAt: Double?
+    /// When `setPlaying(false)` last stopped the video.
+    private var stoppedAt: Double?
     private var logged: [Direction: (slot: UUID?, player: ObjectIdentifier?, ready: Bool)] = [:]
 
     var isPaused: Bool { !pauseReasons.isEmpty }
@@ -437,7 +437,7 @@ final class PlaybackQueue: ObservableObject {
     /// The user paused or resumed the current video.
     func setPlaying(_ isPlaying: Bool) {
         wantsPlayback = isPlaying
-        pausedAt = isPlaying ? nil : now
+        stoppedAt = isPlaying ? nil : now
         if isPlaying { playCurrentIfPossible() } else { current?.player?.pause() }
     }
 
@@ -466,6 +466,8 @@ final class PlaybackQueue: ObservableObject {
         guard isPaused != wasPaused else { return }
         if isPaused {
             current?.player?.pause()
+            // The clock stands still now, and the one that was just left would download without limit
+            for slot in behind + ahead { limitForwardBuffer(slot, to: configuration.neighbourBuffer) }
         } else {
             shiftDeadlines(by: .infinity)
             // Whatever stopped the player meanwhile was not the user. A wish to stay paused was noted before.
@@ -505,7 +507,7 @@ final class PlaybackQueue: ObservableObject {
         // controls. While the queue is paused it can also be the trim screen.
         // Unless it was just paused: iOS 26 can start a player once more, for a moment, when it is paused right after it
         // started, and says so after the pause.
-        if !isStopped, !isPaused, pausedAt.map({ now - $0 > 0.3 }) ?? true { wantsPlayback = true }
+        if !isStopped, !isPaused, stoppedAt.map({ now - $0 > 0.3 }) ?? true { wantsPlayback = true }
     }
 
     /// A phone call or an alarm stops the player. Afterwards the video goes on, unless the user had paused it.

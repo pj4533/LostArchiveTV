@@ -158,6 +158,25 @@ struct SwipeWorkTests {
         #expect(isLimited)
     }
 
+    /// The clock that sets the limits stands still while another screen is open.
+    @Test
+    func videoThatWasJustLeft_isLimited_whenAnotherScreenOpens() async throws {
+        // Arrange
+        let model = try await makeModel()
+        let queue = model.feedQueue
+        defer { queue.endSession() }
+        await eventually("ready") { queue.isPlayingCurrent && queue.readyAhead(1) }
+        await eventually("on screen without a limit") { queue.current?.player?.currentItem?.preferredForwardBufferDuration == 0 }
+        let item = try #require(queue.current?.player?.currentItem)
+
+        // Act
+        queue.advance()
+        queue.setPaused(true, reason: .trim)
+
+        // Assert
+        #expect(item.preferredForwardBufferDuration == queue.configuration.neighbourBuffer)
+    }
+
     @Test
     func controls_followTheVideoOnScreen() async throws {
         // Arrange
