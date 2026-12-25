@@ -46,6 +46,6 @@ struct PackagerLibraryTests {
         #expect(decoders.isSuperset(of: ["aac", "aac_latm", "ac3", "eac3", "dca", "mp2", "mp3", "vorbis", "opus", "wmav2",
                                          "cook", "sipr", "atrac3plus", "qdm2", "nellymoser", "pcm_mulaw", "adpcm_ima_qt"]))
 
-        #expect(try names("encoders") == ["aac", "h264_videotoolbox"])
+        #expect(try names("encoders") == ["aac_at", "h264_videotoolbox"])
     }
 }

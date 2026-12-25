@@ -3,6 +3,8 @@
 
 # Containers, including raw streams that somebody named .mpg or .mp4. oma: the sound of PSP discs.
 demuxer mpegps mpegts mpegvideo m4v avi asf flv live_flv ogg matroska mov rm dv h264 hevc aac mp3 ac3 oma
+# Transport streams with private sound are looked at by the readers of its raw kinds
+demuxer dts eac3 loas
 
 parser aac aac_latm ac3 av1 dca dvaudio flac h263 h264 hevc mjpeg mlp mpeg4video mpegaudio mpegvideo opus vc1 vorbis vp3 vp8 vp9
 bsf aac_adtstoasc h264_mp4toannexb hevc_mp4toannexb extract_extradata mpeg4_unpack_bframes vp9_superframe vp9_superframe_split av1_frame_merge h264_metadata hevc_metadata dump_extradata setts
@@ -22,7 +24,10 @@ decoder huffyuv ffvhuff ffv1 prores dnxhd png tiff rawvideo v210 msvideo1 msrle 
 # Decoding in hardware, where the device can
 hwaccel h264_videotoolbox hevc_videotoolbox mpeg4_videotoolbox prores_videotoolbox vp9_videotoolbox
 
-# What comes out: H.264 from the system's encoder and AAC, in MP4 fragments
-encoder aac h264_videotoolbox
+# What comes out: H.264 and AAC from the encoders of the system, in MP4 fragments. FFmpeg 9.1 has an AAC encoder too,
+# but it never comes back from some sound at 8 kHz.
+encoder aac_at h264_videotoolbox
+# Only for silence, where AC-3 that is copied has holes
+encoder ac3 eac3
 muxer mp4
 filter bwdif scale format buffer buffersink
