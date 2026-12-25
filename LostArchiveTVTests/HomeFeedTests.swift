@@ -220,6 +220,35 @@ struct HomeFeedTests {
         queue.endSession()
     }
 
+    /// Issue #163
+    @Test
+    func homeFeed_isReleased_afterPlaying() async throws {
+        weak var released: VideoPlayerViewModel?
+        do {
+            let model = try await makeModel()
+            released = model
+            await eventually("playing") { model.feedQueue.isPlayingCurrent && model.feedQueue.readyAhead(1) }
+            model.feedQueue.advance()
+            model.feedQueue.endSession()
+        }
+        await eventually("released") { released == nil }
+    }
+
+    /// Issue #161: the video used to stay paused after its preset was chosen.
+    @Test
+    func savingToAPreset_pausesTheVideo_andGoesOnWithTheSameOne() async throws {
+        let model = try await makeModel()
+        await eventually("playing") { model.feedQueue.isPlayingCurrent }
+        let current = model.feedQueue.current
+        await model.saveIdentifier()
+        #expect(model.isShowingPresetSelection && model.presetSelectionData?.identifier == current?.identifier)
+        #expect(!model.feedQueue.isPlayingCurrent)
+        model.isShowingPresetSelection = false
+        await model.resumePlayback() // What the closing sheet does
+        #expect(model.feedQueue.isPlayingCurrent && model.feedQueue.current === current)
+        model.feedQueue.endSession()
+    }
+
     /// Issue #166: the buttons that VoiceOver offers instead of swiping.
     @Test
     func nextAndPreviousButtons_moveLikeASwipe() async throws {

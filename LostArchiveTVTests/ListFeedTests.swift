@@ -279,6 +279,22 @@ struct ListFeedTests {
         await eventually("released") { released == nil }
     }
 
+    /// Issue #163
+    @Test
+    func closedFavoritesPlayer_isReleased() async throws {
+        weak var released: FavoritesViewModel?
+        do {
+            let manager = try makeFavorites()
+            for name in ["a", "b"] { manager.addFavorite(.test(name)) }
+            let model = favorites(manager, try await library())
+            released = model
+            model.play(at: 0)
+            await eventually("playing") { model.feedQueue.isPlayingCurrent }
+            model.close()
+        }
+        await eventually("released") { released == nil }
+    }
+
     // MARK: - #115
 
     /// The trim view plays the download by itself. The feed gets its player back exactly as it was.
