@@ -16,6 +16,27 @@ struct ArchiveFile: Codable, Equatable {
     var original: String? = nil
     /// Set to `true` for files that the servers refuse to everybody.
     var `private`: LenientFlag? = nil
+    /// When the file was last written, in seconds since 1970. With `sha1` it tells whether a file was replaced.
+    var mtime: LenientText? = nil
+    var sha1: LenientText? = nil
+    /// `original` for what was uploaded, `derivative` for what the Archive made.
+    var source: LenientText? = nil
+}
+
+/// Text that the app can do without. Anything else is read as no text, for the same reason as `LenientFlag`.
+struct LenientText: Codable, Equatable {
+    var value: String?
+
+    init(_ value: String?) { self.value = value }
+
+    init(from decoder: Decoder) throws {
+        value = try? decoder.singleValueContainer().decode(String.self)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(value)
+    }
 }
 
 /// A yes or no that some items write as text. Anything unexpected is a no, because it must not make an item unreadable.
