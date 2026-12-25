@@ -27,9 +27,10 @@ enum DisplayText {
         return text
     }
 
-    /// The same on a single line.
-    static func title(_ raw: String) -> String {
+    /// The same on a single line, or nil if there is nothing to read in it.
+    static func title(_ raw: String) -> String? {
         let text = clean(raw)
+        guard !text.isEmpty else { return nil }
         return text.contains("\n") ? text.replacingOccurrences(of: "\n", with: " ") : text
     }
 

@@ -22,7 +22,7 @@ struct CachedVideo: Identifiable, Equatable {
     var id: String { identifier }
     
     var title: String {
-        metadata.metadata?.title.map(DisplayText.title) ?? identifier
+        metadata.metadata?.title.flatMap(DisplayText.title) ?? identifier
     }
     
     var description: String {

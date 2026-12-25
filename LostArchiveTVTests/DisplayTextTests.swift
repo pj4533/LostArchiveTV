@@ -3,6 +3,7 @@
 //  LostArchiveTVTests
 //
 
+import AVFoundation
 import Foundation
 import Testing
 @testable import LATV
@@ -49,6 +50,19 @@ struct DisplayTextTests {
     @Test
     func title_staysOnOneLine() {
         #expect(DisplayText.title("One<br>Two\nThree") == "One Two Three")
+    }
+
+    /// Such a title left an empty line where the name of the video should be.
+    @Test(arguments: ["", "  ", "<Video>", "<br/>"])
+    func titleWithoutText_isTheIdentifier(raw: String) throws {
+        let result = SearchResult(identifier: ArchiveIdentifier(identifier: "item", collection: "test"), score: 1, metadata: ["title": raw])
+        #expect(result.title == "item")
+        let url = try #require(URL(string: "https://archive.org/download/item/item.mp4"))
+        let video = CachedVideo(identifier: "item", collection: "test",
+                                metadata: ArchiveMetadata(files: [], metadata: ItemMetadata(identifier: "item", title: raw, description: nil)),
+                                mp4File: ArchiveFile(name: "item.mp4", format: "h.264", size: nil, length: nil), videoURL: url,
+                                asset: AVURLAsset(url: url), startPosition: 0, addedToFavoritesAt: nil, totalFiles: 1)
+        #expect(video.title == "item")
     }
 
     @Test
