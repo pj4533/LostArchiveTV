@@ -210,7 +210,8 @@ extension PlaybackQueue {
         slot.lastProgress = now
 
         let item = AVPlayerItem(asset: video.asset)
-        item.preferredForwardBufferDuration = configuration.neighbourBuffer
+        slot.forwardBuffer = slot === current ? 0 : configuration.neighbourBuffer
+        item.preferredForwardBufferDuration = slot.forwardBuffer
         let player = AVPlayer(playerItem: item)
         player.isMuted = true
         slot.player = player

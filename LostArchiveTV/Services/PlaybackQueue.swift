@@ -378,7 +378,6 @@ final class PlaybackQueue: ObservableObject {
         player.pause()
         slot.observer?.report()
         player.isMuted = true
-        player.currentItem?.preferredForwardBufferDuration = configuration.neighbourBuffer
     }
 
     /// Makes a slot current. It plays at once when it is ready, and otherwise as soon as it can.
@@ -411,7 +410,6 @@ final class PlaybackQueue: ObservableObject {
     func announceCurrentPlayer() {
         guard let slot = current, let player = slot.player else { return }
         stopReason = nil
-        player.currentItem?.preferredForwardBufferDuration = 0
         onCurrentPlayer?(slot, player)
         playCurrentIfPossible()
     }
@@ -658,6 +656,7 @@ final class PlaybackQueue: ObservableObject {
             update()
         }
         checkMemory()
+        setForwardBuffers()
         restNeighbours()
         if memory != .normal {
             let before = memory
@@ -675,6 +674,19 @@ final class PlaybackQueue: ObservableObject {
         if let flickHold, now >= flickHold {
             self.flickHold = nil
             update()
+        }
+    }
+
+    /// The video on screen loads as far ahead as the system likes, the others less. This matters seconds after a landing.
+    /// Done with the landing itself, it held up the main thread for 10 to 40 ms, just as the page began to move.
+    func setForwardBuffers() {
+        guard !isInteracting, now - lastMove > 0.6 else { return }
+        for slot in allSlots {
+            guard let item = slot.player?.currentItem else { continue }
+            let wanted = slot === current ? 0 : configuration.neighbourBuffer
+            guard slot.forwardBuffer != wanted else { continue }
+            slot.forwardBuffer = wanted
+            item.preferredForwardBufferDuration = wanted
         }
     }
 

@@ -8,18 +8,20 @@ struct VideoInfoOverlay: View {
     let isCurrent: Bool
     /// The home feed has a settings button. Lists have a back button instead.
     var showsSettings = true
+    let canAdvance: Bool
+    let canGoBack: Bool
+    let isOffline: Bool
     
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var downloadedVideoURL: URL? = nil
     @State private var showSettings = false
     
     // Logger for debugging
-    private let logger = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "ui")
+    private static let logger = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "ui")
     
     // Reference to the view model - passed from parent
-    @ObservedObject var viewModel: QueueFeedViewModel
-    /// Publishes the playback time.
-    @ObservedObject var playbackManager: VideoPlaybackManager
+    let viewModel: QueueFeedViewModel
+    @ObservedObject var favoritesManager: FavoritesManager
     
     // Track the current step in the trim workflow
     @State private var trimStep: TrimWorkflowStep = .none
@@ -36,12 +38,11 @@ struct VideoInfoOverlay: View {
     @AccessibilityFocusState private var isTitleFocused: Bool
     
     private var accessibility: VideoAccessibility {
-        let queue = viewModel.feedQueue
-        return VideoAccessibility(
-            state: VideoAccessibility.state(of: slot.state, isPlaying: isCurrent && playbackManager.isPlaying,
-                                            isOffline: queue.health == .offline),
-            next: queue.canAdvance ? { viewModel.showNextVideo() } : nil,
-            previous: queue.canGoBack ? { viewModel.showPreviousVideo() } : nil
+        VideoAccessibility(
+            state: VideoAccessibility.state(of: slot.state, isPlaying: isCurrent && viewModel.playbackManager.isPlaying,
+                                            isOffline: isOffline),
+            next: canAdvance ? { viewModel.showNextVideo() } : nil,
+            previous: canGoBack ? { viewModel.showPreviousVideo() } : nil
         )
     }
     
@@ -54,13 +55,16 @@ struct VideoInfoOverlay: View {
         }
     }
     
-    private var time: Double? {
-        if isCurrent, playbackManager.player != nil, playbackManager.currentTime > 0 { return playbackManager.currentTime }
-        return slot.lastReading?.time ?? slot.resumeTime ?? slot.video?.startPosition
+    /// Read by the text that shows it, and not in `body`: the clock runs only for the video on screen.
+    private var time: VideoTime? {
+        let clock = viewModel.playbackManager
+        let current = isCurrent && clock.player != nil && clock.currentTime > 0 ? clock.currentTime
+            : slot.lastReading?.time ?? slot.resumeTime ?? slot.video?.startPosition
+        return current.map { VideoTime(current: $0, duration: duration.isFinite ? duration : 0) }
     }
     
     private var duration: Double {
-        if isCurrent, playbackManager.videoDuration > 0 { return playbackManager.videoDuration }
+        if isCurrent, viewModel.playbackManager.videoDuration > 0 { return viewModel.playbackManager.videoDuration }
         if let reading = slot.lastReading, let remaining = reading.remaining { return reading.time + remaining }
         return slot.video?.mp4File.duration ?? 0
     }
@@ -75,8 +79,7 @@ struct VideoInfoOverlay: View {
                 description: text.description,
                 identifier: slot.identifier,
                 filename: slot.video?.mp4File.name,
-                currentTime: time,
-                duration: duration,
+                time: { time },
                 totalFiles: slot.video?.totalFiles,
                 queue: viewModel.feedQueue,
                 accessibility: accessibility,
@@ -95,6 +98,7 @@ struct VideoInfoOverlay: View {
                 isFavorite: viewModel.isFavorite(slot),
                 canFavorite: viewModel.canToggleFavorite(slot),
                 canTrim: slot.isReady,
+                canRestart: slot.player != nil,
                 startTrimFlow: startTrimFlow
             )
             .accessibilityElement(children: .contain)
@@ -134,12 +138,12 @@ struct VideoInfoOverlay: View {
                     onDownloadComplete: { downloadedURL in
                         if let url = downloadedURL {
                             // Success - move to trim step
-                            logger.debug("Download successful, transitioning to trim step with URL: \(url.absoluteString)")
+                            Self.logger.debug("Download successful, transitioning to trim step with URL: \(url.absoluteString)")
                             self.downloadedVideoURL = url
                             self.trimStep = .trimming
                         } else {
                             // Failed download - dismiss everything
-                            logger.debug("Download failed or was cancelled, dismissing workflow")
+                            Self.logger.debug("Download failed or was cancelled, dismissing workflow")
                             self.trimStep = .none
                         }
                     },
@@ -166,11 +170,11 @@ struct VideoInfoOverlay: View {
     // MARK: - Actions
     
     private func startTrimFlow() {
-        logger.debug("Trim button tap - starting download process")
-        logger.debug("Current video URL: \(String(describing: viewModel.currentVideoURL))")
+        Self.logger.debug("Trim button tap - starting download process")
+        Self.logger.debug("Current video URL: \(String(describing: viewModel.currentVideoURL))")
         
         guard let start = viewModel.beginTrimming() else { return }
-        logger.debug("Current video time: \(start.time.seconds), duration: \(start.duration.seconds)")
+        Self.logger.debug("Current video time: \(start.time.seconds), duration: \(start.duration.seconds)")
         trimStart = start
         trimStep = .downloading
     }

@@ -92,7 +92,7 @@ struct PlayerLayoutTests {
         var body: some View {
             BottomInfoPanel(title: "Manned Spacecraft Center Where Tomorrow Begins", collection: "avgeeks",
                             description: String(repeating: "Depicts the role of the NASA Manned Spacecraft Center. ", count: 5),
-                            identifier: "id", filename: "manned_spacecraft_center.mp4", currentTime: 1470, duration: 1800,
+                            identifier: "id", filename: "manned_spacecraft_center.mp4", time: { VideoTime(current: 1470, duration: 1800) },
                             totalFiles: 1, queue: queue, accessibility: VideoAccessibility(state: "Playing"),
                             isTitleFocused: $isTitleFocused)
         }

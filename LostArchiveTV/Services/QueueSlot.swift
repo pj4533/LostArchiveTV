@@ -71,6 +71,8 @@ final class QueueSlot: ObservableObject, Identifiable {
     var isSeeking = false
     var seekAttempts = 0
     var observer: PlayerItemObserver?
+    /// The forward buffer that the player was told. 0 is what a new player has: the system decides.
+    var forwardBuffer = 0.0
     var resolveTask: Task<Void, Never>?
     /// Changes whenever the slot starts or stops loading. Results that carry an older number are dropped.
     var loadNumber = 0
@@ -136,7 +138,10 @@ final class QueueSlot: ObservableObject, Identifiable {
     func releaseData() {
         guard holdsData, player == nil, let source else { return }
         if isPrimed, heldBytes > 0 { knownBytes = heldBytes }
+        let old = video?.asset
         video = video?.playing(from: source)
+        // Freeing megabytes takes milliseconds, and this follows a landing
+        DispatchQueue.global(qos: .utility).async { withExtendedLifetime(old) {} }
         forgetData()
     }
 
@@ -191,6 +196,7 @@ final class QueueSlot: ObservableObject, Identifiable {
         progressBytes = 0
         observer?.invalidate()
         observer = nil
+        forwardBuffer = 0
         player?.pause()
         player?.replaceCurrentItem(with: nil)
         player = nil

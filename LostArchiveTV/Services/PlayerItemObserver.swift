@@ -58,12 +58,13 @@ final class PlayerItemObserver {
         let notify: @Sendable () -> Void = { [weak self] in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.report() } }
         }
+        // Without `.new`, which would read the value there and then, often on the main thread.
         observations = [
-            item.observe(\.status, options: [.initial, .new]) { _, _ in notify() },
-            item.observe(\.isPlaybackLikelyToKeepUp, options: [.new]) { _, _ in notify() },
-            item.observe(\.isPlaybackBufferFull, options: [.new]) { _, _ in notify() },
-            item.observe(\.presentationSize, options: [.new]) { _, _ in notify() },
-            item.observe(\.loadedTimeRanges, options: [.new]) { _, _ in notify() },
+            item.observe(\.status, options: [.initial]) { _, _ in notify() },
+            item.observe(\.isPlaybackLikelyToKeepUp, options: []) { _, _ in notify() },
+            item.observe(\.isPlaybackBufferFull, options: []) { _, _ in notify() },
+            item.observe(\.presentationSize, options: []) { _, _ in notify() },
+            item.observe(\.loadedTimeRanges, options: []) { _, _ in notify() },
         ]
         let center = NotificationCenter.default
         tokens = [

@@ -12,16 +12,21 @@ import SwiftUI
 /// The page follows the finger. Letting go moves the queue at once, so the new video starts and the old one goes
 /// silent while the pages are still settling. Every page has a fixed place on an endless strip, and only the strip
 /// moves. A new swipe can therefore start in the middle of the animation, from wherever the strip is.
+///
+/// While the strip moves, the main thread has only that to do: the strip is one layer, only `StripMover` observes its
+/// position, and pages and controls that take several frames to build wait until it is at rest, see `PagerPages`.
 struct QueuePagerView<Page: View>: View {
     @ObservedObject var queue: PlaybackQueue
     /// Called just before a swipe moves the queue.
     var willMove: () -> Void = {}
-    @ViewBuilder let page: (_ slot: QueueSlot, _ isCurrent: Bool) -> Page
+    /// `mayBuild` is false for a page that is not needed soon, while the pages move.
+    @ViewBuilder let page: (_ slot: QueueSlot, _ isCurrent: Bool, _ controls: PageControls, _ mayBuild: Bool) -> Page
 
-    /// The place at the top of the screen, or the one it is moving to.
-    @State private var position: CGFloat = 0
-    /// Where the strip really is, also in the middle of an animation.
-    @State private var shown = ShownPosition()
+    /// Kept but not observed here. Otherwise every move of the finger would go through all pages.
+    @State private var strip = StripPosition()
+    /// What was there when the strip began to move. Nil at rest.
+    @State private var heldPages: [PlaybackQueue.Deck.Page]?
+    @State private var heldControls: ControlsHolder?
     @State private var drag: PagerDrag?
     @State private var settling = 0
     @GestureState private var isTouching = false
@@ -31,10 +36,10 @@ struct QueuePagerView<Page: View>: View {
             // From one page to the next: the whole screen, so that nothing of a neighbour shows behind the tab bar
             let stride = geometry.size.height + geometry.safeAreaInsets.top + geometry.safeAreaInsets.bottom
             ZStack {
-                ForEach(queue.deck.pages) { item in
+                ForEach(pages) { item in
                     // No page is current until the feed has started
                     let isCurrent = item.slot === queue.current
-                    page(item.slot, isCurrent)
+                    page(item.slot, isCurrent, controls(of: item.slot), heldPages == nil || abs(item.place - queue.deck.place) <= 1)
                         .accessibilityElement(children: isCurrent ? .contain : .ignore)
                         .accessibilityHidden(!isCurrent)
                         .frame(width: geometry.size.width, height: geometry.size.height)
@@ -45,7 +50,7 @@ struct QueuePagerView<Page: View>: View {
             }
             // Only the strip moves. A page that changes its place does so off screen.
             .transaction { $0.animation = nil }
-            .modifier(StripOffset(position: position, stride: stride, shown: shown))
+            .modifier(StripMover(strip: strip, stride: stride))
             .frame(width: geometry.size.width, height: geometry.size.height)
             .contentShape(Rectangle())
             .simultaneousGesture(dragGesture(stride: stride))
@@ -59,7 +64,37 @@ struct QueuePagerView<Page: View>: View {
         }
         .onAppear { jump(to: queue.deck.place) }
         .onChange(of: queue.deck.place) { _, place in
-            if drag == nil, position != CGFloat(place) { settle(speed: 0) }
+            if drag == nil, strip.position != CGFloat(place) { settle(speed: 0) }
+        }
+    }
+
+    // MARK: - Pages
+
+    private var pages: [PlaybackQueue.Deck.Page] { PagerPages.pages(of: queue.deck, held: heldPages) }
+
+    private func controls(of slot: QueueSlot) -> PageControls {
+        guard let heldControls else { return slot === queue.current ? .active : .none }
+        return slot === heldControls.slot ? .moving : .none
+    }
+
+    private func hold() {
+        heldPages = pages
+        if heldControls == nil { heldControls = ControlsHolder(slot: queue.current) }
+    }
+
+    /// Catches up with what had to wait. In two steps, so that a finger that comes down meanwhile is not held up by both.
+    private func rest() {
+        // SwiftUI calls an animation complete when it still has about 20 points to go
+        whenStill(after: 0.15) {
+            heldControls = nil
+            whenStill(after: 0.05) { heldPages = nil }
+        }
+    }
+
+    private func whenStill(after seconds: Double, _ body: @escaping () -> Void) {
+        let number = settling
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
+            if number == settling, !PagerDrag.holdsPage(drag) { body() }
         }
     }
 
@@ -89,10 +124,11 @@ struct QueuePagerView<Page: View>: View {
 
     private func begin(_ value: DragGesture.Value) -> PagerDrag {
         guard abs(value.translation.height) > abs(value.translation.width) else { return .ignored }
+        hold()
         queue.setInteracting(true)
         // Beginning at the current distance avoids a jump by the distance it takes to recognise a drag
         let origin = value.translation.height > 0 ? min(value.translation.height, 8) : max(value.translation.height, -8)
-        return .moving(start: shown.position, origin: origin)
+        return .moving(start: strip.shown, origin: origin)
     }
 
     private func cancelDrag() {
@@ -136,20 +172,23 @@ struct QueuePagerView<Page: View>: View {
     /// - Parameter speed: of the finger, in pages a second.
     private func settle(speed: CGFloat) {
         let target = CGFloat(queue.deck.place)
+        hold()
         settling += 1
         let number = settling
-        withAnimation(PagerPhysics.animation(distance: target - shown.position, speed: speed)) {
-            position = target
+        withAnimation(PagerPhysics.animation(distance: target - strip.shown, speed: speed)) {
+            strip.position = target
         } completion: {
             // The page is at rest, and the queue may change its neighbours, unless a finger moves it again
-            if number == settling, !PagerDrag.holdsPage(drag) { queue.setInteracting(false) }
+            guard number == settling, !PagerDrag.holdsPage(drag) else { return }
+            queue.setInteracting(false)
+            rest()
         }
     }
 
     private func jump(to position: CGFloat) {
         var transaction = Transaction()
         transaction.disablesAnimations = true
-        withTransaction(transaction) { self.position = position }
+        withTransaction(transaction) { strip.position = position }
     }
 
     private func jump(to place: Int) { jump(to: CGFloat(place)) }
@@ -200,16 +239,60 @@ enum PagerPhysics {
     }
 }
 
-/// Where the strip is on screen right now.
-private final class ShownPosition {
-    var position: CGFloat = 0
+/// The system's controls of a page. Building them takes several frames, so they change hands only at rest.
+enum PageControls {
+    case none
+    /// They stay with the page that had them while the pages move, but do no work.
+    case moving
+    case active
+}
+
+/// Which pages exist. A new one takes several frames to build, and so does taking one down.
+enum PagerPages {
+    /// Pages this close to the current one are there in any case, for a series of quick flicks.
+    static let near = 2
+
+    /// - Parameter held: the pages from before the strip began to move. Nil at rest.
+    /// - Returns: at rest, the pages of the queue. While moving, new ones further away wait, and old ones stay.
+    static func pages(of deck: PlaybackQueue.Deck, held: [PlaybackQueue.Deck.Page]?) -> [PlaybackQueue.Deck.Page] {
+        guard let held else { return deck.pages }
+        let known = Set(held.map(\.id))
+        let pages = deck.pages.filter { abs($0.place - deck.place) <= near || known.contains($0.id) }
+        let ids = Set(deck.pages.map(\.id)), places = Set(deck.pages.map(\.place))
+        let old = held.filter { !ids.contains($0.id) && !places.contains($0.place) && abs($0.place - deck.place) <= near * 3 }
+        return (old + pages).sorted { $0.place < $1.place }
+    }
+}
+
+/// The page that has the controls while the strip moves, if there is one.
+private struct ControlsHolder {
+    let slot: QueueSlot?
+}
+
+/// Where the strip is.
+@MainActor
+private final class StripPosition: ObservableObject {
+    /// The place at the top of the screen, or the one it is moving to.
+    @Published var position: CGFloat = 0
+    /// Where the strip really is, also in the middle of an animation.
+    var shown: CGFloat = 0
+}
+
+/// The only view that observes the position.
+private struct StripMover: ViewModifier {
+    @ObservedObject var strip: StripPosition
+    let stride: CGFloat
+
+    func body(content: Content) -> some View {
+        content.modifier(StripOffset(position: strip.position, stride: stride, strip: strip))
+    }
 }
 
 /// Moves the strip. SwiftUI calls it for every frame of an animation, without touching the pages themselves.
 private struct StripOffset: ViewModifier, Animatable {
     var position: CGFloat
     let stride: CGFloat
-    let shown: ShownPosition
+    let strip: StripPosition
 
     nonisolated var animatableData: CGFloat {
         get { position }
@@ -217,7 +300,9 @@ private struct StripOffset: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
-        shown.position = position
-        return content.offset(y: -position * stride)
+        strip.shown = position
+        // A transform moves the strip as one layer. `offset` gives every text and every button a new place instead, and
+        // the texts are drawn again.
+        return content.transformEffect(CGAffineTransform(translationX: 0, y: -position * stride))
     }
 }

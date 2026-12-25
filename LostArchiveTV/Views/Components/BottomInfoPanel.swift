@@ -6,8 +6,7 @@ struct BottomInfoPanel: View {
     let description: String?
     let identifier: String?
     let filename: String?
-    let currentTime: Double?
-    let duration: Double
+    let time: () -> VideoTime?
     let totalFiles: Int?
     /// The feed's videos, for the buffer display.
     let queue: PlaybackQueue
@@ -29,8 +28,7 @@ struct BottomInfoPanel: View {
             description: description,
             identifier: identifier,
             filename: filename,
-            currentTime: currentTime,
-            duration: duration.isFinite ? duration : 0,
+            time: time,
             totalFiles: totalFiles,
             isInPanel: isInPanel,
             details: details,

@@ -3,13 +3,14 @@ import OSLog
 import Mixpanel
 
 struct ButtonPanel: View {
-    @ObservedObject var viewModel: QueueFeedViewModel
+    let viewModel: QueueFeedViewModel
     var showsSettingsButton = true
     @Binding var showSettings: Bool
     let identifier: String?
     let isFavorite: Bool
     let canFavorite: Bool
     let canTrim: Bool
+    let canRestart: Bool
     let startTrimFlow: () -> Void
     
     var body: some View {
@@ -23,6 +24,7 @@ struct ButtonPanel: View {
             },
             trimAction: startTrimFlow,
             canTrim: canTrim,
+            canRestart: canRestart,
             identifier: identifier,
             isFavorite: isFavorite,
             canFavorite: canFavorite

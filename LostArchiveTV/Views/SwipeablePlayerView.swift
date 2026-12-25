@@ -27,13 +27,14 @@ struct SwipeablePlayerView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            QueuePagerView(queue: queue, willMove: viewModel.resetPlaybackRate) { slot, isCurrent in
+            QueuePagerView(queue: queue, willMove: viewModel.resetPlaybackRate) { slot, isCurrent, controls, mayBuild in
+                // Plain values, so that SwiftUI can tell which pages a landing changes
                 ZStack {
-                    QueueVideoView(slot: slot, isCurrent: isCurrent, isOffline: queue.health == .offline,
-                                   hasBackButton: isPresented != nil,
-                                   tryAnother: queue.canAdvance ? { queue.advance() } : nil)
-                    VideoInfoOverlay(slot: slot, isCurrent: isCurrent, showsSettings: isPresented == nil, viewModel: viewModel,
-                                     playbackManager: viewModel.playbackManager)
+                    QueueVideoView(slot: slot, isCurrent: isCurrent, controls: controls, mayBuild: mayBuild,
+                                   isOffline: queue.health == .offline, hasBackButton: isPresented != nil, queue: queue, canTryAnother: queue.canAdvance)
+                    VideoInfoOverlay(slot: slot, isCurrent: isCurrent, showsSettings: isPresented == nil,
+                                     canAdvance: queue.canAdvance, canGoBack: queue.canGoBack, isOffline: queue.health == .offline,
+                                     viewModel: viewModel, favoritesManager: viewModel.favoritesManager)
                 }
             }
             .modifier(DoubleSpeedGesture(provider: viewModel, video: queue.current?.id))

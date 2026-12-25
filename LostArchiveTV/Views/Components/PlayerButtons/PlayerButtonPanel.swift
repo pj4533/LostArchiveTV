@@ -1,16 +1,17 @@
 import SwiftUI
 
 struct PlayerButtonPanel<Provider: VideoControlProvider>: View {
-    @ObservedObject var provider: Provider
+    /// Not observed: what the buttons show is passed in, for the video of their own page.
+    let provider: Provider
     var showSettingsButton: Bool = true
     var settingsAction: (() -> Void)? = nil
     /// Pauses the video itself, if it can be trimmed.
     var trimAction: (() -> Void)
     let canTrim: Bool
-    var identifier: String?
-    /// For a page that shows another video than the provider's current one.
-    var isFavorite: Bool?
-    var canFavorite = true
+    let canRestart: Bool
+    let identifier: String?
+    let isFavorite: Bool
+    let canFavorite: Bool
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     
     var body: some View {
@@ -39,9 +40,9 @@ struct PlayerButtonPanel<Provider: VideoControlProvider>: View {
                 
                 // Favorite button
                 FavoriteButton(
-                    isFavorite: isFavorite ?? provider.isFavorite,
+                    isFavorite: isFavorite,
                     action: { provider.toggleFavorite() },
-                    disabled: provider.currentIdentifier == nil || !canFavorite
+                    disabled: !canFavorite
                 )
 
                 // Save identifier button
@@ -51,13 +52,13 @@ struct PlayerButtonPanel<Provider: VideoControlProvider>: View {
                             await provider.saveIdentifier()
                         }
                     },
-                    disabled: provider.currentIdentifier == nil
+                    disabled: identifier == nil
                 )
                 
                 // Restart video button
                 RestartButton(
                     action: { provider.restartVideo() },
-                    disabled: provider.player == nil
+                    disabled: !canRestart
                 )
                 
                 // Similar videos button
@@ -72,7 +73,7 @@ struct PlayerButtonPanel<Provider: VideoControlProvider>: View {
                             userInfo: ["identifier": identifier]
                         )
                     },
-                    disabled: provider.currentIdentifier == nil
+                    disabled: identifier == nil
                 )
                 
                 // Trim button
@@ -82,7 +83,7 @@ struct PlayerButtonPanel<Provider: VideoControlProvider>: View {
                 )
                 
                 // Archive.org link button
-                ArchiveButton(identifier: identifier ?? provider.currentIdentifier)
+                ArchiveButton(identifier: identifier)
             }
             .padding(.trailing, 8)
         }

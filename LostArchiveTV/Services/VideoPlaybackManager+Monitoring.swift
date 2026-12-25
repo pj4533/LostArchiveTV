@@ -20,12 +20,13 @@ extension VideoPlaybackManager {
             self.currentTime = time.seconds
 
             // Update player state
-            self.isPlaying = (self.player?.rate ?? 0) > 0
+            let isPlaying = (self.player?.rate ?? 0) > 0
+            if self.isPlaying != isPlaying { self.isPlaying = isPlaying }
 
             // Always check and update duration to make sure it's current
             if let currentItem = self.player?.currentItem {
                 let itemDuration = currentItem.duration
-                if itemDuration.isValid && !itemDuration.isIndefinite {
+                if itemDuration.isValid && !itemDuration.isIndefinite && self.videoDuration != itemDuration.seconds {
                     self.videoDuration = itemDuration.seconds
                 }
             }

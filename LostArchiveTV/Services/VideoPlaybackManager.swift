@@ -7,23 +7,27 @@
 
 import AVFoundation
 import Foundation
+import Observation
 import OSLog
 
 /// The controls and clock of the video on screen. The players themselves belong to a `PlaybackQueue`, which loads,
 /// positions, starts and repairs them.
-class VideoPlaybackManager: ObservableObject {
-    // MARK: - Published Properties
-    @Published private(set) var player: AVPlayer?
-    @Published var isPlaying = false
-    @Published var currentTime: Double = 0
-    @Published var videoDuration: Double = 0
+///
+/// Observed property by property: the time changes twice a second, and only the text that shows it may be drawn again.
+@Observable
+class VideoPlaybackManager {
+    // MARK: - What Views See
+    private(set) var player: AVPlayer?
+    var isPlaying = false
+    var currentTime: Double = 0
+    var videoDuration: Double = 0
 
     /// The permanent address of the video, which differs from the one it plays from.
-    private(set) var currentVideoURL: URL?
+    @ObservationIgnored private(set) var currentVideoURL: URL?
 
     // MARK: - Internal Properties
-    var timeObserverToken: Any?
-    var normalPlaybackRate: Float = 1.0
+    @ObservationIgnored var timeObserverToken: Any?
+    @ObservationIgnored var normalPlaybackRate: Float = 1.0
 
     /// Once for the whole app. Doing it again interrupts whatever is playing.
     private static let audioSession: Void = AudioSessionManager().configureForPlayback()

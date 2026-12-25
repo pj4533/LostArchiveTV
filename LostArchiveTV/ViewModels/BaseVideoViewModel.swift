@@ -20,30 +20,16 @@ class BaseVideoViewModel: ObservableObject, VideoControlProvider {
     
     // MARK: - Published Properties
     @Published var errorMessage: String?
-    @Published var currentIdentifier: String?
-    @Published var currentCollection: String?
-    @Published var currentTitle: String?
-    @Published var currentDescription: String?
-    @Published var videoDuration: Double = 0
-    @Published var totalFiles: Int = 0
-    
-    // MARK: - Combine
-    private var cancellables = Set<AnyCancellable>()
 
-    // MARK: - Initialization
-    init() {
-        setupDurationObserver()
-    }
+    // MARK: - Current Video
 
-    // MARK: - Setup Functions
-    
-    func setupDurationObserver() {
-        playbackManager.$videoDuration
-            // Twice a second, but views must hear only about real changes
-            .removeDuplicates()
-            .sink { [weak self] duration in self?.videoDuration = duration }
-            .store(in: &cancellables)
-    }
+    // Not published: every page describes its own video. A change on landing would draw all pages and tabs again, in the
+    // middle of the swipe.
+    var currentIdentifier: String?
+    var currentCollection: String?
+    var currentTitle: String?
+    var currentDescription: String?
+    var totalFiles: Int = 0
     
     // MARK: - Player Controls
     
@@ -148,6 +134,6 @@ class BaseVideoViewModel: ObservableObject, VideoControlProvider {
     
     /// Clears any existing error message
     func clearError() {
-        errorMessage = nil
+        if errorMessage != nil { errorMessage = nil }
     }
 }

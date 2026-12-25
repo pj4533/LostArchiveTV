@@ -10,13 +10,18 @@ import SwiftUI
 struct QueueVideoView: View {
     @ObservedObject var slot: QueueSlot
     let isCurrent: Bool
+    let controls: PageControls
+    /// Whether the view of a new player may be built now. It takes about two frames, which the moving pages need.
+    var mayBuild = true
     var isOffline = false
     var hasBackButton = false
+    let queue: PlaybackQueue
     /// Offered when the video cannot be played.
-    var tryAnother: (() -> Void)?
+    let canTryAnother: Bool
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var pictureOf: ObjectIdentifier?
+    @State private var built: ObjectIdentifier?
 
     private var hasPicture: Bool {
         guard let player = slot.player else { return false }
@@ -29,21 +34,22 @@ struct QueueVideoView: View {
 
             VideoPlacement(isWide: PlayerLayout.isWide(verticalSizeClass), hasBackButton: hasBackButton) {
                 ZStack {
-                    if let player = slot.player {
-                        PlayerSurface(player: player, showsControls: isCurrent) { [weak slot] in
+                    if let player = slot.player, mayBuild || built == ObjectIdentifier(player) {
+                        PlayerSurface(player: player, controls: controls) { [weak slot] in
                             // The picture of a player that is still on its way to the start would be the wrong one
                             guard slot?.player === player else { return }
                             pictureOf = ObjectIdentifier(player)
                             if let slot { SwipeMetrics.event("displayed", ["id": slot.identifier, "slot": "\(slot.number)"]) }
                         }
                         .id(ObjectIdentifier(player))
+                        .onAppear { built = ObjectIdentifier(player) }
                     }
                     StillFrameView(slot: slot)
                         .opacity(hasPicture ? 0 : 1)
                         .animation(.easeOut(duration: 0.15), value: hasPicture)
                         .allowsHitTesting(false)
                     if isCurrent, !slot.isReady {
-                        SlotStatusView(slot: slot, isOffline: isOffline, tryAnother: tryAnother)
+                        SlotStatusView(slot: slot, isOffline: isOffline, tryAnother: canTryAnother ? { queue.advance() } : nil)
                     }
                 }
             }
@@ -54,7 +60,7 @@ struct QueueVideoView: View {
 /// The system player with its controls, which reports when it has a picture.
 private struct PlayerSurface: UIViewControllerRepresentable {
     let player: AVPlayer
-    let showsControls: Bool
+    let controls: PageControls
     let onPicture: @MainActor () -> Void
 
     final class Coordinator {
@@ -65,7 +71,7 @@ private struct PlayerSurface: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
-        setControls(of: controller)
+        update(controller)
         controller.view.backgroundColor = .clear
         controller.player = player
         context.coordinator.observation = controller.observe(\.isReadyForDisplay, options: [.initial, .new]) { controller, _ in
@@ -76,14 +82,17 @@ private struct PlayerSurface: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
-        if controller.showsPlaybackControls != showsControls { setControls(of: controller) }
+        update(controller)
     }
 
-    private func setControls(of controller: AVPlayerViewController) {
-        controller.showsPlaybackControls = showsControls
-        controller.updatesNowPlayingInfoCenter = showsControls
-        // Otherwise the system looks for text and people in the paused pictures of the neighbours
-        controller.allowsVideoFrameAnalysis = showsControls
+    private func update(_ controller: AVPlayerViewController) {
+        let hasControls = controls != .none, isActive = controls == .active
+        if controller.showsPlaybackControls != hasControls { controller.showsPlaybackControls = hasControls }
+        // Both ask the player for its place whenever it starts or stops, and a player that has just done so takes up to
+        // 40 ms to answer. Landing on the next video stops this one, so they end when a finger begins to move the page.
+        if controller.updatesNowPlayingInfoCenter != isActive { controller.updatesNowPlayingInfoCenter = isActive }
+        // Looks for text and people in paused pictures, which would also be those of the neighbours
+        if controller.allowsVideoFrameAnalysis != isActive { controller.allowsVideoFrameAnalysis = isActive }
     }
 
     static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: Coordinator) {
