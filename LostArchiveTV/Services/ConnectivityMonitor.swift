@@ -20,6 +20,16 @@ struct NetworkConditions: Equatable, Sendable {
         if isExpensive { return min(2, maximum) }
         return maximum
     }
+
+    /// How many videos beyond those to open, so that they load quickly later. That costs about 1 MB each.
+    func extraOpened(maximum: Int) -> Int {
+        if isConstrained { return 0 }
+        if isExpensive { return min(1, maximum) }
+        return maximum
+    }
+
+    /// Neither metered nor in Low Data Mode, such as wifi at home.
+    var isGenerous: Bool { !isExpensive && !isConstrained }
 }
 
 enum ConnectivityMonitor {

@@ -39,7 +39,7 @@ struct PlaybackQueueMovementTests {
         watch.cancel()
         let first = try #require(before)
         #expect(first.pages.count == 3)
-        #expect(first.pages.first?.slot === queue.current && first.pages.first?.place == queue.deck.place)
+        #expect(first.pages.contains { $0.slot === queue.current }, "whichever is ready first")
         #expect(queue.deck.pages.first?.slot === queue.current)
         queue.endSession()
         #expect(queue.deck.pages.isEmpty)
@@ -292,6 +292,29 @@ struct PlaybackQueueControlTests {
             #expect(queue.canAdvance)
             queue.endSession()
         }
+    }
+
+    /// Opening the file is most of the wait, so it happens before a video gets its player.
+    @Test(arguments: [(NetworkConditions(), 5), (NetworkConditions(isExpensive: true), 3), (NetworkConditions(isConstrained: true), 1)])
+    func filesOfTheNextVideos_areOpenedInAdvance(conditions: NetworkConditions, opened: Int) async throws {
+        let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 30))
+        defer { server.stop() }
+        var entries: [String: Library.Entry] = [:]
+        for index in 0..<12 { entries["v\(index)"] = .plays([try server.url("v\(index)")]) }
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), entries)
+        let queue = makeQueue(ListFeedSource(items: { identifiers((0..<12).map { "v\($0)" }) }), library,
+                              connectivity: AsyncStream { $0.yield(conditions) })
+        await eventually("network known") { queue.network == conditions }
+        queue.start()
+        await eventually("opened") { (0...opened).allSatisfy { server.requestCount("v\($0)") > 0 } }
+        await eventually("neighbours ready") { queue.readyAhead(conditions.lookahead(maximum: 3)) }
+        await always("no more than that", for: 0.5) { server.requestCount("v\(opened + 1)") == 0 }
+        let requests = (0...opened).map { server.requestCount("v\($0)") }
+        for _ in 0..<5 { queue.update() }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect((0...opened).map { server.requestCount("v\($0)") } == requests, "opened once")
+        #expect(queue.ahead.dropFirst(conditions.lookahead(maximum: 3)).allSatisfy { $0.player == nil })
+        queue.endSession()
     }
 
     @Test

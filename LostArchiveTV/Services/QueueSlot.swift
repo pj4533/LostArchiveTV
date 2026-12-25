@@ -69,6 +69,8 @@ final class QueueSlot: ObservableObject, Identifiable {
     var stalledSince: Double?
     /// The video's asset may hold downloaded data, which outlives the player.
     var holdsData = false
+    /// Reads the file's index before there is a player.
+    var opening: Task<Void, Never>?
     /// When the player began to decode the first pictures.
     var prerollStarted: Double?
     /// The player knows the video's length and tracks.
@@ -100,6 +102,8 @@ final class QueueSlot: ObservableObject, Identifiable {
     /// Lets go of the downloaded data, which only a new asset can do.
     func releaseData() {
         guard holdsData, player == nil, let source else { return }
+        opening?.cancel()
+        opening = nil
         video = video?.playing(from: source)
         holdsData = false
     }

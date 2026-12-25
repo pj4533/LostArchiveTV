@@ -172,19 +172,23 @@ extension PlaybackQueue {
             if slot.player != nil || (slot.state == .resolving && !lookedUp.contains(slot.id)) { park(slot) }
         }
 
+        let extra = isMemoryTight ? 0 : network.extraOpened(maximum: configuration.extraResolved)
+        let opened = Set(upcoming.prefix(leading.load.count + extra).map(\.id))
         let withData = isMemoryTight ? 0 : configuration.keepData
-        for slot in behind.dropLast(withData) + ahead.dropFirst(withData) { slot.releaseData() }
+        for slot in behind.dropLast(withData) + ahead.dropFirst(withData) where !opened.contains(slot.id) { slot.releaseData() }
 
         if let current { startLoading(current) }
         guard flickHold == nil else { return }
         let neighbours = interleave(leading.load, following.load)
-        // A current video that is still loading gets most of the connection
-        let limit = current?.state == .buffering ? 1 : configuration.parallelLoads
+        // A current video that has trouble loading gets most of the connection. On a metered one it always does.
+        let isWaiting = current?.state == .buffering && (current?.isSlow == true || !network.isGenerous)
+        let limit = isWaiting ? 1 : network.isGenerous ? configuration.parallelLoads : min(2, configuration.parallelLoads)
         for slot in neighbours {
             let active = neighbours.filter { $0.state == .buffering && !$0.isSlow }.count
             startLoading(slot, mayCreatePlayer: active < limit || slot === leading.load.first)
         }
         for slot in lookups { startLoading(slot, mayCreatePlayer: false) }
+        for slot in neighbours + lookups.filter({ opened.contains($0.id) }) { openAhead(slot) }
     }
 
     /// - Parameter slots: one side of the queue, nearest first.

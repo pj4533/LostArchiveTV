@@ -24,6 +24,22 @@ extension PlaybackQueue {
         }
     }
 
+    /// Reads the index of a video that has no player yet. Connecting and reading the index take longer than loading the
+    /// first seconds, so the video is ready in half the time once it gets its player.
+    func openAhead(_ slot: QueueSlot) {
+        guard slot.state == .idle, slot.player == nil, !slot.holdsData, let asset = slot.video?.asset else { return }
+        slot.holdsData = true
+        slot.opening = Task { [weak slot] in
+            let isOpen = (try? await asset.load(.tracks, .duration)) != nil
+            guard let slot, slot.video?.asset === asset else { return }
+            slot.opening = nil
+            guard !isOpen, slot.player == nil else { return }
+            // An asset that failed stays that way. The player starts with a new one, and deals with the reason.
+            slot.releaseData()
+            slot.holdsData = true
+        }
+    }
+
     /// Stops loading but keeps the slot's place, its video and its position.
     func park(_ slot: QueueSlot) {
         rememberPosition(slot)
@@ -114,7 +130,10 @@ extension PlaybackQueue {
     private func useNextSource(_ slot: QueueSlot) {
         guard let source = slot.sources.first(where: { slot.failures[$0.playURL] == nil }) else { return endRound(slot) }
         slot.source = source
+        slot.opening?.cancel()
+        slot.opening = nil
         slot.video = slot.video?.playing(from: source)
+        slot.holdsData = false
         slot.state = .idle
     }
 

@@ -50,10 +50,11 @@ final class PlaybackQueue: ObservableObject {
         var keepData = 5
         /// Entries planned beyond the loaded ones, so that quick flicks always have somewhere to go.
         var extraPlanned = 3
-        /// Planned entries whose addresses are looked up in advance.
+        /// Planned entries whose addresses are looked up in advance. On a good network their files are opened too.
         var extraResolved = 2
-        /// Neighbours that may fill their first buffer at the same time.
-        var parallelLoads = 2
+        /// Neighbours that may fill their first buffer at the same time. Most of a load is waiting for the server, so
+        /// three at once take about as long as one. Cellular and Low Data Mode reduce it.
+        var parallelLoads = 3
         /// Slow videos per side that keep a player.
         var slowPlayers = 2
         /// Slots remembered on each side.
@@ -455,6 +456,7 @@ final class PlaybackQueue: ObservableObject {
     /// connection.
     /// - Parameter seconds: leaves alone what received something within this time.
     private func reconnect(idleFor seconds: Double) {
+        for slot in allSlots where slot.opening != nil && slot.player == nil { slot.releaseData() }
         for slot in allSlots where slot.isLoading || (slot === current && slot.stalledSince != nil) {
             guard now - slot.lastProgress >= seconds else { continue }
             park(slot)
