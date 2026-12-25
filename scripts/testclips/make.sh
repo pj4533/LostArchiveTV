@@ -72,7 +72,8 @@ ff -f lavfi -i "testsrc=size=128x96:rate=1/2:duration=6" -f lavfi -i "$s6" -c:v 
 ff -f lavfi -i "testsrc=size=128x96:rate=5:duration=6" -f lavfi -i "$s6" -c:v prores_ks -profile:v lt -pix_fmt yuv422p10le -qscale:v 30 -threads 1 -flags:v +bitexact -c:a pcm_s16le "${index[@]}" prores.mov
 # Other containers
 ff "${mux[@]}" "${h264[@]}" "${aac[@]}" -fflags +bitexact mkv-h264.mkv
-ff "${mux[@]}" -c:v libx265 -x265-params log-level=error:pools=1:frame-threads=1 -crf 36 -g 20 -flags:v +bitexact "${aac[@]}" -mpegts_flags +latm -f mpegts ts-hevc-latm.ts
+# Not named .ts: Xcode takes that for TypeScript and leaves it out of the test bundle
+ff "${mux[@]}" -c:v libx265 -x265-params log-level=error:pools=1:frame-threads=1 -crf 36 -g 20 -flags:v +bitexact "${aac[@]}" -mpegts_flags +latm -f mpegts ts-hevc-latm.m2ts
 ff -f lavfi -i "testsrc=size=128x96:rate=50:duration=6,tinterlace=interleave_top,format=yuv420p" -f lavfi -i "$s6" -c:v mpeg2video -b:v 150k -g 12 -bf 2 -flags:v +ildct+ilme+bitexact -c:a mp2 -ar 22050 -b:a 16k -flags:a +bitexact -f vob mpeg2-ps.mpg
 ff "${mux[@]}" -c:v libxvid -q:v 15 -g 20 -bf 2 -flags:v +bitexact -c:a libmp3lame -ar 22050 -b:a 16k -flags:a +bitexact avi-xvid.avi
 ff "${mux[@]}" -c:v flv1 -q:v 15 -g 20 -flags:v +bitexact -c:a libmp3lame -ar 22050 -b:a 16k -flags:a +bitexact flv-h263.flv

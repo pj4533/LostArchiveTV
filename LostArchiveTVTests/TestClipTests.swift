@@ -14,7 +14,7 @@ struct TestClipTests {
         "h264-10bit.mp4", "h264-avc3.mp4", "h264-interlaced.mp4", "h264-lossless.mp4", "hevc-hev1-opus.mp4",
         "mkv-h264.mkv", "mov-cinepak.mov", "mov-h264.mov", "mov-mjpeg-ulaw.mov", "mov-tiff.mov", "mp3-in-mp4.mp4",
         "mpeg2-ps.mpg", "mpeg4-asp.mp4", "no-index.mp4", "prores.mov", "rm-rv10.rm", "slow-pictures.mp4",
-        "start-overwritten.mov", "theora-ogv.ogv", "ts-as-mp4.mp4", "ts-hevc-latm.ts", "ts-keyframes-10s.mp4",
+        "start-overwritten.mov", "theora-ogv.ogv", "ts-as-mp4.mp4", "ts-hevc-latm.m2ts", "ts-keyframes-10s.mp4",
         "vp9-webm.webm", "wmv2.wmv", "wrong-length.mp4",
     ])
     func everyClip_reachesTheTests(name: String) throws {

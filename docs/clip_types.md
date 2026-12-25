@@ -63,7 +63,7 @@ For the playback methods that are being built. Most have no test of their own ye
 | `mov-tiff.mov` | QuickTime with TIFF slides, one every 2 s, and PCM sound |
 | `prores.mov` | ProRes LT (`apcs`) with PCM sound |
 | `mkv-h264.mkv` | Matroska with H.264 and AAC |
-| `ts-hevc-latm.ts` | Transport stream with HEVC and AAC in LATM |
+| `ts-hevc-latm.m2ts` | Transport stream with HEVC and AAC in LATM |
 | `mpeg2-ps.mpg` | Interlaced MPEG-2 and MP2 in a program stream |
 | `dvd-image.iso` | ISO 9660 disc image with `VIDEO_TS/VTS_01_1.VOB` (MPEG-2, MP2) |
 | `avi-xvid.avi` | AVI with Xvid and MP3 |
