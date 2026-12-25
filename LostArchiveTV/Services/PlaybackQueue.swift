@@ -36,6 +36,15 @@ final class PlaybackQueue: ObservableObject {
         case exhausted
     }
 
+    /// How much may stay loaded after a memory warning.
+    enum Memory {
+        case normal
+        /// As many players as usual, but no data for videos without one.
+        case recovering
+        /// Only the nearest videos.
+        case tight
+    }
+
     struct Configuration {
         /// Used as the feed name in log lines.
         var feedName = "queue"
@@ -71,6 +80,8 @@ final class PlaybackQueue: ObservableObject {
         var suspendedAfter = 4.0
         /// Waits between rounds of attempts. The last one repeats.
         var backoff = [1.0, 2, 4, 8, 15]
+        /// How long after a memory warning the first limits end. The others last twice as long.
+        var memoryQuiet = 60.0
         var tick = 0.25
         /// Forward buffer of videos that are not on screen.
         var neighbourBuffer = 10.0
@@ -124,8 +135,8 @@ final class PlaybackQueue: ObservableObject {
     private(set) var wantsPlayback = true
     private(set) var isInteracting = false
     private(set) var pauseReasons: Set<PauseReason> = []
-    /// After a memory warning, only the nearest videos stay loaded.
-    var isMemoryTight = false
+    private(set) var memory = Memory.normal
+    private var memoryWarnedAt: Double?
     /// The list or the pool of videos changed, so the ones coming up have to be chosen again.
     var needsReplan = false
     /// Entries to remove as soon as no finger is on the video.
@@ -205,7 +216,7 @@ final class PlaybackQueue: ObservableObject {
     func start(at position: FeedPosition? = nil) {
         endSession()
         isRunning = true
-        isMemoryTight = false
+        updateMemory()
         direction = .forward
         startTicker()
         if !source.isUnordered,
@@ -471,8 +482,16 @@ final class PlaybackQueue: ObservableObject {
 
     private func memoryIsTight() {
         Logger.caching.warning("Memory warning: keeping fewer videos loaded")
-        isMemoryTight = true
+        memoryWarnedAt = now
+        updateMemory()
         update()
+    }
+
+    /// Other apps cause warnings too, so the limits end when it stays quiet. In two steps, so that the same shortage
+    /// does not come straight back.
+    private func updateMemory() {
+        let quiet = memoryWarnedAt.map { now - $0 } ?? .infinity
+        memory = quiet < configuration.memoryQuiet ? .tight : quiet < configuration.memoryQuiet * 2 ? .recovering : .normal
     }
 
     private func rebuildPlayers() {
@@ -503,6 +522,11 @@ final class PlaybackQueue: ObservableObject {
         // Without a network nobody is late. Only a video that stops on screen gives way to the offline message.
         if !network.isSatisfied { shiftDeadlines(by: gap + configuration.tick, exceptCurrent: true) }
         checkDeadlines()
+        if memory != .normal {
+            let before = memory
+            updateMemory()
+            if memory != before { update() }
+        }
         if let planHold, now >= planHold {
             self.planHold = nil
             update()

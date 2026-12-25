@@ -156,7 +156,7 @@ extension PlaybackQueue {
 
     /// Decides which videos hold a player now, and starts what is missing, the most urgent first.
     private func load() {
-        let lookahead = min(network.lookahead(maximum: configuration.lookahead), isMemoryTight ? 2 : .max)
+        let lookahead = min(network.lookahead(maximum: configuration.lookahead), memory == .tight ? 2 : .max)
         let trailing = configuration.trailing
         let isForward = direction == .forward
         // The side the user is moving to gets more. The other side never gets less than what a turn needs.
@@ -172,9 +172,9 @@ extension PlaybackQueue {
             if slot.player != nil || (slot.state == .resolving && !lookedUp.contains(slot.id)) { park(slot) }
         }
 
-        let extra = isMemoryTight ? 0 : network.extraOpened(maximum: configuration.extraResolved)
+        let extra = memory != .normal ? 0 : network.extraOpened(maximum: configuration.extraResolved)
         let opened = Set(upcoming.prefix(leading.load.count + extra).map(\.id))
-        let withData = isMemoryTight ? 0 : configuration.keepData
+        let withData = memory != .normal ? 0 : configuration.keepData
         for slot in behind.dropLast(withData) + ahead.dropFirst(withData) where !opened.contains(slot.id) { slot.releaseData() }
 
         if let current { startLoading(current) }
@@ -197,7 +197,7 @@ extension PlaybackQueue {
     private func window(_ slots: [QueueSlot], count: Int) -> (load: [QueueSlot], keep: [QueueSlot]) {
         let playable = slots.filter { !$0.isUnavailable }
         let healthy = playable.filter { !$0.isSlow }
-        let kept = healthy.prefix(isMemoryTight ? count : max(count, configuration.keep))
+        let kept = healthy.prefix(memory == .tight ? count : max(count, configuration.keep))
         // The ones that are loading go on. Free places go to the ones that have waited longest, so all get a turn.
         let places = min(configuration.slowPlayers, network.lookahead(maximum: configuration.slowPlayers))
         let slow = playable.prefix(configuration.lookahead + configuration.extraPlanned).filter(\.isSlow)

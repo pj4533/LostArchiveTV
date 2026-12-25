@@ -52,7 +52,8 @@ checks the tracks of every opened video, tries other copies of it, and otherwise
   video that is ready may move in front of a slow one, unless a finger is on the screen.
 - Players further away are released. Data of the nearest 5 on each side stays in memory, and 50 places on each side
   are remembered with their position.
-- After a memory warning only the nearest videos stay loaded.
+- After a memory warning only the nearest videos stay loaded. The usual number of players comes back after a quiet
+  minute, and the data of videos without a player after another one.
 
 `PlaybackQueue.Configuration` holds these numbers and all deadlines.
 

@@ -424,6 +424,23 @@ struct PlaybackQueueControlTests {
         queue.endSession()
     }
 
+    /// The home feed starts once per launch, so nothing else would end the limits.
+    @Test
+    func memoryWarning_limitsTheQueueOnlyForAWhile() async throws {
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.memoryQuiet = 1
+        let queue = makeQueue(countingSource(), Library(good: try await QueueTestClips.shared.clip(seconds: 30)), configuration)
+        queue.start()
+        await eventually("full") { queue.current != nil && queue.readyAhead(3) && queue.ahead.prefix(5).allSatisfy(\.holdsData) }
+        NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        #expect(queue.memory == .tight && queue.livePlayers == 3)
+        await always("small", for: 0.7) { queue.livePlayers == 3 }
+        await eventually("the players come back first", within: 1) { queue.memory == .recovering && queue.livePlayers == 4 }
+        #expect(!queue.ahead[3].holdsData)
+        await eventually("then everything") { queue.memory == .normal && queue.readyAhead(3) && queue.ahead.prefix(5).allSatisfy(\.holdsData) }
+        queue.endSession()
+    }
+
     @Test
     func emptyFeed_saysSo_andRecoversWhenVideosAppear() async throws {
         var items: [ArchiveIdentifier] = []
