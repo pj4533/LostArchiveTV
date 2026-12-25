@@ -8,6 +8,7 @@ struct ButtonPanel: View {
     @Binding var showSettings: Bool
     let identifier: String?
     let isFavorite: Bool
+    let canTrim: Bool
     let startTrimFlow: () -> Void
     
     var body: some View {
@@ -20,6 +21,7 @@ struct ButtonPanel: View {
                 showSettings = true 
             },
             trimAction: startTrimFlow,
+            canTrim: canTrim,
             identifier: identifier,
             isFavorite: isFavorite
         )

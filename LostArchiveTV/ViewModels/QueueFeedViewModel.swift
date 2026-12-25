@@ -93,6 +93,21 @@ class QueueFeedViewModel: BaseVideoViewModel {
         super.resetPlaybackRate()
     }
 
+    /// Where trimming starts. Read before the download, because the player can lose its video meanwhile.
+    struct TrimStart: Equatable {
+        let time: CMTime
+        let duration: CMTime
+    }
+
+    /// Pauses the current video for trimming. Nil, without a pause, when it has not loaded: the trim screen uses its
+    /// player and needs its length.
+    func beginTrimming() -> TrimStart? {
+        guard feedQueue.current?.isReady == true, let time = currentVideoTime, let duration = currentVideoDuration,
+              time.isNumeric, duration.isNumeric else { return nil }
+        feedQueue.setPlaying(false)
+        return TrimStart(time: time, duration: duration)
+    }
+
     func scenePhaseDidChange(_ phase: ScenePhase) {
         switch phase {
         case .inactive:

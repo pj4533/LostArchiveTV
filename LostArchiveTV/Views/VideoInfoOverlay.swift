@@ -23,6 +23,8 @@ struct VideoInfoOverlay: View {
     // Track the current step in the trim workflow
     @State private var trimStep: TrimWorkflowStep = .none
     
+    @State private var trimStart: QueueFeedViewModel.TrimStart?
+    
     enum TrimWorkflowStep {
         case none        // No trim action in progress
         case downloading // Downloading video for trimming
@@ -63,6 +65,7 @@ struct VideoInfoOverlay: View {
                 showSettings: $showSettings,
                 identifier: slot.identifier,
                 isFavorite: viewModel.isFavorite(slot),
+                canTrim: slot.isReady,
                 startTrimFlow: startTrimFlow
             )
             .padding(.trailing, showsSettings ? 0 : 8)
@@ -106,14 +109,13 @@ struct VideoInfoOverlay: View {
                 )
             } else if trimStep == .trimming,
                       let downloadedURL = downloadedVideoURL,
-                      let currentTime = viewModel.currentVideoTime,
-                      let duration = viewModel.currentVideoDuration {
+                      let trimStart {
                 // Trim view - now using our new coordinator approach with pause/resume
                 ZStack {
                     VideoTrimView(
                         videoURL: downloadedURL,
-                        currentTime: currentTime,
-                        duration: duration,
+                        currentTime: trimStart.time,
+                        duration: trimStart.duration,
                         playbackManager: viewModel.playbackManager
                     )
                 }
@@ -130,11 +132,10 @@ struct VideoInfoOverlay: View {
     private func startTrimFlow() {
         logger.debug("Trim button tap - starting download process")
         logger.debug("Current video URL: \(String(describing: viewModel.currentVideoURL))")
-        logger.debug("Current video time: \(String(describing: viewModel.currentVideoTime))")
-        logger.debug("Current video duration: \(String(describing: viewModel.currentVideoDuration))")
         
-        // In one step, so that nothing can come between the tap and the pause
-        viewModel.feedQueue.setPlaying(false)
+        guard let start = viewModel.beginTrimming() else { return }
+        logger.debug("Current video time: \(start.time.seconds), duration: \(start.duration.seconds)")
+        trimStart = start
         trimStep = .downloading
     }
 }

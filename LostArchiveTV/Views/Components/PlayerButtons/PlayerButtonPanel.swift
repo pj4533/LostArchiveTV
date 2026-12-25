@@ -5,7 +5,9 @@ struct PlayerButtonPanel<Provider: VideoControlProvider>: View {
     var showSettingsButton: Bool = true
     var settingsAction: (() -> Void)? = nil
     var backAction: (() -> Void)? = nil
+    /// Pauses the video itself, if it can be trimmed.
     var trimAction: (() -> Void)
+    let canTrim: Bool
     var identifier: String?
     /// For a page that shows another video than the provider's current one.
     var isFavorite: Bool?
@@ -74,13 +76,8 @@ struct PlayerButtonPanel<Provider: VideoControlProvider>: View {
                 
                 // Trim button
                 TrimButton(
-                    action: {
-                        Task {
-                            await provider.pausePlayback()
-                            trimAction()
-                        }
-                    },
-                    disabled: provider.currentIdentifier == nil
+                    action: trimAction,
+                    disabled: !canTrim
                 )
                 
                 // Download button with progress indicator

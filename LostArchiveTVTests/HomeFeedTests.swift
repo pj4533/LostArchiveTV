@@ -149,6 +149,24 @@ struct HomeFeedTests {
     }
 
     @Test
+    func trimming_startsOnlyWithALoadedVideo() async throws {
+        let model = try await makeModel(["v1": .never, "v2": .never, "v3": .never, "v4": .never, "v5": .never, "v6": .never])
+        let queue = model.feedQueue
+        await eventually("playing") { queue.current?.player?.timeControlStatus == .playing && queue.next != nil }
+        let start = try #require(model.beginTrimming())
+        #expect(abs(start.duration.seconds - 30) < 0.5 && start.time.isNumeric && !queue.isPlayingCurrent)
+        queue.advance()
+        #expect(queue.current?.isReady == false && model.beginTrimming() == nil)
+        #expect(queue.wantsPlayback, "it still starts by itself")
+        queue.endSession()
+    }
+
+    @Test
+    func thumbnails_canBeCounted_withoutADuration() {
+        #expect([Double.nan, .infinity, 0, 100, 1e300].map(VideoTrimViewModel.thumbnailCount) == [10, 10, 10, 20, 30])
+    }
+
+    @Test
     func trimming_pausesTheFeed_untilItEnds_whateverElseHappens() async throws {
         let model = try await makeModel()
         await eventually("playing") { model.feedQueue.isPlayingCurrent }
