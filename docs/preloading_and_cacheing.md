@@ -24,7 +24,8 @@ The rules it follows:
 | `PlayerItemObserver` | Watches one player item, and looks for its first picture |
 | `ServerRecord` | Which servers were faster lately |
 | `PlaybackQueue+Race`, `RivalLoad` | A second source for a load that is late |
-| `RowPreparer` | Looks up and opens the videos of the list rows on screen, before one is tapped |
+| `RowPreparer`, `AssetPrimer` | Look up and prime the videos of the list rows on screen, before one is tapped |
+| `VideoPicture` | The first picture of a video as a small JPEG, shown while it has no player |
 | `ConnectivityMonitor` | Network conditions as a stream, so tests can supply their own |
 | `QueueFeedViewModel` | Connects a queue to the app. Subclasses: `VideoPlayerViewModel`, `ListFeedViewModel` |
 | `QueuePagerView` | The pages and the swipe gesture |
@@ -37,6 +38,9 @@ A slot further away is **primed** instead: a player loads about 5 seconds of vid
 kept. The slot is `idle` again with `isPrimed` set. The next player on that asset starts at exactly the same place
 (`primedTime`) and is ready in a few tenths of a second without the server. Starting at another keyframe nearby, or with
 less than about 5 seconds, it has to wait for the server again.
+
+A primed slot also keeps the picture it will start with (`picture`), or the one where the user left it. Its page shows that
+instead of the small blurred still, so nobody sees whether a page has a player.
 
 - `waiting`: every source failed, and another round follows.
 - `unavailable`: proven unplayable, for example removed from the Archive. Home drops it. A list shows a message.
@@ -51,7 +55,8 @@ It also makes the seek go to a keyframe: a player that shows its pictures to nob
 then the picture comes late.
 
 It comes off again once there is a picture. With it the player counts two seconds less as loaded, and copying pictures
-costs processor time. It must not come off during a seek: that seek never calls back, and whoever waits for it hangs. So the
+costs processor time. Not while playback starts, though: the player would begin again, up to 0.3 seconds later
+(`playbackStarts()`). And it must not come off during a seek: that seek never calls back, and whoever waits for it hangs. So the
 queue seeks through the observer while a video loads, and calls `handOver()` before the trim screen takes the player.
 
 AVPlayer reports no error for a file whose picture it cannot decode: the clock runs over a black screen. When everything is
@@ -61,22 +66,46 @@ need special care.
 
 ## What is loaded
 
-- 3 videos in the direction of travel, 2 on expensive networks such as cellular, 1 in Low Data Mode. 2 on the other side.
-- On wifi, videos up to 12 places away in the direction of travel are primed (16 while the user flicks), and up to 8 on
-  the other side. A load takes 2 to 6 seconds and a quick swipe half a second, so quick flicks live on this stock.
-  Priming begins when the first video plays, and costs about 2 MB of data each.
-- A paused player goes on downloading for minutes. `preferredForwardBufferDuration` makes no difference for these files.
-  That is why videos further away do not keep one.
-- Five videos fill their first buffer at a time. Archive.org often gives each connection only 0.2 MB a second, so after
-  2 seconds a load makes room for another one, up to 12 together. On cellular it is two, or one while the video on screen is still
-  loading. In Low Data Mode it is one.
-- On cellular nothing is primed. The next video after the ones with players has its file opened, about 1 MB.
-- The rows of a list on screen are looked up and opened too, three at a time, except on metered networks.
+| | Wifi | Expensive, such as cellular | Low Data Mode |
+| --- | --- | --- | --- |
+| Loaded in the direction of travel | 3 | 2 | 1 |
+| Loaded on the other side | 2 | 2 | 2 |
+| Primed up to this place, direction of travel / other side | 12 (16 while flicking) / 8 | 4 / 4 | none |
+| Loads at a time | 5 | 2 | 1 |
+| Next and previous give their players up | never | 2 seconds after the last swipe or touch | once they are ready |
+| List rows primed | 8, 3 at a time | none | none |
+
+- A load takes 2 to 6 seconds and a quick swipe half a second, so quick flicks live on the primed stock. Priming begins when
+  the first video plays.
+- At launch the first video that is ready is shown, so all that are looked up take part.
+- Archive.org often gives each connection only 0.2 MB a second, so after 2 seconds a load makes room for another one. On
+  cellular it is only one while the video on screen is still loading.
 - After 6 seconds of loading a video is slow. Others load beyond it, and it goes on loading next to them. In Home, a
   video that is ready or primed may move in front of a slow one, unless a finger is on the screen.
-- Players further away are released. Data of the nearest 16 ahead and 12 behind stays in memory on wifi, and of
-  5 on other networks. On wifi videos beyond that keep theirs too, up to 40 MB together. 50 places on each side
-  are remembered with their position.
+- A list that is shorter than the stock comes round. A video that is in it twice is loaded once, and both places share the
+  asset. So it goes on where the user left it.
+- 50 places on each side are remembered with their position.
+
+### Who may keep a player
+
+A paused player goes on downloading, up to about 33 MB for each asset. `preferredForwardBufferDuration`,
+`forwardPlaybackEndTime` and `cancelLoading()` make no difference for these files. Only letting go of the player stops it.
+
+- There are never more than 10 players (`mostPlayers`), because each may take a decoder. Neighbours go first, and loads
+  further away wait.
+- A neighbour with more than 16 MB (`fullBytes`) rests: it gives its player up and is primed. On wifi, next and previous are
+  excepted. They hold little compared with everything else, and are the first a swipe needs.
+- Where data costs money, every neighbour rests once it is primed, and next and previous after the dwell. When a finger
+  touches the video they get their players back at once, so they are about ready when it lets go.
+
+### Memory
+
+- All videos of a queue may hold 190 MB together (`mostBytes`). What an asset holds is about what it has downloaded. The ones
+  with a player go first, then the nearest. One that is dropped keeps its place, details and position. A quarter
+  more is allowed before something is dropped, so that nothing is loaded and dropped in turns.
+- While a list plays, Home keeps one player and the data of the next and previous videos (`rest()`). It fills up again when
+  it is back on screen.
+- The app acts as after a memory warning when it uses more than 600 MB, or when less than 300 MB are left for it.
 - After a memory warning only the nearest videos stay loaded. The usual number of players comes back after a quiet
   minute, and the data of videos without a player after another one.
 - When the device runs out of decoders (`noResources`), only one video on each side keeps a player for half a minute, and
@@ -129,6 +158,8 @@ scripts/swipetest.py build
 scripts/swipetest.py run --feed home --plan "n*30 p*10" --mode pace --every 2
 ```
 
-The unit tests are in `PlaybackQueue*Tests`, `ClipTypeTests`, `ServerRaceTests`, `RecoveryTests`, `HomeFeedTests`, `ListFeedTests` and
+`--network cellular` and `--network low` make a Debug build believe that it is on such a network.
+
+The unit tests are in `PlaybackQueue*Tests`, `PrimingTests`, `ClipTypeTests`, `ServerRaceTests`, `RecoveryTests`, `HomeFeedTests`, `ListFeedTests` and
 `RowPreparerTests`. They use real
 players and a small local server that can be slow, silent or cut off.

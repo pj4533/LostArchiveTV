@@ -126,7 +126,8 @@ final class PlaybackQueue: ObservableObject {
         var rivalAfter = 3.0
         /// Data that losing loads may cost, besides a quarter of everything loaded.
         var rivalBytes: Int64 = 20_000_000
-        /// Forward buffer of videos that are not on screen.
+        /// Forward buffer of videos that are not on screen. A wish: the player downloads on regardless for these files. Only
+        /// letting go of the player stops it, see `fullBytes` and `dwellAfter`.
         var neighbourBuffer = 10.0
     }
 
