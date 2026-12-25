@@ -21,6 +21,7 @@ The rules it follows:
 | `VideoResolver` | From identifier to playable video: file choice, addresses, start position |
 | `SlotReadiness` | The one rule for "ready" |
 | `PlayerItemObserver` | Watches one player item |
+| `RowPreparer` | Looks up and opens the videos of the list rows on screen, before one is tapped |
 | `ConnectivityMonitor` | Network conditions as a stream, so tests can supply their own |
 | `QueueFeedViewModel` | Connects a queue to the app. Subclasses: `VideoPlayerViewModel`, `ListFeedViewModel` |
 | `QueuePagerView` | The pages and the swipe gesture |
@@ -33,12 +34,20 @@ The rules it follows:
 - `unavailable`: proven unplayable, for example removed from the Archive. Home drops it. A list shows a message.
 
 A slot is ready when its item can play, it is at its start position, at least 3 seconds are loaded (or AVPlayer says
-it will keep up), and the first pictures are decoded.
+it will keep up), and the first pictures are decoded. A player decodes only while it is part of a page, so the first
+pages exist under the loading screen, before any video is current.
+
+AVPlayer reports no error for a file whose picture it cannot decode: the clock runs over a black screen. The queue
+checks the tracks of every opened video, tries other copies of it, and otherwise calls it unavailable (`noPicture`).
 
 ## What is loaded
 
 - 3 videos in the direction of travel, 2 on expensive networks such as cellular, 1 in Low Data Mode. 2 on the other side.
-- Two neighbours fill their first buffer at a time, or one while the video on screen is still loading.
+- Three neighbours fill their first buffer at a time. On a metered network it is two, or one while the video on screen
+  is still loading.
+- Connecting and reading the index take most of the time. So the 2 videos after those (1 on cellular, none in Low Data
+  Mode) have their files opened without a player, which costs about 1 MB each.
+- The rows of a list on screen are looked up and opened too, three at a time, except on metered networks.
 - After 6 seconds of loading a video is slow. Others load beyond it, and it goes on loading next to them. In Home, a
   video that is ready may move in front of a slow one, unless a finger is on the screen.
 - Players further away are released. Data of the nearest 5 on each side stays in memory, and 50 places on each side
@@ -49,9 +58,11 @@ it will keep up), and the first pictures are decoded.
 
 ## Addresses and retries
 
-A video streams from the item's own server when the metadata names one. The permanent `archive.org/download/` address
-is the fallback, and the only one that is ever stored (favorites). When data stops coming, the queue looks the item up
-again, then tries the next source, then waits and starts another round. Position and place are kept.
+A video streams from the item's own server when the metadata names one. Next comes the server with a copy of the item
+(`alternate_locations`). The permanent `archive.org/download/` address is the last one for each file, because its
+redirects are slow, and the only one that is ever stored (favorites). A server that hangs is left for the other one at
+once. In other cases the queue first looks the item up again. When every source has failed, it waits and starts another
+round. Position and place are kept.
 
 The login cookie goes only to archive.org hosts over HTTPS, see `ArchiveAddress`.
 
@@ -84,5 +95,6 @@ scripts/swipetest.py build
 scripts/swipetest.py run --feed home --plan "n*30 p*10" --mode pace --every 2
 ```
 
-The unit tests are in `PlaybackQueue*Tests`, `RecoveryTests`, `HomeFeedTests` and `ListFeedTests`. They use real
+The unit tests are in `PlaybackQueue*Tests`, `RecoveryTests`, `HomeFeedTests`, `ListFeedTests` and
+`RowPreparerTests`. They use real
 players and a small local server that can be slow, silent or cut off.

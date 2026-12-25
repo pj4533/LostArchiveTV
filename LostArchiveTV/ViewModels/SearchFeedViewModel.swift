@@ -184,6 +184,14 @@ class SearchFeedViewModel: BaseFeedViewModel<SearchFeedItem> {
         await search()
     }
     
+    override func itemAppeared(_ item: SearchFeedItem) {
+        searchViewModel.rows.rowAppeared(item.searchResult.identifier)
+    }
+    
+    override func itemDisappeared(_ item: SearchFeedItem) {
+        searchViewModel.rows.rowDisappeared(item.searchResult.identifier)
+    }
+    
     override func selectItem(_ item: SearchFeedItem) {
         // Find the index of the selected item in the search results
         if let index = searchViewModel.searchResults.firstIndex(where: { $0.identifier.identifier == item.id }) {

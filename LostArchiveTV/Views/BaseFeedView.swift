@@ -70,6 +70,8 @@ struct BaseFeedView<Item: FeedItem, ViewModel: BaseFeedViewModel<Item>>: View {
                     .onTapGesture {
                         viewModel.selectItem(item)
                     }
+                    .onAppear { viewModel.itemAppeared(item) }
+                    .onDisappear { viewModel.itemDisappeared(item) }
                     .listRowBackground(Color.black)
             }
             

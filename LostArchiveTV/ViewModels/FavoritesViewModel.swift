@@ -23,7 +23,12 @@ class FavoritesViewModel: ListFeedViewModel {
             .dropFirst()
             // The publisher speaks before the list has changed
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.source.itemsDidChange() }
+            .sink { [weak self] _ in
+                // The same item can come back with another start position
+                self?.rows.clear()
+                self?.rows.refresh()
+                self?.source.itemsDidChange()
+            }
             .store(in: &feedSubscriptions)
     }
 

@@ -59,6 +59,18 @@ class FavoritesFeedViewModel: BaseFeedViewModel<FavoritesFeedItem> {
         Logger.metadata.debug("Loaded page \(self.currentPage-1) of favorites with \(newItems.count) items. Has more: \(self.hasMoreItems)")
     }
     
+    override func itemAppeared(_ item: FavoritesFeedItem) {
+        favoritesViewModel.rows.rowAppeared(Self.identifier(item))
+    }
+    
+    override func itemDisappeared(_ item: FavoritesFeedItem) {
+        favoritesViewModel.rows.rowDisappeared(Self.identifier(item))
+    }
+    
+    private static func identifier(_ item: FavoritesFeedItem) -> ArchiveIdentifier {
+        ArchiveIdentifier(identifier: item.cachedVideo.identifier, collection: item.cachedVideo.collection)
+    }
+    
     override func selectItem(_ item: FavoritesFeedItem) {
         // Find the index of the selected item in the favorites list
         if let index = favoritesManager.favorites.firstIndex(where: { $0.id == item.id }) {

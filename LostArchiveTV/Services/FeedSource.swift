@@ -166,6 +166,8 @@ final class ListFeedSource: FeedSource {
         onChange?()
     }
 
+    func index(of identifier: String) -> Int? { items().firstIndex { $0.identifier == identifier } }
+
     func position(at index: Int) -> FeedPosition? {
         let items = items()
         return items.indices.contains(index) ? FeedPosition(index: index, identifier: items[index].identifier) : nil

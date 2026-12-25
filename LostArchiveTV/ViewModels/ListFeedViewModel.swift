@@ -15,6 +15,8 @@ import SwiftUI
 @MainActor
 class ListFeedViewModel: QueueFeedViewModel {
     let source: ListFeedSource
+    /// Gives the video of a row a head start before it is tapped.
+    let rows: RowPreparer
 
     /// - Parameters:
     ///   - feedName: names the feed in log lines.
@@ -23,14 +25,24 @@ class ListFeedViewModel: QueueFeedViewModel {
          configuration: PlaybackQueue.Configuration = .init(), connectivity: AsyncStream<NetworkConditions>? = nil,
          resolve: @escaping PlaybackQueue.Resolver) {
         self.source = source
+        let rows = RowPreparer(lookUp: resolve)
+        self.rows = rows
         var configuration = configuration
         configuration.feedName = feedName
         super.init(favoritesManager: favoritesManager,
-                   queue: PlaybackQueue(source: source, configuration: configuration, connectivity: connectivity, resolve: resolve))
+                   queue: PlaybackQueue(source: source, configuration: configuration, connectivity: connectivity,
+                                        resolve: { try await rows.resolve($0) }))
+        rows.conditions = { [weak queue = feedQueue] in queue?.network ?? NetworkConditions(isSatisfied: false) }
+        rows.place = { [weak source] in source?.index(of: $0) }
+        feedQueue.$health
+            .filter { $0 == .offline }
+            .sink { [weak rows] _ in rows?.clear() }
+            .store(in: &feedSubscriptions)
     }
 
     func play(at index: Int) {
         guard let position = source.position(at: index) else { return }
+        rows.isSuspended = true
         feedQueue.setPaused(false, reason: .hidden)
         feedQueue.start(at: position)
     }
@@ -43,5 +55,12 @@ class ListFeedViewModel: QueueFeedViewModel {
         feedQueue.endSession()
         feedQueue.setPaused(false, reason: .trim)
         feedQueue.setPaused(false, reason: .hidden)
+        rows.isSuspended = false
+    }
+
+    override func scenePhaseDidChange(_ phase: ScenePhase) {
+        super.scenePhaseDidChange(phase)
+        // The system closes the connections of an app that it suspends
+        if phase == .background { rows.clear() } else if phase == .active { rows.refresh() }
     }
 }
