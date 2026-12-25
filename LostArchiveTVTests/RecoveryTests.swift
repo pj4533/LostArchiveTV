@@ -258,6 +258,21 @@ struct RecoveryTests {
         queue.endSession()
     }
 
+    /// Left within the tenth of a second that a video takes to start, it looked as if it had run out of data.
+    @Test
+    func videoThatWasJustStarting_goesOnAfterTheBackground_withTheSamePlayer() async throws {
+        let queue = makeQueue(countingSource(), Library(good: try await QueueTestClips.shared.clip(seconds: 30)))
+        queue.start()
+        await eventually("ready") { queue.isPlayingCurrent && queue.current?.lastReading != nil }
+        let slot = try #require(queue.current), player = slot.player
+        queue.setInBackground(true)
+        slot.stalledSince = queue.now
+        try await Task.sleep(for: .seconds(0.4))
+        queue.setInBackground(false)
+        #expect(queue.current === slot && slot.player === player && slot.isReady && queue.isPlayingCurrent)
+        queue.endSession()
+    }
+
     // MARK: - Interruptions
 
     private func interrupt(_ player: AVPlayer?) async throws {

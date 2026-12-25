@@ -582,6 +582,8 @@ final class PlaybackQueue: ObservableObject {
     ///   - time: leaves alone what began to load after this.
     private func reconnect(idleFor seconds: Double, startedBefore time: Double = .infinity) {
         for slot in allSlots where slot.isLoading || (slot === current && slot.stalledSince != nil) {
+            // A video that has just started waits for a moment too, with everything it needs
+            if !slot.isLoading, let reading = slot.lastReading, !reading.isDoubtful, SlotReadiness.isBuffered(reading) { continue }
             guard now - slot.lastProgress >= seconds, slot.loadStarted <= time else { continue }
             park(slot)
             slot.releaseData()
