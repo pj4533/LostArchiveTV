@@ -38,8 +38,15 @@ extension VideoTrimViewModel {
     private func startPlaying() {
         isPlaying = true
         shouldShowPlayButton = false
-        player.play()
+        if player.rate == 0 { player.play() }
         startPlayheadUpdateTimer()
+    }
+    
+    /// The video has controls of the system as well, which start and stop the player themselves.
+    func followPlayer() {
+        let isRunning = player.rate > 0
+        guard isRunning != isPlaying else { return }
+        if isRunning { startPlaying() } else { pause() }
     }
     
     func pause() {

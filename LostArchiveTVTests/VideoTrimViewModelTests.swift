@@ -153,6 +153,19 @@ struct VideoTrimViewModelTests {
         trim.prepareForDismissal()
     }
     
+    /// The controls of the system on the video used to leave the trim screen thinking that it still played.
+    @Test
+    func controlsOnTheVideo_areFollowed() async throws {
+        let trim = VideoTrimViewModel(assetURL: try await download(), currentPlaybackTime: time(2), duration: time(20))
+        await trim.prepareForTrimming()
+        trim.togglePlayback()
+        trim.player.pause()
+        #expect(await eventually(timeout: .seconds(3)) { !trim.isPlaying && trim.shouldShowPlayButton && trim.playheadUpdateTimer == nil })
+        trim.player.play()
+        #expect(await eventually(timeout: .seconds(3)) { trim.isPlaying && trim.playheadUpdateTimer != nil })
+        trim.prepareForDismissal()
+    }
+    
     // MARK: - #141
     
     @Test

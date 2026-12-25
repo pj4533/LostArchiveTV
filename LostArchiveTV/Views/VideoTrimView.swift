@@ -136,8 +136,7 @@ struct VideoTrimView: View {
                                 .foregroundColor(.white)
                         }
                         .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                         .padding(.horizontal)
                         .padding(.bottom, 4)
                         

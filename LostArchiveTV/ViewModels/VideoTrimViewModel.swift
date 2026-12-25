@@ -146,6 +146,10 @@ class VideoTrimViewModel: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.pause() }
             .store(in: &subscriptions)
+        player.publisher(for: \.rate)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.followPlayer() }
+            .store(in: &subscriptions)
         generateThumbnails(from: asset)
     }
     
