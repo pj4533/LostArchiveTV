@@ -55,6 +55,8 @@ struct VideoResolver: Sendable {
     let archiveService: ArchiveService
     var servers = ServerRecord.shared
     var startsAtBeginning: @Sendable () -> Bool = { PlaybackPreferences.shared.alwaysStartAtBeginning }
+    /// Which of the possible places a video starts from, see `StartPositionPolicy`.
+    var startShare: @Sendable (_ identifier: String) -> Double = { _ in .random(in: 0..<1) }
 
     /// Picks one video of an item. Items with several videos avoid the ones already in the feed.
     func resolve(_ descriptor: FeedDescriptor) async throws -> ResolvedVideo {
@@ -62,7 +64,8 @@ struct VideoResolver: Sendable {
         let metadata = try await archiveService.fetchMetadata(for: identifier.identifier, refresh: descriptor.isRetry)
         let files = await archiveService.findPlayableFiles(in: metadata)
         guard let file = await choose(from: files, for: descriptor) else { throw PlaybackFailure.noPlayableFile }
-        let start = StartPositionPolicy.startPosition(duration: file.duration, startsAtBeginning: startsAtBeginning())
+        let start = StartPositionPolicy.startPosition(duration: file.duration, startsAtBeginning: startsAtBeginning(),
+                                                      share: startShare(identifier.identifier))
         return try Self.resolved(identifier: identifier, metadata: metadata, file: file, totalFiles: files.count,
                                  startPosition: start, servers: servers)
     }

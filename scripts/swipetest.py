@@ -5,6 +5,7 @@
   scripts/swipetest.py launch                    install + launch only
   scripts/swipetest.py run [options]             install, launch, swipe, log, screenshot, report
   scripts/swipetest.py report OUTDIR             re-parse an earlier run (writes metrics.json)
+  scripts/swipetest.py gate OLD NEW              compare runs of two builds (gate F). Each side is one run or several with commas
 
 run options:
   --feed home|search|favorites|similar   feed to drive (default home); search and similar need keys in the Dev scheme.
@@ -22,6 +23,11 @@ run options:
                                  favorites get these items (default: a small known-good set).
                                  For favorites, id/file.mp4 uses that exact file, so id/none.mp4 is a 404
   --keep                         do not uninstall first (default is a clean install every run)
+  --fixed                        play a fixed list of generated videos from a server on this Mac, with set delays and speeds, in
+                                 the same order every time (see scripts/fixedfeed.py). Needs a Debug build, no internet and no
+                                 keys. Only for home. Unless told otherwise it rests 25 s and then flicks 240 times, both ways, one
+                                 swipe every 0.6 s
+  --app PATH                     test this LATV.app instead of the one in .build, to compare two builds
   --network cellular|low         make the app believe it is on cellular or in Low Data Mode (Debug builds only)
   --video                        record the screen to run.mp4, to look at the page animation
 
@@ -39,12 +45,20 @@ What the report means (every figure is split into next and prev):
   peak_mem_mb          the most memory the app used, read at every landing
   primed               videos primed, their size in MB and the time it took
   picture_ms           finger up until the new video moves, for all landings and for ready ones only
+  moving_ms            the landing itself until the playhead moves
+  stalls_15s           videos that stood still again within 15 s after they began to move, and for how long
+  by_kind              the landings by kind of file and by the way it reaches the player
+  every_s              the real time between two swipes, at the median
   start_picture_ms     from the first landing (the end of the loading screen, or the tap on a list entry) until it moves
   launch_to_picture_s  the same from the start of the app, for home
   left_waiting         landings the user left before the video moved, with the time waited
   ready_s              landing until the video on that side was ready or primed. A neighbour that has loaded enough gives
                        its player up and counts as primed, until a finger touches the video
   failed               videos the app gave up on, with the reason: check each one on archive.org
+
+Gate F: run old and new build in turn with --fixed, at least 200 landings each, then `gate`. The new one passes when its median
+picture_ms is at most 10% and its 95th percentile at most 20% higher, and at most 2% more of its landings were left before the video
+moved. Those count with the time that the user waited. Runs with another list, another pace or a missing half are refused.
 
 Needs Xcode, and axe 2.x (brew install cameroncooke/axe/axe; 1.2.1 cannot drive Xcode 27). Set AXE to
 use a particular axe binary. The simulator is a booted iPhone if there
@@ -60,6 +74,8 @@ Parsing relies on the `EVT ...` lines written by LostArchiveTV/Services/SwipeMet
 import argparse, glob, json, math, os, re, signal, statistics, subprocess, sys, tempfile, time, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime
+
+import fixedfeed
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUNDLE_SUBSYSTEM = "com.saygoodnight.LostArchiveTV"
@@ -104,7 +120,7 @@ def build(udid):
     print("build ok")
 
 
-def launch(udid, fresh=False, defaults=(), network=None):
+def launch(udid, fresh=False, defaults=(), network=None, fixed=None):
     bundle = sh("/usr/libexec/PlistBuddy", "-c", "Print CFBundleIdentifier", f"{APP}/Info.plist").strip()
     subprocess.run(["xcrun", "simctl", "boot", udid], capture_output=True)
     sh("xcrun", "simctl", "bootstatus", udid, "-b")
@@ -116,14 +132,16 @@ def launch(udid, fresh=False, defaults=(), network=None):
     for key, kind, value in defaults:
         sh("xcrun", "simctl", "spawn", udid, "defaults", "write", bundle, key, kind, value)
     env, passed = dict(os.environ), []
-    for path in glob.glob(f"{ROOT}/LostArchiveTV.xcodeproj/xcuserdata/*/xcschemes/LostArchiveTV-Dev.xcscheme"):
+    schemes = [] if fixed else glob.glob(f"{ROOT}/LostArchiveTV.xcodeproj/xcuserdata/*/xcschemes/LostArchiveTV-Dev.xcscheme")
+    for path in schemes:
         for var in ET.parse(path).iter("EnvironmentVariable"):
             if var.get("key") in KEYS and var.get("value") and var.get("isEnabled") == "YES":
                 env["SIMCTL_CHILD_" + var.get("key")] = var.get("value")
                 passed.append(var.get("key"))
     if network:
         env["SIMCTL_CHILD_SIMULATED_NETWORK"] = network
-    r = subprocess.run(["xcrun", "simctl", "launch", "--terminate-running-process", udid, bundle], env=env, capture_output=True)
+    r = subprocess.run(["xcrun", "simctl", "launch", "--terminate-running-process", udid, bundle,
+                        *(["-FixedFeed", fixed] if fixed else [])], env=env, capture_output=True)
     if r.returncode:
         sys.exit("launch failed")  # stderr withheld: the environment holds secrets
     print("launched, keys passed:", ", ".join(passed) or "none")
@@ -224,6 +242,15 @@ def swipes_at_once(e):
     return e["value"] == "true" or e.get("primed") == "true"
 
 
+def start_fixed():
+    """Starts the server of the fixed list. It makes the videos first when they are not there."""
+    server = subprocess.Popen([sys.executable, f"{ROOT}/scripts/fixedfeed.py", "serve"], stdout=subprocess.PIPE, text=True)
+    address = server.stdout.readline().strip()
+    if not address.startswith("http://127.0.0.1:"):
+        sys.exit("the server of the fixed list did not start")
+    return server, address
+
+
 def is_ready(events, direction):
     return next((swipes_at_once(e) for e in reversed(events) if e["evt"] == "ready" and e["dir"] == direction), False)
 
@@ -233,7 +260,19 @@ def run(args):
     out = args.out or tempfile.mkdtemp(prefix="swipetest-")
     os.makedirs(out, exist_ok=True)
     ids = args.ids or (GOOD_IDS if args.feed == "favorites" else None)
-    launch(udid, not args.keep, (seed_defaults(args.feed, ids) if ids else []) + [("ShowBufferIndicators", "-bool", "YES")], args.network)
+    server, address = start_fixed() if args.fixed else (None, None)
+    try:
+        launch(udid, not args.keep, (seed_defaults(args.feed, ids) if ids else []) + [("ShowBufferIndicators", "-bool", "YES")],
+               args.network, address)
+        drive(args, udid, out)
+    finally:
+        if server:
+            server.terminate()
+            server.wait(10)
+    report(out)
+
+
+def drive(args, udid, out):
     launched = time.time()
     drv = Driver(udid, out, args.feed)
     try:
@@ -244,7 +283,8 @@ def run(args):
             open_feed(drv, args)
         if args.video:
             drv.record()
-        drv.note("begin " + json.dumps({"feed": args.feed, "mode": args.mode, "plan": args.plan,
+        drv.note("begin " + json.dumps({"feed": args.feed, "mode": args.mode, "plan": args.plan, "every": args.every, "app": APP,
+                                         "fixed": fixedfeed.VERSION if args.fixed else None, "load": round(os.getloadavg()[0], 1),
                                          "launched": launched}))
         time.sleep(args.rest)
         steps = [s for tok in args.plan.split() for s in [tok[0]] * int((tok.split("*") + ["1"])[1])]
@@ -278,9 +318,9 @@ def run(args):
         drv.wait(lambda ev: is_ready(ev, "next"), args.max_wait)  # does the feed recover afterwards?
         time.sleep(1)
         drv.shot("end")
+        drv.note(f"load {os.getloadavg()[0]:.1f}")
     finally:
         drv.stop()
-    report(out)
 
 
 def open_feed(drv, args):
@@ -322,9 +362,14 @@ def parse_events(path):
     return out
 
 
+def share(ordered, part):
+    """The value that this part of the landings does not exceed."""
+    return ordered[math.ceil(part * len(ordered)) - 1]
+
+
 def stats(values):
     v = sorted(values)
-    return {"n": len(v), "median": round(statistics.median(v), 2), "p90": v[math.ceil(0.9 * len(v)) - 1], "max": v[-1]} if v else {"n": 0}
+    return {"n": len(v), "median": round(statistics.median(v), 2), "p90": share(v, 0.9), "p95": share(v, 0.95), "max": v[-1]} if v else {"n": 0}
 
 
 def same(e, land):
@@ -333,11 +378,13 @@ def same(e, land):
 
 
 def report(out):
-    events, begin, sent = parse_events(f"{out}/app.log"), 0, []
+    events, begin, sent, load = parse_events(f"{out}/app.log"), 0, [], None
     for line in open(f"{out}/driver.log"):
         t = datetime.strptime(line[:26], "%Y-%m-%d %H:%M:%S.%f").timestamp()
         if " begin " in line:
             begin, meta, sent = t, json.loads(line.split(" begin ", 1)[1]), []
+        elif " load " in line:
+            load = float(line.split()[-1])
         elif " swipe " in line:
             sent.append(line.split()[-1])
     end = events[-1]["t"] if events else begin
@@ -370,6 +417,9 @@ def report(out):
         else:
             blocked[drag["dir"]] += 1
 
+    # Logged when the user has left, which is after the next landing
+    watched = {e.get("landing"): e for e in events if e["evt"] == "watched"}
+
     rows = []
     for i, land in enumerate(landings):
         stop_n = landings[i + 1]["n"] if i + 1 < len(landings) else len(events)
@@ -394,8 +444,16 @@ def report(out):
         # ready=true for a different video than the one in the player slot
         bad = sum(e["evt"] == "ready" and e["value"] == "true" and e["id"] != e.get("player") for e in window)
         ready = land["ready"] == "true" if "ready" in land else True  # without a queue, only ready videos are reached
+        after = watched.get(land.get("landing"), {}) if "landing" in land else {}
+        number = lambda key: int(after[key]) if after.get(key, "-") != "-" else None
+        known = lambda key: next((e[key] for e in (after, land) if e.get(key, "-") != "-"), None)
+        playing = next((e for e in window if e["evt"] == "playing" and same(e, land)), {})
         rows.append({"n": i, "dir": drag["dir"] if drag else "-", "id": land["id"], "ready": ready,
                      "state": land.get("state", "ready" if ready else "unready"), "age_ms": land.get("age_ms"), "host": land.get("host"),
+                     # Known better at the end: the file can have changed
+                     "kind": known("kind"), "method": known("method"),
+                     "prepared": land.get("prepared") == "true" if "prepared" in land else None,
+                     "moving_ms": number("moving_ms") or (int(playing["ms"]) if "ms" in playing else None), "stalls": number("stalls"), "stalled_ms": number("stalled_ms"),
                      "slow": any(e["evt"] == "slot_slow" and e["id"] == land["id"] and e["t"] <= stop for e in events),
                      "retried": any(e["evt"] == "slot_retry" and e["id"] == land["id"] and e["t"] <= stop for e in events),
                      "picture_ms": round((moving - since) * 1000) if moving else None,
@@ -408,6 +466,16 @@ def report(out):
     # a stall is a landing whose next video took over STALL seconds, or never came while on screen that long
     stalls = [r for r in rows if (r["next_ready_s"] or 0) > STALL or (r["next_ready_s"] is None and r["on_screen_s"] > STALL)]
     during = [e for e in events if e["t"] >= begin]
+    gaps = [b["t"] - a["t"] for a, b in zip(drags, drags[1:])]
+    stood = [r for r in rows if r["stalls"]]
+
+    def group(g):
+        return {"landings": len(g), "prepared": sum(bool(r["prepared"]) for r in g), "never_moved": sum(r["picture_ms"] is None for r in g),
+                "picture_ms": stats([r["picture_ms"] for r in g if r["picture_ms"] is not None]), "stalls": sum(r["stalls"] or 0 for r in g)}
+    groups = {}
+    for r in rows:
+        if r["dir"] != "-":
+            groups.setdefault(f"{r['kind']} {r['method']}", []).append(r)
     summary = {
         **meta, "swipes_sent": {d: sent.count(d) for d in ("next", "prev")},
         "lost": {d: sent.count(d) - sum(e["dir"] == d for e in drags) for d in ("next", "prev")},
@@ -424,6 +492,10 @@ def report(out):
                    "ms": stats([int(e["ms"]) for e in events if e["evt"] == "slot_primed"])},
         "picture_ms": split(lambda g: stats([r["picture_ms"] for r in g if r["picture_ms"] is not None])),
         "picture_ms_when_ready": split(lambda g: stats([r["picture_ms"] for r in g if r["ready"] and r["picture_ms"] is not None])),
+        "moving_ms": split(lambda g: stats([r["moving_ms"] for r in g if r["moving_ms"] is not None])),
+        "stalls_15s": {"videos": len(stood), "stalls": sum(r["stalls"] for r in stood), "seconds": round(sum(r["stalled_ms"] or 0 for r in stood) / 1000, 1)},
+        "by_kind": {k: group(g) for k, g in sorted(groups.items())},
+        "every_s": round(statistics.median(gaps), 2) if gaps else None, "load_at_end": load,
         "start_picture_ms": rows[0]["picture_ms"] if rows else None,
         "launch_to_picture_s": round(landings[0]["t"] + rows[0]["picture_ms"] / 1000 - meta["launched"], 2)
         if meta["feed"] == "home" and rows and rows[0]["picture_ms"] and "launched" in meta else None,
@@ -446,29 +518,79 @@ def report(out):
     print(json.dumps(summary, indent=1))
 
 
+# ---------- gate ----------
+FIXED_PLAN = "n*20 p*10 " * 8
+LEAST, MEDIAN, P95, MISSED = 200, 1.10, 1.20, 0.02
+
+
+def gate_side(folders):
+    """The landings of one build, from one run or several."""
+    values, about, never = [], set(), 0
+    for folder in folders.split(","):
+        run = json.load(open(f"{folder}/metrics.json"))
+        s = run["summary"]
+        about.add((s.get("fixed"), s["plan"], s["mode"], s.get("every")))
+        lost = sum(s["lost"].values()) + sum(s["blocked"].values())
+        if lost > 0.05 * sum(s["swipes_sent"].values()):
+            sys.exit(f"gate: {folder} lost {lost} swipes, run it again")
+        rows = [r for r in run["rows"] if r["dir"] != "-"]
+        never += sum(r["picture_ms"] is None for r in rows)
+        values += [round(r["on_screen_s"] * 1000) if r["picture_ms"] is None else r["picture_ms"] for r in rows]
+    if len(about) > 1 or not next(iter(about))[0]:
+        sys.exit(f"gate: only runs with --fixed that were made in the same way can be compared: {folders}")
+    if len(values) < LEAST:
+        sys.exit(f"gate: {folders} has {len(values)} landings, and {LEAST} are needed")
+    v = sorted(values)
+    return {"landings": len(v), "never_moved": never, "median": share(v, 0.5), "p95": share(v, 0.95)}, about
+
+
+def gate(old, new):
+    (a, how), (b, how_new) = gate_side(old), gate_side(new)
+    if how != how_new:
+        sys.exit("gate: the two sides were made in different ways")
+    passed = (b["median"] <= a["median"] * MEDIAN and b["p95"] <= a["p95"] * P95
+              and b["never_moved"] / b["landings"] <= a["never_moved"] / a["landings"] + MISSED)
+    print(json.dumps({"old": a, "new": b, "passed": passed}, indent=1))
+    sys.exit(0 if passed else 1)
+
+
 def main():
+    global APP
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=["build", "launch", "run", "report"])
+    p.add_argument("command", choices=["build", "launch", "run", "report", "gate"])
     p.add_argument("dir", nargs="?")
+    p.add_argument("other", nargs="?")
     p.add_argument("--feed", choices=["home", "search", "favorites", "similar"], default="home")
-    p.add_argument("--plan", default="n*30 p*5 n*3")
-    p.add_argument("--mode", choices=["wait", "pace", "flick"], default="wait")
+    p.add_argument("--plan")
+    p.add_argument("--mode", choices=["wait", "pace", "flick"])
     p.add_argument("--every", type=float)
     p.add_argument("--max-wait", type=float, default=60)
-    p.add_argument("--rest", type=float, default=0)
+    p.add_argument("--rest", type=float)
     p.add_argument("--out")
     p.add_argument("--query", default="train")
     p.add_argument("--ids")
     p.add_argument("--network", choices=["cellular", "low"])
     p.add_argument("--keep", action="store_true")
+    p.add_argument("--fixed", action="store_true")
+    p.add_argument("--app")
     p.add_argument("--video", action="store_true")
     args = p.parse_args()
+    if args.fixed and (args.feed != "home" or args.ids):
+        p.error("--fixed is a home feed of its own")
+    if args.fixed and args.every is None and args.mode in (None, "flick"):
+        args.every = 0.36  # about 0.6 s from swipe to swipe, with the swipe itself
+    args.plan = args.plan or (FIXED_PLAN if args.fixed else "n*30 p*5 n*3")
+    args.mode = args.mode or ("flick" if args.fixed else "wait")
+    args.rest = args.rest if args.rest is not None else 25 if args.fixed else 0
+    APP = os.path.abspath(args.app) if args.app else APP
     if args.command == "build":
         build(pick_sim())
     elif args.command == "launch":
         launch(pick_sim(), not args.keep)
     elif args.command == "report":
         report(args.dir)
+    elif args.command == "gate":
+        gate(args.dir, args.other) if args.dir and args.other else p.error("gate needs the runs of the old and of the new build")
     else:
         run(args)
 

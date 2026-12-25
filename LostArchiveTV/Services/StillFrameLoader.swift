@@ -44,7 +44,7 @@ final class StillFrameLoader {
     }
 
     nonisolated private static func load(_ url: URL) async -> UIImage? {
-        guard let (data, response) = try? await session.data(from: url),
+        guard let (data, response) = try? await session.data(from: ArchiveAddress.loadable(url)),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return await UIImage(data: data)?.byPreparingForDisplay()
     }

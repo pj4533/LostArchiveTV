@@ -69,7 +69,17 @@ enum ArchiveAddress {
         return ["Cookie": cookie]
     }
 
+    /// Where to ask for an address: there. In a test of the swiping it is a server on this Mac, see `FixedFeed`.
+    static func loadable(_ url: URL) -> URL {
+        #if DEBUG
+        return FixedFeed.active?.local(url) ?? url
+        #else
+        return url
+        #endif
+    }
+
     static func asset(url: URL) -> AVURLAsset {
+        let url = loadable(url)
         let environment = EnvironmentService.shared
         let headers = headers(for: url, cookie: environment.hasArchiveCookie ? environment.archiveCookie : nil)
         return AVURLAsset(url: url, options: headers.isEmpty ? [:] : ["AVURLAssetHTTPHeaderFieldsKey": headers])

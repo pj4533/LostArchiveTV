@@ -47,6 +47,8 @@ scripts/swipetest.py build
 scripts/swipetest.py run --feed home --plan "n*30 p*10" --mode pace --every 2
 ```
 
+To compare two builds, use `run --fixed` and `gate`: generated videos from a server on the Mac, the same in every run. See `docs/preloading_and_cacheing.md`.
+
 `--feed` also takes `search`, `similar` and `favorites`. Set `SIM_UDID` to choose the simulator.
 
 ### TestFlight
@@ -92,7 +94,8 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - **RowPreparer**: Prepares the videos of list rows before one is tapped
 - **VideoPlaybackManager**: Playback controls and clock for the player on screen
 - **PreloadingIndicatorManager**: Colours the screen edge from the queue on screen
-- **SwipeMetrics**: `EVT` log lines about swipes and loading, read by `scripts/swipetest.py`
+- **SwipeMetrics**: `EVT` log lines about swipes and loading, read by `scripts/swipetest.py`. **LandingWatch** counts the stalls after a landing
+- **FixedFeed**: Debug builds only. Plays the fixed list of `scripts/fixedfeed.py`
 
 ### Data and Search
 - **ArchiveService**: Metadata from archive.org, and the choice of random videos

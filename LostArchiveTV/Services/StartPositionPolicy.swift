@@ -14,10 +14,11 @@ enum StartPositionPolicy {
 
     /// - Parameter duration: length from the metadata. Without one the video starts at 0, since a guess
     ///   could land past the end.
-    static func startPosition(duration: Double?, startsAtBeginning: Bool) -> Double {
+    /// - Parameter share: 0 for the first possible place, up to 1 for the last.
+    static func startPosition(duration: Double?, startsAtBeginning: Bool, share: Double = .random(in: 0..<1)) -> Double {
         guard !startsAtBeginning, let duration, duration.isFinite else { return 0 }
         let latest = latestStart(duration: duration)
-        return latest > 10 ? Double.random(in: 0..<latest) : 0
+        return latest > 10 ? latest * share : 0
     }
 
     /// Metadata lengths can be wrong. Once the player knows the real length, a start at the very end becomes 0.

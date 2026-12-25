@@ -84,3 +84,6 @@ Secrets.xcconfig
 # Generated API keys (see SecretsTemplate.swift)
 LostArchiveTV/Secrets.swift
 *.p8
+
+# Python
+__pycache__/

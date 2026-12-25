@@ -35,10 +35,18 @@ class VideoPlayerViewModel: QueueFeedViewModel {
 
     private static func makeQueue() -> PlaybackQueue {
         let archiveService = ArchiveService()
-        let resolver = VideoResolver(archiveService: archiveService)
+        #if DEBUG
+        if let fixed = FixedFeed.active {
+            return makeQueue(fixed.source(), VideoResolver(archiveService: archiveService, startShare: { FixedFeed.startShare($0) }))
+        }
+        #endif
+        return makeQueue(RandomFeedSource(archiveService: archiveService), VideoResolver(archiveService: archiveService))
+    }
+
+    private static func makeQueue(_ source: RandomFeedSource, _ resolver: VideoResolver) -> PlaybackQueue {
         var configuration = PlaybackQueue.Configuration()
         configuration.feedName = "VideoPlayerViewModel"
-        return PlaybackQueue(source: RandomFeedSource(archiveService: archiveService), configuration: configuration,
+        return PlaybackQueue(source: source, configuration: configuration,
                              resolve: { try await resolver.resolve($0) })
     }
 

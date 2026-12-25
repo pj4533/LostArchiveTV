@@ -187,7 +187,7 @@ The login cookie goes only to archive.org hosts over HTTPS, see `ArchiveAddress`
 
 ## Checking it
 
-`SwipeMetrics` logs lines that start with `EVT` in the `metrics` category: `landed`, `playing`, `ready`, `slot_slow`,
+`SwipeMetrics` logs lines that start with `EVT` in the `metrics` category: `landed`, `playing`, `watched`, `ready`, `slot_slow`,
 `slot_retry`, `slot_failed`, `slot_slimmed`, `slot_nudged`, `queue_rest`, `rows_rest`, `rival_start`, `rival_end` and
 others. `scripts/swipetest.py` drives the app in the simulator and summarises them:
 
@@ -195,6 +195,27 @@ others. `scripts/swipetest.py` drives the app in the simulator and summarises th
 scripts/swipetest.py build
 scripts/swipetest.py run --feed home --plan "n*30 p*10" --mode pace --every 2
 ```
+
+A landing is two lines with the same `landing` number. `landed` says what the user found: `kind` and `method` (the kind of file, and
+how its bytes reach the player), and `prepared`, which is true for a video that was ready or primed. `watched` comes when the user has
+left, or 15 seconds after the video began to move: `moving_ms`, and how often and how long it stood still again (`stalls`,
+`stalled_ms`, see `LandingWatch`). A pause is no stall.
+
+### Comparing two builds (gate F)
+
+Random videos from live servers cannot show whether a build has become slower. With `--fixed` a Debug build plays a fixed list of
+generated videos in a fixed order, from a server on the Mac with set delays and speeds (`FixedFeed`, `scripts/fixedfeed.py`):
+
+```bash
+scripts/swipetest.py run --fixed --app OLD/LATV.app --out old1     # in turn with the new one, twice each
+scripts/swipetest.py run --fixed --app NEW/LATV.app --out new1
+scripts/swipetest.py gate old1,old2 new1,new2
+```
+
+One run is 240 swipes both ways, one every 0.6 seconds, and takes about four minutes. The new build passes when its median time from
+the finger to the moving video is at most 10% and the 95th percentile at most 20% above the old one's, and
+when at most 2% more videos did not move before the next swipe. Do nothing else on the Mac
+meanwhile.
 
 `--network cellular` and `--network low` make a Debug build believe that it is on such a network.
 

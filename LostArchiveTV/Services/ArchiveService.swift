@@ -59,7 +59,7 @@ actor ArchiveService {
         let start = CFAbsoluteTimeGetCurrent()
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await Self.session.data(from: url)
+            (data, response) = try await Self.session.data(from: ArchiveAddress.loadable(url))
         } catch let urlError as URLError {
             Logger.network.error("Metadata request failed: \(urlError.localizedDescription)")
             switch urlError.code {
