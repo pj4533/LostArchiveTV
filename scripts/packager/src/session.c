@@ -76,6 +76,7 @@ packager_description packager_describe(const packager_session *s) {
         .height = s->picture.output->height,
         .pictures_per_second = s->rate.num > 0 && s->rate.den > 0 ? av_q2d(s->rate) : 0,
         .sound_tracks = s->sound_tracks,
+        .lacks_sound = s->sound.index < 0 && s->lacks_sound,
         .copies_sound = s->sound.index >= 0 && !s->converts_sound,
         .seconds = s->seconds,
         .has_exact_end = s->has_exact_end,

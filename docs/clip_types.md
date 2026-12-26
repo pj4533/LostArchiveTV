@@ -65,6 +65,12 @@ For the playback methods that are being built. Most have no test of their own ye
 | `prores.mov` | ProRes LT (`apcs`) with PCM sound |
 | `mkv-h264.mkv` | Matroska with H.264 and AAC |
 | `ts-hevc-latm.m2ts` | Transport stream with HEVC and AAC in LATM |
+| `ts-late-aac.m2ts` | Transport stream whose AAC begins after 20 s. Until then its list of tracks says only that there is some |
+| `ts-late-ac3.m2ts` | The same with AC-3 after 35 s |
+| `ts-late-mp2.m2ts` | The same with MP2 after 35 s, called "private data" as on Blu-ray discs |
+| `mkv-late-eac3.mkv` | Matroska whose E-AC-3 begins after 20 s. The header of its fragments needs a packet of the sound |
+| `mkv-late-ac3.mkv` | The same with AC-3 after 35 s |
+| `ts-no-sound.m2ts` | Transport stream that announces AAC and has none |
 | `mpeg2-ps.mpg` | Interlaced MPEG-2 and MP2 in a program stream |
 | `dvd-image.iso` | ISO 9660 disc image with `VIDEO_TS/VTS_01_1.VOB` (MPEG-2, MP2) |
 | `avi-xvid.avi` | AVI with Xvid and MP3 |

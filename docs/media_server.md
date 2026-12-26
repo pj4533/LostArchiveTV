@@ -13,7 +13,7 @@ them over from a web server inside the app, on 127.0.0.1. The code is in `LostAr
 | `ServedMedia`, `MediaAnswer` | What a film answers for a file name: a type, a length if known, and bytes that may come later |
 | `MediaServer`, `MediaPort`, `MediaConnection` | The server. A port for each film, a secret in each address |
 | `FragmentPlaylist` | The list of all fragments, with an end |
-| `PieceLedger` | Which pieces are complete, and which are awaited |
+| `PieceLedger` | Which pieces are complete, and which are awaited. A piece that is gone from memory counts until a player asks for it again (`dropped`) |
 | `StoredFilm` | A film that makes its pieces from the store |
 | `StoredFilmPlayback` | Assets, readiness and new items for a `StoredFilm` |
 

@@ -29,6 +29,9 @@ struct IndexedFilm: Sendable {
     /// Ranges with less than this between them are read as one.
     private static let smallGap: Int64 = 65_536
     private static let mostReads = 4
+    /// Everything is held in memory before it goes out. More than this only a damaged index asks for: at 100 Mbit/s, 2 s are 25 MB.
+    static let mostFragment: Int64 = 32 << 20
+    static let mostSample: Int64 = 16 << 20
 
     /// Throws `MP4Error` for a film that cannot be played this way. That says nothing about other ways.
     ///
@@ -50,14 +53,14 @@ struct IndexedFilm: Sendable {
         var cut = try Self.track(pictureTrack, picture)
         let first = cut.firstKeyframe
         guard let place = try await picture.places(of: first..<first + 1).first else { throw MP4Error.damaged("no pictures") }
-        guard place.place >= 0, place.size > 0, place.place <= index.fileBytes - place.size else { throw MP4Error.cut("the first picture") }
         cut.offset = try await picture.samples(first..<first + 1).first?.offset ?? 0
         if pictureEntry.isIncomplete {
-            pictureEntry = try pictureEntry.completed(from: try await content.exactly(place.place..<place.place + place.size))
+            pictureEntry = try pictureEntry.completed(from: try await content.exactly(try Self.range(of: place, index, "the first picture")))
+        } else {
+            _ = try Self.range(of: place, index, "the first picture")
         }
         if let entry = soundEntry, entry.isIncomplete, let place = try await soundReader?.places(of: 0..<1).first {
-            guard place.place >= 0, place.size > 0, place.place <= index.fileBytes - place.size else { throw MP4Error.cut("the first sound") }
-            soundEntry = try entry.completed(from: try await content.exactly(place.place..<place.place + place.size))
+            soundEntry = try entry.completed(from: try await content.exactly(try Self.range(of: place, index, "the first sound")))
         }
         var plan = try FragmentPlan(picture: cut, sound: try soundTrack.flatMap { track in try soundReader.map { try Self.track(track, $0) } },
                                     bytes: Double(index.fileBytes - Int64(index.place.count)), limits: limits)
@@ -104,27 +107,31 @@ struct IndexedFilm: Sendable {
         return (picture, try heard(.sound))
     }
 
+    /// Where one sample lies, when it is in the file and small enough to be read on its own.
+    private static func range(of sample: MP4SampleReader.Place, _ index: MP4Index, _ name: String) throws -> Range<Int64> {
+        guard sample.place >= 0, sample.size > 0, sample.place <= index.fileBytes - sample.size else { throw MP4Error.cut(name) }
+        guard sample.size <= mostSample else { throw MP4Error.tooLarge("\(name) with \(sample.size) bytes") }
+        return sample.place..<sample.place + sample.size
+    }
+
     private static func track(_ track: MP4Track, _ reader: MP4SampleReader) throws -> FragmentPlan.Track {
         guard case .single(let delay, let start, let length) = track.edits else { throw MP4Error.unsupported("a film with several edits") }
         return FragmentPlan.Track(timescale: track.timescale, times: reader.times, keyframes: reader.keyframes, delay: delay, start: start, length: length)
     }
 
-    /// The plan without what an upload that broke off does not have. Only a place or two are looked at when the film is complete.
+    /// The plan without what an upload that broke off does not have. When the last piece is there, the film is complete.
     private static func existing(_ plan: FragmentPlan, _ index: MP4Index, _ picture: MP4SampleReader, _ sound: MP4SampleReader?) async throws -> FragmentPlan {
-        var isWhole = true
-        for reader in [picture, sound].compactMap({ $0 }) where reader.track.chunks.count > 0 {
-            let last = try await reader.chunks.places(reader.track.chunks.count - 1..<reader.track.chunks.count).first ?? 0
-            if last >= index.fileBytes { isWhole = false }
-        }
-        guard !isWhole else { return plan }
+        // The last sample of each track up to the end of the piece, also when the piece itself has none of that track: a piece can only
+        // exist when the ones before it do
         func exists(_ piece: FragmentPlan.Piece) async throws -> Bool {
-            for (reader, samples) in [(picture, piece.pictures), (sound, piece.sound)] where !samples.isEmpty {
+            for (reader, samples) in [(picture, piece.pictures), (sound, piece.sound)] where samples.upperBound > 0 {
                 guard let place = try await reader?.places(of: samples.upperBound - 1..<samples.upperBound).first else { continue }
                 if place.place < 0 || place.place > index.fileBytes - place.size { return false }
             }
             return true
         }
-        var low = 0, high = plan.pieces.count
+        guard let last = plan.pieces.last, try await !exists(last) else { return plan }
+        var low = 0, high = plan.pieces.count - 1
         while low < high {
             let middle = (low + high) / 2
             if try await exists(plan.pieces[middle]) { low = middle + 1 } else { high = middle }
@@ -135,7 +142,7 @@ struct IndexedFilm: Sendable {
     }
 
     private static func silence(for entry: SampleEntry?, _ reader: MP4SampleReader?, _ index: MP4Index, _ content: any ByteRangeReader) async throws -> Silence? {
-        guard let entry, let first = try await reader?.samples(0..<2), let sample = first.first, index.holds(sample), sample.size > 0,
+        guard let entry, let first = try await reader?.samples(0..<2), let sample = first.first, index.holds(sample), sample.size > 0, sample.size <= mostSample,
               let duration = first.map(\.duration).filter({ $0 > 0 }).min() else { return nil }
         // Only MP3 needs to see it, and there it has been read already
         let packet = entry.format == ".mp3" ? try await content.exactly(sample.place..<sample.place + Int64(sample.size)) : Data(count: sample.size)
@@ -160,7 +167,7 @@ struct IndexedFilm: Sendable {
             var end = start + Int64((piece.length * Double(track.timescale)).rounded())
             if !track.isPicture, let times = sound?.times {
                 let next = piece.sound.isEmpty ? end : times.time(of: piece.sound.upperBound)
-                (held, end) = filled(held, from: start, to: end, next: next, second: track.timescale)
+                (held, end) = try filled(held, from: start, to: end, next: next, second: track.timescale)
             } else if !piece.pictures.isEmpty {
                 end = picture.times.time(of: piece.pictures.upperBound)
             } else if let still = held.first {
@@ -169,6 +176,8 @@ struct IndexedFilm: Sendable {
             }
             runs.append(FragmentWriter.Run(track: track, samples: held, end: end))
         }
+        let bytes = runs.reduce(Int64(0)) { $0 + $1.samples.reduce(0) { $0 + Int64($1.size) } }
+        guard bytes <= Self.mostFragment else { throw MP4Error.tooLarge("a fragment of \(bytes) bytes") }
         var data = try FragmentWriter.head(piece: number, runs: runs)
         try await append(runs.flatMap(\.samples), to: &data)
         return data
@@ -178,21 +187,23 @@ struct IndexedFilm: Sendable {
     ///
     /// - Parameter next: when the last packet ends, or the next one begins.
     /// - Returns: also when the last packet ends now.
-    private func filled(_ packets: [MP4Sample], from start: Int64, to end: Int64, next: Int64, second: Int64) -> ([MP4Sample], Int64) {
+    private func filled(_ packets: [MP4Sample], from start: Int64, to end: Int64, next: Int64, second: Int64) throws -> ([MP4Sample], Int64) {
         guard let silence else { return (packets, next) }
         let moment = second / 5
-        func quiet(_ from: Int64, _ to: Int64) -> [MP4Sample] {
+        func quiet(_ from: Int64, _ to: Int64) throws -> [MP4Sample] {
             guard to - from > moment || packets.isEmpty else { return [] }
-            return (0..<max(1, (to - from) / silence.duration)).map {
+            let count = max(1, (to - from) / silence.duration)
+            guard count <= Self.mostFragment / Int64(silence.packet.count + 100) else { throw MP4Error.tooLarge("\(count) packets of silence") }
+            return (0..<count).map {
                 MP4Sample(number: -1, time: from + $0 * silence.duration, duration: silence.duration, offset: 0, place: Self.nowhere,
                           size: silence.packet.count, isKey: true, description: 1)
             }
         }
-        guard let first = packets.first else { return (quiet(start, end), end) }
+        guard let first = packets.first else { return (try quiet(start, end), end) }
         // A pause in the sound is written as one long packet. The fragments after it have silence, so it may not reach into them.
         let ends = next > end + moment ? end : next
-        let after = quiet(ends, end)
-        return (quiet(start, first.time) + packets + after, after.isEmpty ? ends : end)
+        let after = try quiet(ends, end)
+        return (try quiet(start, first.time) + packets + after, after.isEmpty ? ends : end)
     }
 
     /// The place of silence, which is not in the file.
@@ -214,6 +225,7 @@ struct IndexedFilm: Sendable {
                 reads.append(Read(range: sample.place..<end))
             }
         }
+        guard reads.reduce(0, { $0 + Int64($1.range.count) }) <= 2 * Self.mostFragment else { throw MP4Error.tooLarge("a scattered fragment") }
         reads = try await load(reads)
         data.reserveCapacity(data.count + samples.reduce(0) { $0 + $1.size })
         let starts = reads.map(\.range.lowerBound)
@@ -258,7 +270,7 @@ struct IndexedFilm: Sendable {
         guard let track = tracks.first, let place = try await picture.places(of: shown..<shown + 1).first else {
             throw MP4Error.damaged("no picture at \(piece.start)")
         }
-        let sample = try await content.exactly(place.place..<place.place + place.size)
+        let sample = try await content.exactly(try Self.range(of: place, index, "the picture at \(piece.start)"))
         return try await FirstPicture.decode(sample, entry: track.entry.box, header: track.header, seconds: piece.start)
     }
 }

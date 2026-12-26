@@ -41,6 +41,7 @@ actor ArchiveThrottle {
         let host: String
         var priority: StorePriority
         let order: Int
+        let isPatient: Bool
         let continuation: CheckedContinuation<Void, Error>
     }
 
@@ -84,13 +85,18 @@ actor ArchiveThrottle {
 
     // MARK: - Connections
 
+    /// The host asked for a pause, and the caller did not want to wait for its end.
+    struct Paused: Error {}
+
     /// Waits until a request to this host may start. Every call that returns needs one `leave`.
-    func enter(_ id: UUID, host: String, priority: StorePriority) async throws {
+    /// - Parameter isPatient: false throws `Paused` instead of waiting for the end of a pause.
+    func enter(_ id: UUID, host: String, priority: StorePriority, isPatient: Bool = true) async throws {
         try await withTaskCancellationHandler {
             try Task.checkCancellation()
             try await withCheckedThrowingContinuation { continuation in
                 orders += 1
-                waiting.append(Ticket(id: id, host: host, priority: priority, order: orders, continuation: continuation))
+                waiting.append(Ticket(id: id, host: host, priority: priority, order: orders, isPatient: isPatient,
+                                      continuation: continuation))
                 admit()
             }
         } onCancel: {
@@ -122,6 +128,10 @@ actor ArchiveThrottle {
     }
 
     private func admit() {
+        for ticket in waiting where !ticket.isPatient && pause(ticket.host) > now() {
+            waiting.removeAll { $0.id == ticket.id }
+            ticket.continuation.resume(throwing: Paused())
+        }
         for ticket in waiting.sorted(by: { ($1.priority, $0.order) < ($0.priority, $1.order) }) {
             guard pause(ticket.host) <= now(), hasPlace(ticket.host, ticket.priority) else { continue }
             open[ticket.host, default: 0] += 1

@@ -51,6 +51,7 @@ static packager_result look_at_end(packager_session *s, double *end) {
                                            is_picture ? &s->picture : &s->sound);
                 if (!isnan(time)) *end = fmax(isnan(*end) ? time : *end, time + (is_picture ? s->frame : 0));
             }
+            else late_note(s, s->packet);
             av_packet_unref(s->packet);
         }
         if (size - back <= 0 || back > (8 << 20)) break;
@@ -274,6 +275,10 @@ static packager_result go(packager_session *s, double time, double tolerance, bo
     return PACKAGER_OK;
 }
 
+packager_result places_go_near(packager_session *s, double time) {
+    return go(s, time, FFMIN(0.02, s->frame / 2), true);
+}
+
 packager_result places_go(packager_session *s, int piece) {
     double time = s->places.starts[piece].time;
     packager_result result = go(s, time, places_tolerance(s, piece), false);
@@ -354,9 +359,10 @@ packager_result places_find(packager_session *s) {
     if (result != PACKAGER_OK) return result;
     if (!(s->seconds > 0)) s->seconds = piece;
     s->seconds = fmin(s->seconds, MOST_SECONDS);
+    if ((result = late_find(s)) != PACKAGER_OK) return result;
 
     double wanted = av_clipd(isfinite(s->options.start) ? s->options.start : 0, 0, s->seconds * 0.98);
-    result = go(s, wanted, FFMIN(0.02, s->frame / 2), true);
+    result = places_go_near(s, wanted);
     // A place without keyframes behind it, for example at the end of a damaged film
     if (result == PACKAGER_BROKEN && wanted > 0) result = go(s, 0, 0.02, true);
     if (result != PACKAGER_OK) return result;

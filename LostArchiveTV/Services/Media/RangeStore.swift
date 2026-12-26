@@ -81,6 +81,7 @@ actor RangeStore {
         guard range.lowerBound >= 0 else { throw RangeStoreError.outside(size: file.size ?? 0) }
         guard !range.isEmpty else { return Data() }
         let film = try await film(for: file)
+        defer { film.users -= 1 }
         try Task.checkCancellation()
         let reader = Reader(range: range, size: file.size, priority: priority, generation: film.generation)
         film.readers[reader.id] = reader
@@ -94,9 +95,11 @@ actor RangeStore {
 
     /// The size of the whole film, from the first answer of a server or from an earlier launch.
     func size(of file: StoreFile, priority: StorePriority = .stock) async throws -> Int64 {
-        if let size = try await film(for: file).size { return size }
+        let film = try await film(for: file)
+        defer { film.users -= 1 }
+        if let size = film.size { return size }
         _ = try await bytes(0..<1, of: file, priority: priority)
-        guard let size = films[file.key]?.size else { throw RangeStoreError.outside(size: 0) }
+        guard let size = film.size else { throw RangeStoreError.outside(size: 0) }
         return size
     }
 
@@ -147,7 +150,7 @@ actor RangeStore {
 
     /// Nobody needs the film for now. Its blocks on disk stay. Does nothing while somebody reads.
     func close(_ file: StoreFile) {
-        guard let film = films[file.key], film.readers.isEmpty, film.loads.isEmpty else { return }
+        guard let film = films[file.key], film.isIdle else { return }
         memory.removeAll(of: film.key)
         films[film.key] = nil
     }
@@ -170,6 +173,9 @@ actor RangeStore {
         var lastByteAt: Double?
         var lastStatus: [URL: Int] = [:]
         var lastUse = 0
+        /// Calls that hold this object. They count from before their first wait, when they are not among the readers yet:
+        /// a film that was forgotten in between would leave them with an object that nobody can cancel or finish.
+        var users = 0
         /// Asks the disk what is there.
         var opening: Task<Void, Never>?
 
@@ -178,6 +184,8 @@ actor RangeStore {
             self.file = file
             size = file.size
         }
+
+        var isIdle: Bool { users == 0 && readers.isEmpty && loads.isEmpty && opening == nil }
 
         func length(of block: Int) -> Int64 {
             let start = Int64(block) * RangeStore.blockBytes
@@ -215,10 +223,12 @@ actor RangeStore {
         }
     }
 
+    /// The caller is one of its `users` afterwards, and has to take itself off again.
     private func film(for file: StoreFile) async throws -> Film {
         uses += 1
         if let film = films[file.key] {
             film.lastUse = uses
+            film.users += 1
             await film.opening?.value
             let isOtherVersion = film.file.version.map { $0 != file.version ?? $0 } ?? false
             film.file = file
@@ -226,7 +236,10 @@ actor RangeStore {
                 await replace(film, size: file.size)
             } else if let size = file.size, let known = film.size, size != known {
                 // Either the film was replaced since, or this reader has old metadata
-                if film.denied.contains(size) { throw RangeStoreError.changed(size: known) }
+                if film.denied.contains(size) {
+                    film.users -= 1
+                    throw RangeStoreError.changed(size: known)
+                }
                 await replace(film, size: size)
             } else if film.size == nil {
                 film.size = file.size
@@ -235,6 +248,7 @@ actor RangeStore {
         }
         let film = Film(file)
         film.lastUse = uses
+        film.users = 1
         films[file.key] = film
         forgetOldFilms()
         film.opening = Task {
@@ -262,7 +276,7 @@ actor RangeStore {
     /// Only small records are left of these, but a long evening has thousands of films.
     private func forgetOldFilms() {
         guard films.count > 300 else { return }
-        let idle = films.values.filter { $0.readers.isEmpty && $0.loads.isEmpty && $0.opening == nil }
+        let idle = films.values.filter(\.isIdle)
         for film in idle.sorted(by: { $0.lastUse < $1.lastUse }).prefix(100) {
             memory.removeAll(of: film.key)
             films[film.key] = nil

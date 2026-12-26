@@ -120,7 +120,9 @@ actor IndexedSession: StoredFilm {
     // MARK: - Preparing without a player
 
     func build(from seconds: Double) async throws {
-        _ = try await film()
+        let film = try await film(), stretch = ledger.stretch(from: seconds)
+        // What was dropped from memory is not there for the player that comes
+        if let first = ledger.piece(at: seconds) { forget(first..<min(first + stretch.pieces, film.plan.pieces.count)) }
         while !ledger.stretch(from: seconds).isEnough {
             guard let first = ledger.piece(at: seconds) else { return }
             let piece = first + ledger.stretch(from: seconds).pieces
@@ -143,8 +145,10 @@ actor IndexedSession: StoredFilm {
         if name == FragmentPlaylist.name { return .playlist(FragmentPlaylist.text(seconds: film.plan.seconds)) }
         if name == FragmentPlaylist.headerName { return MediaAnswer(film.header, type: MediaAnswer.fragmentType) }
         guard let piece = FragmentPlaylist.piece(named: name), film.plan.pieces.indices.contains(piece) else { return nil }
-        ledger.ask(piece)
         lastAsked = piece
+        // The player has not got it either, or it would not ask. What follows is probably gone as well
+        if made[piece] == nil { forget(piece..<(film.plan.pieces.indices.first { $0 > piece && !isNear($0, film) } ?? film.plan.pieces.count)) }
+        ledger.ask(piece)
         // After a jump, loading for the old place would only be in the way
         for (number, job) in jobs where job.waiting.isEmpty && !isNear(number, film) { stop(number) }
         // The length is known only when the rows of the index are there
@@ -160,6 +164,14 @@ actor IndexedSession: StoredFilm {
     private func isNear(_ piece: Int, _ film: IndexedFilm) -> Bool {
         guard let lastAsked else { return true }
         return piece >= lastAsked && film.plan.pieces[piece].start <= film.plan.pieces[lastAsked].start + aheadSeconds
+    }
+
+    /// Fragments that are not in memory do not count as made.
+    private func forget(_ pieces: Range<Int>) {
+        for piece in pieces where made[piece] == nil {
+            built.remove(piece)
+            ledger.dropped(piece)
+        }
     }
 
     /// Makes a fragment, or waits for the one who makes it already. Everybody waits together, and when all have given up, it ends.

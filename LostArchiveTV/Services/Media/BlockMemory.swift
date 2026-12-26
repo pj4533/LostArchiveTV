@@ -43,7 +43,8 @@ struct BlockMemory {
         shrink(beside)
     }
 
-    private mutating func shrink(_ beside: Int) {
+    /// Makes room for unfinished blocks that have grown.
+    mutating func shrink(_ beside: Int) {
         while bytes + beside > limit, let oldest = oldest() { remove(oldest.index, of: oldest.key) }
     }
 

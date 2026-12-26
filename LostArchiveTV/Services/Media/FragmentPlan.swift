@@ -27,6 +27,9 @@ struct FragmentPlan: Equatable, Sendable {
         var lead = 1.0
         /// Sound that goes on after the picture for longer than this gets fragments of its own.
         var tail = 4.0
+        /// A damaged index can promise years of film, or millions of fragments. The longest real films last about a day.
+        var longestFilm = 48.0 * 3600
+        var mostPieces = 100_000
     }
 
     /// Everything about a track that decides where to cut.
@@ -80,6 +83,9 @@ struct FragmentPlan: Equatable, Sendable {
         let filmEnd = Double(picture.times.time(of: end) + picture.offset + pictureShift) / scale
         let rate = bytes / max(1, filmEnd)
         let wanted = min(max(limits.bytes / max(1, rate), limits.seconds.lowerBound), limits.seconds.upperBound)
+        guard filmEnd <= limits.longestFilm, filmEnd / wanted < Double(limits.mostPieces) else {
+            throw MP4Error.tooLarge("a film of \(Int(filmEnd / 3600)) hours")
+        }
         var cuts = [first], starts = [0.0]
         func cut(at sample: Int) {
             let time = shown(sample)
@@ -90,7 +96,14 @@ struct FragmentPlan: Equatable, Sendable {
         if let keyframes = picture.keyframes {
             for keyframe in keyframes where keyframe > first && keyframe < end { cut(at: keyframe) }
         } else {
-            for sample in first + 1..<max(first + 1, end) { cut(at: sample) }
+            // From cut to cut. A damaged index can count billions of samples
+            var sample = first
+            while true {
+                let next = (starts[starts.count - 1] + wanted - 0.001) * scale
+                sample = max(sample + 1, picture.times.firstSample(from: Int64(next.rounded(.up)) - picture.offset - pictureShift))
+                guard sample < end else { break }
+                cut(at: sample)
+            }
         }
         // A last fragment of two pictures is not worth a request
         if cuts.count > 2, filmEnd - starts[starts.count - 1] < wanted / 2 {
@@ -119,6 +132,7 @@ struct FragmentPlan: Equatable, Sendable {
         let firstPacket = packet(from: -0.2)
         var packets = [firstPacket] + starts.dropFirst().dropLast().map { max(firstPacket, packet(from: $0)) }
         let last = Double(sound.times.time(of: soundEnd) + soundShift) / soundScale
+        guard last <= limits.longestFilm else { throw MP4Error.tooLarge("\(Int(last / 3600)) hours of sound") }
         if last > filmEnd + limits.tail {
             // The picture stands still, or ends, and the sound goes on
             packets.append(packet(from: filmEnd))

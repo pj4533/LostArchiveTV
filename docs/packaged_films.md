@@ -23,6 +23,12 @@ the library (`PackagerLibrary.isIncluded` is false) `PackagedFilm` does not exis
 
 A film whose only sound cannot be used is refused. It never plays silently.
 
+**Sound that begins late.** A transport stream only announces its sound at the beginning, sometimes as "private data", and what it
+is like stands in its packets. Matroska says what it is like, but the header of the fragments still needs a packet for AC-3. When
+there is none in the first seconds, `late.c` looks at the end, the middle and up to four other places of the film. Finds it packets
+that nobody can make sense of, the film is refused. Finds it none, the film plays, `Description.lacksSound` is true, and
+the log says `sound_missing`. The part before the sound is filled with silence.
+
 ## How AVPlayer wants its pieces
 
 Measured on macOS 27.2 and in the simulator. Each of these cost a wrong picture or many seconds.
