@@ -6,7 +6,9 @@
 #if canImport(Packager)
 import AVFoundation
 import Foundation
+import os
 import Testing
+import VideoToolbox
 @testable import LATV
 
 /// Damaged films all the way through the packager, as Apple's decoders see and hear them.
@@ -41,6 +43,19 @@ struct PackagedDamageTests {
         let decoded = try await DecodedFile(clip.file(of: Array(0..<film.pieces)))
         #expect(decoded.pictures.count == 60)
         #expect(decoded.loudness > -40, "\(decoded.loudness) dB")
+    }
+
+    /// The film is opened in the background, and again when the app is back.
+    @Test func filmWithoutAnIndex_opensOnceThereIsADecoder() async throws {
+        let unindexed = try await DamagedFilmTests.Unindexed(), isRefused = OSAllocatedUnfairLock(initialState: true)
+        let clip = try await PackagedClip("", type: "", content: unindexed.data, unindexed: .init(known: [unindexed.settings]) {
+            isRefused.withLock { $0 } ? .failure(.init(status: kVTInvalidSessionErr)) : UnindexedFilm.Means.decoder(for: $0)
+        })
+        await #expect(throws: UnindexedFilm.NoDecoder.self) { try await clip.film.open() }
+        isRefused.withLock { $0 = false }
+        try await clip.film.open()
+        #expect(await clip.film.description?.picture == "h264")
+        await clip.film.close()
     }
 
     /// Pictures and nothing else: they come at the speed that they state themselves, and a jump lands on a keyframe.

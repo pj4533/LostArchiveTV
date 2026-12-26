@@ -17,8 +17,8 @@ struct DamagedFilm {
     /// For pictures and sound.
     let content: any ByteRangeReader
     let size: Int64
-    /// What films without an index can be like.
-    var known = UnindexedFilm.Settings.periscope
+    /// What films without an index can be like, and who decodes them.
+    var unindexed = UnindexedFilm.Means()
 
     /// The film as an intact file. Nil when the file is not damaged in one of these ways, which costs one small read.
     ///
@@ -76,7 +76,7 @@ struct DamagedFilm {
         }
         let missing = max(0, end - place)
         let index = missing > 0 ? try await MP4Index.open(source, fileBytes: size, indexAt: place, missingAtStart: missing) : promised
-        return try await IndexWriter(index: index, usable: Int64(damaged)..<place, content: content).restored(missing > 0 ? .onlyTheEnd : .startOverwritten)
+        return try await IndexWriter(index: index, usable: min(Int64(damaged), place)..<place, content: content).restored(missing > 0 ? .onlyTheEnd : .startOverwritten)
     }
 
     /// How far a text goes with which the file begins. Pictures and sound contain other bytes very soon.
@@ -107,6 +107,6 @@ struct DamagedFilm {
         }
         try Task.checkCancellation()
         guard let media else { return nil }
-        return try await UnindexedFilm(source: source, content: content, size: size, known: known).restored(media.body)
+        return try await UnindexedFilm(source: source, content: content, size: size, means: unindexed).restored(media.body)
     }
 }

@@ -37,7 +37,8 @@ place of the lengths, which are equally long, and the packager reads that as pla
 
 What the index alone knew is how to decode the pictures. Films of one maker share it, so `UnindexedFilm+Known` holds the three
 descriptions of the `PeriscopeFilm` uploads. One is taken only when 100 pictures decode with it without an error. A wrong one failed by
-picture 24. A film of another maker needs its own description, taken from an intact film of the same series.
+picture 24. When the system gives no decoder, as in the background, `open()` throws `UnindexedFilm.NoDecoder`: nothing is known against the
+film then, and the next call tries again. A film of another maker needs its own description, taken from an intact film of the same series.
 
 **These films are silent.** In the known ones all sound lies behind all pictures, and the upload stopped before it. `hasLostSound` and
 `PlaybackRoute.isSilent` say so. The length is an estimate from counting pictures in eight places, up to a third too long. The film ends

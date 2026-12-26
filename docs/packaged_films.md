@@ -17,6 +17,7 @@ the library (`PackagerLibrary.isIncluded` is false) `PackagedFilm` does not exis
 | --- | --- |
 | `PackagerError.notThisWay` | It was read properly, but the pictures or the sound must be converted, or no reader knows it |
 | `PackagerError.broken` | A known container whose contents make no sense, for example MP4 without its index |
+| `UnindexedFilm.NoDecoder` | The system gives no decoder now, for example in the background. Nothing is known against the film |
 | `PackagerError.noMemory` | Nothing is known against the film |
 | `RangeStoreError` | The bytes cannot be had. Nothing is known against the film |
 | `CancellationError` | The task was cancelled, or the film was closed |
