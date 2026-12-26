@@ -11,6 +11,15 @@ struct ConverterTurnTests {
         private let lines = OSAllocatedUnfairLock(initialState: [String]())
         func write(_ line: String) { lines.withLock { $0.append(line) } }
         var all: [String] { lines.withLock { $0 } }
+
+        /// Waits for a line, however busy the machine is.
+        func wait(for line: String) async throws {
+            let end = ContinuousClock.now + .seconds(20)
+            while !all.contains(line) {
+                try #require(ContinuousClock.now < end, "Never: \(line). \(all)")
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
     }
 
     private func film(_ name: String, _ priority: StorePriority, _ turns: ConverterTurn, _ diary: Diary) async -> ConverterTurn.Film {
@@ -34,7 +43,7 @@ struct ConverterTurnTests {
         let turns = ConverterTurn(), diary = Diary()
         let one = await film("one", .neighbour, turns, diary), two = await film("two", .neighbour, turns, diary)
         let first = Task { try await turns.run(one, work("one", .milliseconds(200), diary)) }
-        try await Task.sleep(for: .milliseconds(50))
+        try await diary.wait(for: "one begins")
         try await turns.run(two, work("two", .milliseconds(10), diary))
         try await first.value
 
@@ -44,8 +53,8 @@ struct ConverterTurnTests {
     @Test func filmOnScreen_doesNotWait_andTheOtherOneGoesOnLater() async throws {
         let turns = ConverterTurn(), diary = Diary()
         let beside = await film("beside", .neighbour, turns, diary), screen = await film("screen", .current, turns, diary)
-        let first = Task { try await turns.run(beside, work("beside", .milliseconds(400), diary)) }
-        try await Task.sleep(for: .milliseconds(100))
+        let first = Task { try await turns.run(beside, work("beside", .seconds(1), diary)) }
+        try await diary.wait(for: "beside begins")
         try await turns.run(screen, work("screen", .milliseconds(10), diary))
         try await first.value
 
@@ -56,8 +65,8 @@ struct ConverterTurnTests {
     @Test func filmThatComesOnScreen_goesFirst() async throws {
         let turns = ConverterTurn(), diary = Diary()
         let one = await film("one", .neighbour, turns, diary), two = await film("two", .neighbour, turns, diary)
-        let first = Task { try await turns.run(one, work("one", .milliseconds(400), diary)) }
-        try await Task.sleep(for: .milliseconds(50))
+        let first = Task { try await turns.run(one, work("one", .seconds(1), diary)) }
+        try await diary.wait(for: "one begins")
         let second = Task { try await turns.run(two, work("two", .milliseconds(10), diary)) }
         try await Task.sleep(for: .milliseconds(50))
         await turns.setPriority(.current, of: two)
@@ -72,7 +81,7 @@ struct ConverterTurnTests {
         let turns = ConverterTurn(patience: .milliseconds(200)), diary = Diary()
         let slow = await film("slow", .neighbour, turns, diary), quick = await film("quick", .neighbour, turns, diary)
         let first = Task { try await turns.run(slow, work("slow", .milliseconds(700), diary)) }
-        try await Task.sleep(for: .milliseconds(50))
+        try await diary.wait(for: "slow begins")
         let others = Task {
             while !Task.isCancelled { try await turns.run(quick, work("quick", .milliseconds(20), diary)) }
         }
@@ -88,7 +97,7 @@ struct ConverterTurnTests {
         let turns = ConverterTurn(), diary = Diary()
         let one = await film("one", .neighbour, turns, diary), two = await film("two", .neighbour, turns, diary)
         let first = Task { try await turns.run(one, work("one", .seconds(30), diary)) }
-        try await Task.sleep(for: .milliseconds(50))
+        try await diary.wait(for: "one begins")
         let second = Task { try await turns.run(two, work("two", .seconds(30), diary)) }
         try await Task.sleep(for: .milliseconds(50))
         second.cancel()
@@ -103,15 +112,28 @@ struct ConverterTurnTests {
     @Test func nobodyConverts_whileTheAppIsAway() async throws {
         let center = NotificationCenter(), turns = ConverterTurn(center: center), diary = Diary()
         let one = await film("one", .current, turns, diary)
-        try await Task.sleep(for: .milliseconds(100))
-        let first = Task { try await turns.run(one, work("one", .milliseconds(300), diary)) }
-        try await Task.sleep(for: .milliseconds(50))
+        let first = Task { try await turns.run(one, work("one", .seconds(1), diary)) }
+        try await diary.wait(for: "one begins")
         center.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
-        try await Task.sleep(for: .milliseconds(500))
+        try await diary.wait(for: "one rests")
+        try await Task.sleep(for: .milliseconds(300))
         #expect(diary.all == ["one begins", "one stops", "one rests"])
 
         center.post(name: UIApplication.willEnterForegroundNotification, object: nil)
         try await first.value
         #expect(diary.all.suffix(2) == ["one begins", "one ends"])
+    }
+
+    /// Each time both notes come at once, also before anybody could have listened.
+    @Test func appThatComesBackAtOnce_goesOnConverting() async throws {
+        for _ in 0..<200 {
+            let center = NotificationCenter(), turns = ConverterTurn(center: center), diary = Diary()
+            center.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+            center.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+            let one = await film("one", .current, turns, diary)
+            let task = Task { try await turns.run(one, work("one", .milliseconds(1), diary)) }
+            try await diary.wait(for: "one ends")
+            try await task.value
+        }
     }
 }

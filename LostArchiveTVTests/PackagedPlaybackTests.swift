@@ -190,7 +190,7 @@ extension QueueSuites {
                 #expect(await eventually { scene.time > 0.3 })
                 scene.player.pause()
                 center.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
-                try await Task.sleep(for: .milliseconds(300))
+                for _ in 0..<500 where await scene.clip.film.converterBytes > 0 { try await Task.sleep(for: .milliseconds(20)) }
                 #expect(await scene.clip.film.converterBytes == 0)
                 center.post(name: UIApplication.willEnterForegroundNotification, object: nil)
 

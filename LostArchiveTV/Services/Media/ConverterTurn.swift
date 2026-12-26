@@ -55,28 +55,47 @@ actor ConverterTurn {
     private let patienceAtFirst: Duration
     private var check: Task<Void, Never>?
     private var isSuspended = false
-    private var observers: [Task<Void, Never>] = []
+    private let appState: AppState
+    private var listener: Task<Void, Never>?
 
     /// - Parameter center: where the app says that it leaves the screen.
     init(patience: Duration = .seconds(4), center: NotificationCenter = .default) {
         patienceAtFirst = patience
-        Task { await observe(center) }
+        appState = AppState(center)
+        Task { await listen() }
     }
 
     deinit {
-        observers.forEach { $0.cancel() }
+        listener?.cancel()
         check?.cancel()
     }
 
-    private func observe(_ center: NotificationCenter) {
-        observers = [
-            Task.detached { [weak self] in
-                for await _ in center.notifications(named: UIApplication.didEnterBackgroundNotification) { await self?.suspend() }
-            },
-            Task.detached { [weak self] in
-                for await _ in center.notifications(named: UIApplication.willEnterForegroundNotification) { await self?.resume() }
-            },
-        ]
+    /// One after the other: when the app comes back at once, "back" must not be heard before "away".
+    private func listen() {
+        listener = Task { [weak self, changes = appState.changes] in
+            for await isAway in changes {
+                if isAway { await self?.suspend() } else { await self?.resume() }
+            }
+        }
+    }
+
+    /// Notes from the beginning on whether the app leaves the screen.
+    private final class AppState: @unchecked Sendable {       // nothing in it changes
+        let changes: AsyncStream<Bool>
+        private let center: NotificationCenter
+        private let observers: [any NSObjectProtocol]
+
+        init(_ center: NotificationCenter) {
+            let (changes, note) = AsyncStream.makeStream(of: Bool.self)
+            self.changes = changes
+            self.center = center
+            observers = [
+                center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil) { _ in note.yield(true) },
+                center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil) { _ in note.yield(false) },
+            ]
+        }
+
+        deinit { observers.forEach(center.removeObserver) }
     }
 
     // MARK: - Turns
