@@ -174,7 +174,8 @@ static packager_result look_at_index(packager_session *s) {
     }
     if (scan_knows(s)) return measure(s);
     s->places.way = BY_READER;
-    s->seconds = length > 0 ? length : stated_length(s) > 0 ? stated_length(s) : end + s->frame;
+    double estimate = s->reader->duration > 0 ? s->reader->duration / (double)AV_TIME_BASE : 0;     // by its size
+    s->seconds = length > 0 ? length : stated_length(s) > 0 ? stated_length(s) : fmax(estimate, end + s->frame);
     return PACKAGER_OK;
 }
 

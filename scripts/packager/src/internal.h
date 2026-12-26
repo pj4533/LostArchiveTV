@@ -121,7 +121,10 @@ struct converter {                  // sound.c
     SwrContext *resampler;
     AVAudioFifo *waiting;
     AVFrame *frame, *block;
-    int64_t first_time;             // of the packet that gives the first sound after a jump
+    int strays;                     // sounds in a row that are off to the same side
+    int64_t least_stray;
+    bool is_placed;                 // some sound was heard since the last jump
+    int64_t first_time;             // of the next sound, until one was heard
     int64_t position;               // of the next sample for the encoder, on the clock of the film
     int64_t next_packet;            // of the next packet from it
     int padding;                    // samples that it adds in front

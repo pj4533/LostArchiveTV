@@ -13,6 +13,8 @@
 #define FORMAT AV_SAMPLE_FMT_S16
 /// Times in containers are rough. Only a difference that somebody could notice is corrected.
 #define NOTICEABLE_SECONDS 0.12
+/// Less than this is no matter, even when it stays.
+#define AUDIBLE_SECONDS 0.03
 /// A longer hole is left as a hole.
 #define MOST_SILENCE_SECONDS 20
 
@@ -97,7 +99,8 @@ void sound_begin(packager_session *s, double from) {
     // After its end an encoder stays at its end, and a new one is opened with the first sound
     if (c->has_finished) avcodec_free_context(&c->encoder);
     else if (c->encoder) avcodec_flush_buffers(c->encoder);
-    c->has_finished = false;
+    c->has_finished = c->is_placed = false;
+    c->strays = 0;
     set_position(s, (int64_t)ceil(from * s->sound.out.den / BLOCK - 1e-6) - BLOCKS_BEFORE);
 }
 
@@ -180,6 +183,18 @@ static packager_result open_resampler(packager_session *s, const AVFrame *frame)
     return PACKAGER_OK;
 }
 
+/// Containers are not exact, so a small distance means nothing. But one that stays is an error, as after the first
+/// packet of WMA, of which decoders leave out a part.
+static int64_t lasting(struct converter *c, int64_t off, int rate) {
+    bool is_same = c->strays && (off > 0) == (c->least_stray > 0);
+    if (llabs(off) < AUDIBLE_SECONDS * rate) { c->strays = 0; return 0; }
+    c->least_stray = is_same && llabs(c->least_stray) < llabs(off) ? c->least_stray : off;
+    c->strays = is_same ? c->strays + 1 : 1;
+    if (c->strays < 4) return 0;
+    c->strays = 0;
+    return c->least_stray;
+}
+
 static packager_result add_frame(packager_session *s, AVFrame *frame) {
     struct converter *c = &s->converter;
     if (frame->nb_samples <= 0 || frame->sample_rate <= 0 || frame->ch_layout.nb_channels <= 0) return PACKAGER_OK;
@@ -195,15 +210,14 @@ static packager_result add_frame(packager_session *s, AVFrame *frame) {
     int count = swr_convert(c->resampler, &samples, room, (const uint8_t *const *)frame->extended_data, frame->nb_samples);
 
     int64_t due = c->position + av_audio_fifo_size(c->waiting), time = frame->best_effort_timestamp;
-    // Some decoders forget the time, which matters for the first sound after a jump
-    if (time == NONE && !s->run.has_sound) time = c->first_time;
+    // Some decoders forget the time, or only the first of several frames has it
+    if (time == NONE && !c->is_placed) time = c->first_time;
+    if (!c->is_placed) c->first_time = time == NONE ? NONE : time + count;
     int64_t off = time == NONE ? 0 : time - due;
     int skipped = 0;
-    if (!s->run.has_sound) {
-        s->run.has_sound = true;
-    } else if (llabs(off) < NOTICEABLE_SECONDS * rate) {
-        off = 0;
-    }
+    s->run.has_sound = true;
+    // The first one that is heard after a jump is laid exactly where it belongs, for all others follow it
+    if (c->is_placed && llabs(off) < NOTICEABLE_SECONDS * rate) off = time == NONE ? 0 : lasting(c, off, rate);
     if (off > MOST_SILENCE_SECONDS * (int64_t)rate) {
         // What waits is less than a block. It and what the encoder still holds lie before the hole.
         av_audio_fifo_reset(c->waiting);
@@ -214,6 +228,7 @@ static packager_result add_frame(packager_session *s, AVFrame *frame) {
     if (off > 0) result = add_silence(s, off);
     else skipped = (int)FFMIN(-off, FFMAX(count, 0));
     if (result == PACKAGER_OK && count > skipped) {
+        c->is_placed = true;
         void *rest = samples + skipped * channels * sizeof(int16_t);
         if (av_audio_fifo_write(c->waiting, &rest, count - skipped) < count - skipped)
             result = fail(s, PACKAGER_NO_MEMORY, "no memory for a sound");
