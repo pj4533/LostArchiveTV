@@ -102,7 +102,11 @@ extension PlaybackQueue {
             do { result = .success(try await resolve(descriptor)) } catch { result = .failure(error) }
             var isBlocked = false
             if case .failure(PlaybackFailure.itemMissing) = result { isBlocked = await inspector.isBlocked }
-            guard let self, let slot, slot.loadNumber == number else { return }
+            guard let self, let slot, slot.loadNumber == number else {
+                // A film that a list row had prepared came with an owner, and nobody takes it now
+                if case .success(let resolved) = result { resolved.session?.release() }
+                return
+            }
             slot.resolveTask = nil
             switch result {
             case .success(let resolved): self.lookupSucceeded(slot, resolved)

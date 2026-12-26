@@ -95,6 +95,8 @@ extension PlaybackQueue {
         probe.look(at: file, stored: stored, priority: priority(of: slot)) { [weak self, weak slot, resolve] in
             // The same lookup again, which now knows what the file is
             let resolved = try? await resolve(descriptor)
+            // Only its ways are wanted. A film that a list row had prepared for it goes back.
+            resolved?.session?.release()
             guard let self, let slot, let resolved, slot.video?.mp4File.name == file.name else { return }
             self.route(slot, resolved.sources)
         }
