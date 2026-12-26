@@ -87,4 +87,41 @@ struct StoredTrimTests {
         #expect(download.errorMessage == nil)
         withExtendedLifetime(web) {}
     }
+
+    /// The queue has dropped the video, and the user has left the app. The clip is on its way all the same.
+    @Test func exportGoesOn_afterTheAppLeft_andWithoutTheQueue() async throws {
+        // Arrange: about three seconds for the whole film
+        let size = try Data(contentsOf: QueueTestClips.file("hevc-hev1", type: "mp4")).count
+        let scene = try await FilmScene("hevc-hev1.mp4", pace: size / 12)
+        let session = try scene.session()
+        session.retain()
+        var clip: FilmClip? = session.clip(at: 6.3, films: scene.films)
+        let download = TrimDownloadViewModel()
+        var file: ClipFile?
+
+        // Act
+        download.start(identifier: "id", source: clip.map(ClipSource.film)) { file = $0 }
+        #expect(await eventually { !scene.web.requests.isEmpty })
+        session.release()
+        scene.films.suspend()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(file == nil, "It was too quick to show anything")
+
+        // Assert
+        #expect(await eventually(timeout: .seconds(30)) { file != nil || download.errorMessage != nil })
+        let written = try #require(file, "\(download.errorMessage ?? "")")
+        #expect(try await SeenFile(written.url).pictures.count > 100)
+        #expect(!session.isEnded, "Trying again must be possible as long as the screen is open")
+        await FilmScene.eventually("nobody loads in the background any more") { await scene.store.isSuspended }
+        clip = nil
+        try FileManager.default.removeItem(at: written.url)
+    }
+
+    @Test func clipThatIsLetGo_endsTheFilm() async throws {
+        let scene = try await FilmScene("hevc-hev1.mp4"), session = try scene.session()
+        var clip: FilmClip? = session.clip(at: 0, films: scene.films)
+        #expect(session.owners == 1 && clip != nil)
+        clip = nil
+        #expect(await eventually { session.isEnded && scene.films.count == 0 })
+    }
 }

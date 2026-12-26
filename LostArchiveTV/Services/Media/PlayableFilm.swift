@@ -5,8 +5,8 @@
 
 import Foundation
 
-/// A `StoredFilm` with everything that `FilmSession` needs besides playing it.
-protocol PlayableFilm: StoredFilm {
+/// A `StoredFilm` with everything that `FilmSession` needs besides playing it. A part of it can be saved as well.
+protocol PlayableFilm: StoredFilm, ClipPieces {
     /// Who waits for the film. Counts for what it loads from now on, also before it is open.
     func setPriority(_ priority: StorePriority) async
 

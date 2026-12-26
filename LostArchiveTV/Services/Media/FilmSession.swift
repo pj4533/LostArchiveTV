@@ -178,3 +178,36 @@ final class FilmSession {
         return await Task.detached(priority: .userInitiated) { VideoPicture.data(from: picture) }.value
     }
 }
+
+// MARK: - The trim screen
+
+extension FilmSession {
+    /// For the trim screen, which is one more owner until it lets go of the clip. The queue may drop the video in the meantime.
+    ///
+    /// While the part is being written, the store goes on loading, also after the user has left the app.
+    func clip(at seconds: Double, films: FilmSessions) -> FilmClip {
+        let share = Share(self)
+        return FilmClip(film: film, place: seconds) { [weak films] in
+            let open = films?.holdOpen()
+            return {
+                withExtendedLifetime(share) {}
+                open?.release()
+            }
+        }
+    }
+
+    /// One owner, for as long as this object exists.
+    @MainActor
+    private final class Share {
+        private let session: FilmSession
+
+        init(_ session: FilmSession) {
+            self.session = session
+            session.retain()
+        }
+
+        deinit {
+            Task { @MainActor [session] in session.release() }
+        }
+    }
+}

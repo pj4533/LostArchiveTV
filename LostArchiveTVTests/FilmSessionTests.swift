@@ -15,9 +15,9 @@ struct FilmScene {
     let films: FilmSessions
 
     init(_ name: String = "carried-aac.mp4", content: Data? = nil, conditions: AsyncStream<NetworkConditions> = AsyncStream { _ in },
-         script: @escaping RangeServer.Script = { _ in .content }) async throws {
+         pace: Int? = nil, script: @escaping RangeServer.Script = { _ in .content }) async throws {
         let parts = name.split(separator: ".").map(String.init)
-        web = try await RangeServer(try content ?? Data(contentsOf: QueueTestClips.file(parts[0], type: parts[1])), script: script)
+        web = try await RangeServer(try content ?? Data(contentsOf: QueueTestClips.file(parts[0], type: parts[1])), pace: pace, script: script)
         films = FilmSessions(store: store, server: MediaServer(), conditions: { conditions })
     }
 
