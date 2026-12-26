@@ -2,8 +2,9 @@ import SwiftUI
 
 struct TrimDownloadView<Provider: VideoControlProvider>: View {
     @ObservedObject var provider: Provider
-    var onDownloadComplete: (URL?) -> Void
-    var videoURL: URL? // Add videoURL parameter for direct file access
+    var onDownloadComplete: (ClipFile?) -> Void
+    /// What is playing
+    var source: ClipSource?
 
     @StateObject private var download = TrimDownloadViewModel()
     
@@ -91,7 +92,7 @@ struct TrimDownloadView<Provider: VideoControlProvider>: View {
         }
         .onAppear {
             // Start downloading when view appears
-            download.start(identifier: provider.currentIdentifier, videoURL: videoURL) { file in
+            download.start(identifier: provider.currentIdentifier, source: source) { file in
                 onDownloadComplete(file)
             }
         }
@@ -106,6 +107,6 @@ struct TrimDownloadView<Provider: VideoControlProvider>: View {
     TrimDownloadView(
         provider: VideoPlayerViewModel(favoritesManager: FavoritesManager()),
         onDownloadComplete: { _ in },
-        videoURL: URL(string: "https://example.com/video.mp4")
+        source: URL(string: "https://example.com/video.mp4").map(ClipSource.file)
     )
 }

@@ -27,6 +27,8 @@ struct VideoInfoOverlay: View {
     @State private var trimStep: TrimWorkflowStep = .none
     
     @State private var trimStart: QueueFeedViewModel.TrimStart?
+    /// What is trimmed. Read once: the video must not change while the screen is open.
+    @State private var clipSource: ClipSource?
     
     enum TrimWorkflowStep {
         case none        // No trim action in progress
@@ -135,11 +137,12 @@ struct VideoInfoOverlay: View {
                 // Download sheet
                 TrimDownloadView(
                     provider: viewModel,
-                    onDownloadComplete: { downloadedURL in
-                        if let url = downloadedURL {
+                    onDownloadComplete: { file in
+                        if let file {
                             // Success - move to trim step
-                            Self.logger.debug("Download successful, transitioning to trim step with URL: \(url.absoluteString)")
-                            self.downloadedVideoURL = url
+                            Self.logger.debug("Download successful, transitioning to trim step with URL: \(file.url.absoluteString)")
+                            self.downloadedVideoURL = file.url
+                            self.trimStart = self.trimStart?.inside(file)
                             self.trimStep = .trimming
                         } else {
                             // Failed download - dismiss everything
@@ -147,7 +150,7 @@ struct VideoInfoOverlay: View {
                             self.trimStep = .none
                         }
                     },
-                    videoURL: viewModel.currentVideoURL
+                    source: clipSource
                 )
             } else if trimStep == .trimming,
                       let downloadedURL = downloadedVideoURL,
@@ -174,6 +177,7 @@ struct VideoInfoOverlay: View {
         Self.logger.debug("Current video URL: \(String(describing: viewModel.currentVideoURL))")
         
         guard let start = viewModel.beginTrimming() else { return }
+        clipSource = viewModel.currentClipSource
         Self.logger.debug("Current video time: \(start.time.seconds), duration: \(start.duration.seconds)")
         trimStart = start
         trimStep = .downloading

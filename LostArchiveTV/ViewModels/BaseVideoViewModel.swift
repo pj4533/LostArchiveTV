@@ -59,6 +59,9 @@ class BaseVideoViewModel: ObservableObject, VideoControlProvider {
         playbackManager.currentVideoURL
     }
     
+    /// What the trim screen gets of the current video.
+    var currentClipSource: ClipSource? { currentVideoURL.map(ClipSource.file) }
+    
     var currentVideoTime: CMTime? {
         playbackManager.currentTimeAsCMTime
     }

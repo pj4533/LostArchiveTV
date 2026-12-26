@@ -156,6 +156,12 @@ actor PackagedFilm: StoredFilm {
         return max(0, min(seconds, end - 0.2))
     }
 
+    /// A piece for a file. What the player asks for goes first.
+    func piece(_ piece: Int, alone: Bool) async throws -> Data { try await self.piece(Key(piece: piece, alone: alone), ticket: 0) }
+
+    /// Nil before the film is open.
+    var fileBytes: Int64? { source?.size }
+
     /// Ends all loading. The film cannot be used any more.
     func close() {
         isClosed = true
