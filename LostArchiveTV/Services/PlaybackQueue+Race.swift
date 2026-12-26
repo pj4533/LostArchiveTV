@@ -30,7 +30,7 @@ extension PlaybackQueue {
             guard slot === current, elapsed > configuration.stallDeadline else { return }
         }
         slot.hadRival = true
-        begin(RivalLoad(source: source, start: slot.startTime, onChange: outcome(for: slot, source)), for: slot, first)
+        begin(RivalLoad(source: source, start: slot.startTime, onChange: rivalHandler(for: slot, source)), for: slot, first)
     }
 
     /// Called while a slot loads directly. A file that keeps its sound far from its pictures sends megabytes, and its player has
@@ -62,13 +62,14 @@ extension PlaybackQueue {
         guard let session = configuration.films.session(for: source.film, identifier: slot.identifier, start: slot.startTime,
                                                         statedSeconds: source.file.duration) else { return }
         slot.hadRival = true
-        begin(RivalLoad(source: source, start: slot.startTime, session: session, onChange: outcome(for: slot, source)), for: slot, first)
+        begin(RivalLoad(source: source, start: slot.startTime, session: session, onChange: rivalHandler(for: slot, source)), for: slot, first)
     }
 
     /// Seconds of video that have arrived as bytes, with none of it loaded, before the other way starts.
     private static let starvedSeconds = 5.0
 
-    private func outcome(for slot: QueueSlot, _ source: PlaybackSource) -> @MainActor (RivalLoad, PlaybackFailure?) -> Void {
+    /// What follows when the rival can play, or cannot.
+    func rivalHandler(for slot: QueueSlot, _ source: PlaybackSource) -> @MainActor (RivalLoad, PlaybackFailure?) -> Void {
         { [weak self, weak slot] rival, failure in
             guard let self, let slot, slot.rival === rival else { return }
             if let failure {
@@ -89,7 +90,7 @@ extension PlaybackQueue {
         slot.rival = rival
         SwipeMetrics.event("rival_start", ["feed": configuration.feedName, "id": slot.identifier,
                                            "ms": "\(Int((now - slot.loadStarted) * 1000))",
-                                           "first": first.host, "second": rival.source.host,
+                                           "first": first.host, "second": rival.source.host, "method": rival.source.method.rawValue,
                                            "servers": configuration.servers.summary])
     }
 
@@ -154,6 +155,7 @@ extension PlaybackQueue {
         slot.observer = observer
         if slot.isStored { configureFilm(slot, item, player) }
         observer.handler = handler(for: slot, item)
+        observer.mayLoadGap = gapCheck(for: slot)
         observer.onPicture = pictureHandler(for: slot)
         rival.stop(keepsPlayer: true)
         if slot === current { announceCurrentPlayer() }

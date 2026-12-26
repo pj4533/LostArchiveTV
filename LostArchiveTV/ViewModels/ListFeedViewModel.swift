@@ -25,7 +25,7 @@ class ListFeedViewModel: QueueFeedViewModel {
          configuration: PlaybackQueue.Configuration = .init(), connectivity: AsyncStream<NetworkConditions>? = nil,
          resolve: @escaping PlaybackQueue.Resolver) {
         self.source = source
-        let rows = RowPreparer(lookUp: resolve)
+        let rows = RowPreparer(lookUp: resolve, films: configuration.films)
         self.rows = rows
         var configuration = configuration
         configuration.feedName = feedName
@@ -35,6 +35,7 @@ class ListFeedViewModel: QueueFeedViewModel {
         rows.conditions = { [weak queue = feedQueue] in queue?.network ?? NetworkConditions(isSatisfied: false) }
         feedQueue.prepared = { [weak rows] in rows?.take($0) }
         rows.place = { [weak source] in source?.index(of: $0) }
+        rows.following = { [weak source] in source?.entries(after: $0, count: $1) ?? [] }
         feedQueue.$health
             .filter { $0 == .offline }
             .sink { [weak rows] _ in rows?.clear() }
@@ -43,7 +44,7 @@ class ListFeedViewModel: QueueFeedViewModel {
 
     func play(at index: Int) {
         guard let position = source.position(at: index) else { return }
-        rows.isSuspended = true
+        rows.open(position.identifier)
         feedQueue.setPaused(false, reason: .hidden)
         feedQueue.start(at: position)
     }
@@ -53,6 +54,9 @@ class ListFeedViewModel: QueueFeedViewModel {
 
     /// Ends all loading and lets go of every player.
     func close() {
+        // The next and previous ones have a player, and may have all they need
+        for slot in feedQueue.allSlots where slot.isReady && !slot.isVisited { feedQueue.park(slot) }
+        rows.takeBack(feedQueue.allSlots)
         feedQueue.endSession()
         feedQueue.setPaused(false, reason: .trim)
         feedQueue.setPaused(false, reason: .hidden)

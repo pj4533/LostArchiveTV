@@ -20,7 +20,7 @@ final class RivalLoad {
     private(set) var observer: PlayerItemObserver?
     /// The film, while the rival is the one who keeps it.
     private(set) var session: FilmSession?
-    let began = ProcessInfo.processInfo.systemUptime
+    let began: Double
     /// Where it was told to start. The keyframe that it takes can be another place.
     let start: Double
     private(set) var isPositioned: Bool
@@ -37,8 +37,24 @@ final class RivalLoad {
         self.source = source
         self.start = start
         self.onChange = onChange
+        began = ProcessInfo.processInfo.systemUptime
         isPositioned = start == 0
         play(source.asset)
+    }
+
+    /// Goes on with what a list row has begun.
+    init(_ primer: AssetPrimer, source: PlaybackSource, onChange: @escaping @MainActor (RivalLoad, PlaybackFailure?) -> Void) {
+        self.source = source
+        self.onChange = onChange
+        start = primer.start
+        began = primer.began
+        asset = primer.asset
+        player = primer.player
+        isPositioned = primer.isPositioned
+        bytes = primer.bytes
+        listen(to: primer.observer)
+        primer.handOver { [weak self] finished in self?.seekEnded(finished) }
+        primer.observer.report()
     }
 
     /// The same video as a film from the byte store.
@@ -49,6 +65,7 @@ final class RivalLoad {
         self.start = start
         self.onChange = onChange
         self.session = session
+        began = ProcessInfo.processInfo.systemUptime
         isPositioned = start == 0
         session.retain()
         opening = Task { [weak self] in
@@ -68,14 +85,17 @@ final class RivalLoad {
     }
 
     private func play(_ asset: AVURLAsset) {
-        let item = AVPlayerItem(asset: asset), player = AVPlayer(playerItem: item), session = session
+        let item = AVPlayerItem(asset: asset), player = AVPlayer(playerItem: item)
         // Or the player wants most of a minute of the film before it is ready, see `StoredFilmPlayback.configure`
         if session != nil { FilmSession.configure(item, rate: 1) }
         player.isMuted = true
         self.asset = asset
         self.player = player
-        let observer = PlayerItemObserver(item: item, start: start, isStored: session != nil) { _ in }
-        observer.handler = { [weak self] event in
+        listen(to: PlayerItemObserver(item: item, start: start, isStored: session != nil) { _ in })
+    }
+
+    private func listen(to observer: PlayerItemObserver) {
+        observer.handler = { [weak self, session] event in
             guard let self, !self.isStopped else { return }
             switch event {
             case .failed(let failure): self.onChange(self, failure)
@@ -97,11 +117,13 @@ final class RivalLoad {
             tolerance = (toleranceBefore, toleranceAfter)
             return
         }
-        observer.seek(to: start, toleranceBefore: toleranceBefore, toleranceAfter: toleranceAfter) { [weak self] finished in
-            guard let self, finished, !self.isStopped else { return }
-            self.isPositioned = true
-            self.observer?.playheadMoved(start: self.start)
-        }
+        observer.seek(to: start, toleranceBefore: toleranceBefore, toleranceAfter: toleranceAfter) { [weak self] in self?.seekEnded($0) }
+    }
+
+    private func seekEnded(_ finished: Bool) {
+        guard finished, !isStopped else { return }
+        isPositioned = true
+        observer?.playheadMoved(start: start)
     }
 
     /// The film goes to the slot that takes the player, and with it the rival's place among its owners.

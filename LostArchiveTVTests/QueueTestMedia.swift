@@ -188,6 +188,9 @@ final class TestVideoServer: @unchecked Sendable {
         }
     }
 
+    /// The files that were asked for.
+    var requestLogNames: Set<String> { queue.sync { Set(requestLog.map { ($0 as NSString).lastPathComponent }) } }
+
     func requestCount(_ behaviour: String) -> Int {
         queue.sync { requestLog.filter { $0.hasPrefix("/\(behaviour)/") }.count }
     }

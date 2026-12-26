@@ -128,6 +128,7 @@ extension PlaybackQueue {
             // The same video somewhere else in the feed, or earlier
             if let verdict = endedVideos[slot.identifier]?[resolved.video.mp4File.name] { return end(slot, verdict) }
             if !resolved.stillFrames.isEmpty { slot.stillFrames = resolved.stillFrames }
+            slot.rowLoad = resolved.rowLoad
             if let primed = resolved.primed {
                 slot.holdsData = true
                 slot.heldBytes = primed.bytes
@@ -139,6 +140,7 @@ extension PlaybackQueue {
             noteProbe(slot)
         } else {
             resolved.session?.release()
+            resolved.rowLoad?.stop()
             useNextSource(slot)
         }
     }
@@ -275,6 +277,11 @@ extension PlaybackQueue {
     func createPlayer(_ slot: QueueSlot, asset: AVURLAsset? = nil) {
         guard let video = slot.video else { return }
         if slot.isStored, asset == nil { return openFilm(slot) }
+        if let load = slot.rowLoad {
+            slot.rowLoad = nil
+            slot.releasePlayer()
+            if takeOver(load, for: slot) { return }
+        }
         // For a film, the task that waited for it is the one that calls, and letting go of the player would cancel it. The
         // time it took to open belongs to the load.
         let began = asset == nil ? nil : slot.loadStarted
@@ -299,6 +306,7 @@ extension PlaybackQueue {
         slot.isSlim = false
         slot.startTime = startPlace(of: slot)
         slot.observer = PlayerItemObserver(item: item, start: slot.startTime, isStored: slot.isStored, handler: handler(for: slot, item))
+        slot.observer?.mayLoadGap = gapCheck(for: slot)
         if slot.picture == nil { slot.observer?.onPicture = pictureHandler(for: slot) }
         // Seek before anything is loaded, so that no data is wasted on the beginning of the file
         if slot.startTime > 0 { seek(slot) }
@@ -306,6 +314,11 @@ extension PlaybackQueue {
         announceCurrentPlayer()
         // Somebody has just tapped on it. It takes a moment, and even less without five others beside it.
         if lastMove == 0, slot.isPrimed { flickHold = now + 0.5 }
+    }
+
+    /// A video that plays asks for what is missing by itself, and one that is ready may be started at any moment.
+    func gapCheck(for slot: QueueSlot) -> @MainActor () -> Bool {
+        { [weak self, weak slot] in slot.map { $0.state == .buffering && $0 !== self?.current } ?? false }
     }
 
     /// The one on screen moves on, so its picture would be the wrong one later.
@@ -500,7 +513,8 @@ extension PlaybackQueue {
                                           "host": slot.source?.host ?? ""])
         slot.state = .ready
         slot.isPrimed = false
-        if slot === current, lastMove == 0 { flickHold = nil }
+        // The players of the neighbours can hold up the main thread for half a second, just when this one begins to move
+        if slot === current, lastMove == 0, flickHold != nil { flickHold = now + 0.2 }
         loadSucceeded(slot)
     }
 

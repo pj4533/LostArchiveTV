@@ -33,16 +33,23 @@ final class AssetPrimer {
         var longest = 45.0
     }
 
-    private let player: AVPlayer
-    private let observer: PlayerItemObserver
+    let asset: AVURLAsset
+    let player: AVPlayer
+    let observer: PlayerItemObserver
+    let began = ProcessInfo.processInfo.systemUptime
     private let patience: Patience
     private let duration: Double?
     private let session: FilmSession?
     private let isExact: Bool
-    private var start: Double
-    private var isPositioned: Bool
+    let start: Double
+    private(set) var isPositioned: Bool
     private var result: CheckedContinuation<PrimedStart?, Never>?
     private var isStopped = false
+    /// Somebody else goes on with the player, and wants to know when it is at its place.
+    private var onPositioned: (@MainActor (Bool) -> Void)?
+    /// Done, stopped or handed over.
+    var isOver: Bool { isStopped }
+    var bytes: Int64 { progress.bytes }
     /// Asked several times a second. Loading stops when the answer is no.
     var isWanted: () -> Bool = { true }
     /// The asset is of no use any more, either.
@@ -51,7 +58,8 @@ final class AssetPrimer {
     private(set) var gaveUp = false
 
     private var watch: Task<Void, Never>?
-    private var isOpened = false
+    /// The player knows the file.
+    private(set) var isOpened = false
     private var lastProgress = 0.0
     private var progress = (bytes: Int64(0), seconds: 0.0)
     private var pictureDue: Double?
@@ -62,7 +70,8 @@ final class AssetPrimer {
     ///     its start position.
     ///   - film: the film of the video and an asset from it, when it is played from the byte store. The caller keeps the film.
     init(_ video: CachedVideo, at place: Double? = nil, patience: Patience = Patience(), film: (session: FilmSession, asset: AVURLAsset)? = nil) {
-        let item = AVPlayerItem(asset: film?.asset ?? video.asset)
+        asset = film?.asset ?? video.asset
+        let item = AVPlayerItem(asset: asset)
         // Or the player wants most of a minute of the film before it is ready
         if film != nil { FilmSession.configure(item, rate: 1) }
         player = AVPlayer(playerItem: item)
@@ -91,8 +100,10 @@ final class AssetPrimer {
             if !isPositioned {
                 // The place that the queue would choose too
                 observer.seek(to: start, toleranceBefore: isExact ? .zero : PlaybackQueue.firstTolerance.before,
-                              toleranceAfter: isExact ? .zero : PlaybackQueue.firstTolerance.after) { [weak self] finished in
-                    guard let self, !self.isStopped else { return }
+                              toleranceAfter: isExact ? .zero : PlaybackQueue.firstTolerance.after) { finished in
+                    // The observer holds on to this object until then, because whoever took the player over needs the answer
+                    if let onPositioned = self.onPositioned { return onPositioned(finished) }
+                    guard !self.isStopped else { return }
                     guard finished else {
                         self.gaveUp = true
                         return self.finish(nil)
@@ -108,6 +119,17 @@ final class AssetPrimer {
 
     /// Lets the player go at once. What has loaded stays in the asset.
     func stop() { finish(nil) }
+
+    /// Leaves the player to somebody else, with everything that is on its way. `run` ends without a result.
+    /// - Parameter onPositioned: called when the player gets to its place, unless it is there already.
+    func handOver(onPositioned: @escaping @MainActor (Bool) -> Void) {
+        guard !isStopped else { return }
+        isStopped = true
+        self.onPositioned = onPositioned
+        watch?.cancel()
+        result?.resume(returning: nil)
+        result = nil
+    }
 
     private func handle(_ event: PlayerItemObserver.Event) {
         switch event {

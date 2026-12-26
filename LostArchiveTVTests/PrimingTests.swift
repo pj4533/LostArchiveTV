@@ -127,6 +127,25 @@ struct PrimingTests {
         queue.endSession()
     }
 
+    /// The start is 5 seconds after a keyframe, and the player goes back to that. What lies between the two did not load by itself: the
+    /// player went on to the end of the file, and with less than a second next to the playhead the video counted as primed.
+    /// Real: `y-2mate.com-ojays-love-train-line-2-pee-dee-upload`, `passenger_train`.
+    @Test
+    func startLongAfterAKeyframe_leavesNoGap() async throws {
+        let clip = try QueueTestClips.file("late-start")
+        let size = try Data(contentsOf: clip).count
+        let server = try await TestVideoServer.start(serving: clip)
+        defer { server.stop() }
+        let queue = makeQueue(list(), try await library(server, "paced-200000", start: 13), patient)
+        queue.start()
+        await eventually("primed", within: 30) { queue.ahead.count > 5 && queue.ahead[4].isPrimed && queue.ahead[4].player == nil }
+        let slot = queue.ahead[4], place = try #require(slot.primedTime)
+        #expect(abs(place - 8) < 0.2, "\(place) is not the keyframe")
+        #expect(slot.bufferedAhead >= 4.5, "only \(slot.bufferedAhead) s are loaded there")
+        #expect(slot.heldBytes < Int64(size) * 3 / 4, "\(slot.heldBytes) of \(size)")
+        queue.endSession()
+    }
+
     /// The stock is only the beginning. The rest has to follow, from a server that has closed the connection since.
     @Test
     func primedVideo_loadsOnOnceItHasAPlayer() async throws {
