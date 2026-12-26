@@ -244,6 +244,17 @@ struct MediaServerTests {
         }
     }
 
+    /// A visit to the home screen can be shorter than the system needs to free a port.
+    @Test func quickReturns_keepThePort() async throws {
+        let server = MediaServer(), film = await server.add(Self.film())
+        let url = try await server.address(of: "1.m4s", in: film)
+        for round in 0..<60 {
+            await server.suspend()
+            #expect(await server.resume().isEmpty, "round \(round)")
+        }
+        #expect(try await Self.get(url).0 == Self.content)
+    }
+
     @Test func portTakenByAnotherApp_isReported() async throws {
         let server = MediaServer()
         let one = await server.add(Self.film()), other = await server.add(Self.film())
