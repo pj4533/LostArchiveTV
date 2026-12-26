@@ -61,7 +61,7 @@ struct MediaProbeTests {
         "flash-and-beep.wmv": .init(container: .windowsMedia, picture: "wmv2/WMV2", sound: ["wma"]),
         "flv-h263.flv": .init(container: .flash, picture: "flv1", sound: [".mp3"]),
         "flv-h264.flv": .init(container: .flash, picture: "avc1", sound: ["mp4a.40.2"], isInterlaced: false),
-        "flv-vp6.flv": .init(container: .flash, picture: "vp6f", sound: [".mp3"]),
+        "flv-vp6.flv": .init(container: .flash, picture: "vp6", sound: [".mp3"]),
         "h264-10bit.mp4": .init(container: .mp4, picture: "avc1", sound: ["mp4a.40.2"], isInterlaced: false, needsTest: true),
         "h264-444.mp4": .init(container: .mp4, picture: "avc1", sound: ["mp4a.40.2"], isInterlaced: false, needsTest: true),
         "h264-avc3.mp4": .init(container: .mp4, picture: "avc1/avc3", sound: ["mp4a.40.2"], isInterlaced: false),
