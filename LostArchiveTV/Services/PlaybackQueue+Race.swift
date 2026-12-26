@@ -30,7 +30,46 @@ extension PlaybackQueue {
             guard slot === current, elapsed > configuration.stallDeadline else { return }
         }
         slot.hadRival = true
-        let rival = RivalLoad(source: source, start: slot.startTime) { [weak self, weak slot] rival, failure in
+        begin(RivalLoad(source: source, start: slot.startTime, onChange: outcome(for: slot, source)), for: slot, first)
+    }
+
+    /// Called while a slot loads directly. A file that keeps its sound far from its pictures sends megabytes, and its player has
+    /// nothing to show for them: it reads one place after the other over one connection. Made from the index, the same film
+    /// needs only the bytes of its first seconds, from wherever they lie. So that way starts beside the first one, and the
+    /// first that can play is used.
+    ///
+    /// The other direction does not exist: a film that is slow is waiting for bytes, and the file itself would be no faster.
+    func startMethodRivalIfStarved(_ slot: QueueSlot) {
+        guard slot.rival == nil, !slot.hadRival, !slot.isPrimed, slot.state == .buffering, network.isSatisfied,
+              memory == .normal, shortageBegan == nil, let first = slot.source, first.method == .direct,
+              slot.isOpened, let reading = slot.lastReading, reading.totalLoaded < 0.01, let opened = slot.openedBytes,
+              let source = slot.sources.first(where: {
+                  $0.method == .indexed && $0.file.name == first.file.name && slot.failures[$0.id] == nil
+                      && slot.tried[$0.file.name]?.contains($0.method) != true
+              }) else { return }
+        // The measure of `isArriving`: bytes come, more than the video plays, and nothing of them counts as loaded
+        let perSecond = slot.video?.mp4File.averageBitrate.map { $0 / 8 } ?? 2000
+        guard Double(reading.bytes - opened) > perSecond * Self.starvedSeconds else { return }
+        if network.isGenerous {
+            if slot !== current {
+                guard allSlots.filter({ $0.rival != nil }).count < configuration.rivals, playerCount < configuration.mostPlayers,
+                      lostBytes < configuration.rivalBytes + usedBytes / 4 else { return }
+            }
+        } else {
+            // Data costs money here. The film needs less of it than the file would, but only the video on screen is worth both.
+            guard slot === current else { return }
+        }
+        guard let session = configuration.films.session(for: source.film, identifier: slot.identifier, start: slot.startTime,
+                                                        statedSeconds: source.file.duration) else { return }
+        slot.hadRival = true
+        begin(RivalLoad(source: source, start: slot.startTime, session: session, onChange: outcome(for: slot, source)), for: slot, first)
+    }
+
+    /// Seconds of video that have arrived as bytes, with none of it loaded, before the other way starts.
+    private static let starvedSeconds = 5.0
+
+    private func outcome(for slot: QueueSlot, _ source: PlaybackSource) -> @MainActor (RivalLoad, PlaybackFailure?) -> Void {
+        { [weak self, weak slot] rival, failure in
             guard let self, let slot, slot.rival === rival else { return }
             if let failure {
                 if failure != .noResources { slot.failures[source.id] = failure }
@@ -41,12 +80,16 @@ extension PlaybackQueue {
                 self.use(rival, for: slot)
             }
         }
+    }
+
+    private func begin(_ rival: RivalLoad, for slot: QueueSlot, _ first: PlaybackSource) {
         // One that has started has found its keyframe, so the rival goes to the same place
         rival.seek(toleranceBefore: slot.isPositioned ? .zero : Self.firstTolerance.before,
                    toleranceAfter: slot.isPositioned ? .zero : Self.firstTolerance.after)
         slot.rival = rival
-        SwipeMetrics.event("rival_start", ["feed": configuration.feedName, "id": slot.identifier, "ms": "\(Int(elapsed * 1000))",
-                                           "first": first.host, "second": source.host,
+        SwipeMetrics.event("rival_start", ["feed": configuration.feedName, "id": slot.identifier,
+                                           "ms": "\(Int((now - slot.loadStarted) * 1000))",
+                                           "first": first.host, "second": rival.source.host,
                                            "servers": configuration.servers.summary])
     }
 
@@ -91,24 +134,27 @@ extension PlaybackQueue {
 
     /// The slot goes on with the player of the rival, and with everything that has loaded.
     func use(_ rival: RivalLoad, for slot: QueueSlot) {
-        guard let item = rival.player.currentItem else { return }
+        guard let player = rival.player, let observer = rival.observer, let item = player.currentItem else { return }
         if slot === current { noticeUserPause() }
         slot.rival = nil
         logEnd(slot, rival, winner: "second")
         slot.releasePlayer()
         slot.forgetData()
-        setSource(slot, rival.source, video: slot.video?.playing(from: rival.source, asset: rival.asset))
+        // A film comes with the rival's place among its owners. Its asset is the item's, and the video keeps none.
+        setSource(slot, rival.source, video: slot.video?.playing(from: rival.source, asset: rival.source.isStored ? nil : rival.asset),
+                  session: rival.handOverSession())
         slot.state = .buffering
         slot.holdsData = true
         slot.hadRival = true
-        slot.player = rival.player
+        slot.player = player
         slot.startTime = rival.start
         slot.isPositioned = rival.isPositioned
         slot.loadStarted = rival.began
         slot.lastProgress = now
-        slot.observer = rival.observer
-        rival.observer.handler = handler(for: slot, item)
-        rival.observer.onPicture = pictureHandler(for: slot)
+        slot.observer = observer
+        if slot.isStored { configureFilm(slot, item, player) }
+        observer.handler = handler(for: slot, item)
+        observer.onPicture = pictureHandler(for: slot)
         rival.stop(keepsPlayer: true)
         if slot === current { announceCurrentPlayer() }
         publish()

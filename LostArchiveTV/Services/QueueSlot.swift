@@ -167,6 +167,19 @@ final class QueueSlot: ObservableObject, Identifiable {
     var isStored: Bool { source?.isStored ?? false }
     /// Waits for the film: until it is open, prepared or going on again.
     var opening: Task<Void, Never>?
+    /// The film gets its first seconds and its first picture without a player, see `PlaybackQueue.prepareFilm`. Until that is
+    /// done, `opening` is not about to become a player.
+    var isPreparing = false
+    /// Only a player can show the first picture of this film, so it gets its first seconds with one, like a file.
+    var primesWithPlayer = false
+    /// When its film last waited for bytes while this player had it. An item that waits too long is dead and does not say so.
+    var starvedAt: Double?
+    /// What the film was last told about who waits for it.
+    var toldPriority: StorePriority?
+    /// Nobody has looked into the file yet, and a look could show a better way to play it. See `PlaybackQueue+Probe`.
+    var probe = Probe.none
+
+    enum Probe { case none, wanted, done }
     /// What had arrived when the file was open.
     var openedBytes: Int64?
     /// Sources that failed in this round, with their reasons, by their `id`.
@@ -249,6 +262,7 @@ final class QueueSlot: ObservableObject, Identifiable {
         primedTime = nil
         if picture != nil { picture = nil }
         if isPrimed { isPrimed = false }
+        primesWithPlayer = false
     }
 
     /// For the log: what a landing finds.
@@ -276,6 +290,9 @@ final class QueueSlot: ObservableObject, Identifiable {
         resolveTask = nil
         opening?.cancel()
         opening = nil
+        isPreparing = false
+        starvedAt = nil
+        toldPriority = nil
         openedBytes = nil
         rival?.stop()
         rival = nil

@@ -22,11 +22,16 @@ extension PlaybackQueue {
         case .idle where slot.video == nil:
             lookUp(slot)
             // It was prepared, and there was nothing to wait for
-            if slot.state == .idle, mayCreatePlayer { createPlayer(slot) }
-        case .idle where mayCreatePlayer: createPlayer(slot)
+            if slot.state == .idle, mayCreatePlayer { load(slot) }
+        case .idle where mayCreatePlayer: load(slot)
         case .waiting where now >= slot.retryAt: lookUp(slot)
         default: break
         }
+    }
+
+    /// A film further away gets its first seconds without a player, see `prepareFilm`. Everything else gets one.
+    private func load(_ slot: QueueSlot) {
+        if primesWithoutPlayer(slot) { prepareFilm(slot) } else { createPlayer(slot) }
     }
 
     /// Stops loading but keeps the slot's place, its video and its position.
@@ -44,7 +49,7 @@ extension PlaybackQueue {
         if slot.state != .waiting, !slot.isUnavailable { slot.state = .idle }
     }
 
-    private func markPrimed(_ slot: QueueSlot, at time: Double) {
+    func markPrimed(_ slot: QueueSlot, at time: Double) {
         slot.primedTime = time
         slot.isPrimed = true
     }
@@ -127,6 +132,7 @@ extension PlaybackQueue {
                 slot.picture = primed.picture
             }
             if !isPlayable { useNextSource(slot) }
+            noteProbe(slot)
         } else {
             resolved.session?.release()
             useNextSource(slot)
@@ -406,7 +412,7 @@ extension PlaybackQueue {
         loadSucceeded(slot)
     }
 
-    private func loadSucceeded(_ slot: QueueSlot) {
+    func loadSucceeded(_ slot: QueueSlot) {
         slot.isSlow = false
         slot.shortages = 0
         slot.loadBegan = nil
@@ -498,8 +504,8 @@ extension PlaybackQueue {
     func playbackFailed(_ slot: QueueSlot, _ failure: PlaybackFailure) {
         guard slot.player != nil else { return }
         if slot === current { noticeUserPause() }
-        // Until films are renewed properly: an item of a film that waits for bytes has not failed, whatever it says
-        if slot.isStored, reopenStarvedFilm(slot) { return }
+        // An item of a film that waits for bytes, or that lost the server in this app, has not failed, whatever it says
+        if slot.isStored, renew(slot, after: slot.observer?.lastError, isLate: failure == .timedOut) { return }
         if failure == .noPictureHere { return pictureIsMissing(slot) }
         // As bad as one that never answers, although it may have failed quickly
         if network.isSatisfied, failure == .timedOut || failure.isServerTrouble { noteTime(of: slot, atLeast: configuration.stallDeadline) }
@@ -626,6 +632,7 @@ extension PlaybackQueue {
                 // A film is open before it has a player
                 let limit = slot.isOpened || slot.isStored ? patience : Self.openingTime(slot.video?.mp4File.duration, patience: patience)
                 // One that has shown its picture may take longer to come back to it, unless something is wrong at this place
+                tellPriority(slot)
                 if isStarved(slot) {
                     waitForFilm(slot)
                 } else if !slot.hadPicture || !slot.unfit.isEmpty || !slot.tried.isEmpty || slot.skips > 0, let due = slot.pictureDue {
@@ -635,6 +642,7 @@ extension PlaybackQueue {
                     if slot.isStored { checkFilm(slot) } else { playbackFailed(slot, .timedOut) }
                 } else {
                     startRivalIfLate(slot)
+                    startMethodRivalIfStarved(slot)
                 }
             case .waiting:
                 if now >= slot.retryAt { isChanged = true }
@@ -653,6 +661,7 @@ extension PlaybackQueue {
                                                  "state": "\(slot.state)", "host": slot.source?.host ?? ""])
             }
         }
+        probeIfUseful()
         if isChanged { update() }
     }
 
@@ -665,6 +674,7 @@ extension PlaybackQueue {
         if isStarved(slot) {
             slot.stalledSince = nil
             slot.lastProgress = now
+            slot.starvedAt = now
             return
         }
         // A silent video "plays" on without data, with a frozen picture
