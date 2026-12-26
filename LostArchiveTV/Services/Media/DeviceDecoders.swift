@@ -55,7 +55,7 @@ final class DeviceDecoders: @unchecked Sendable {
             let index = try await MP4Index.open(source, fileBytes: size, indexAt: place.lowerBound)
             let tracks = index.tracks.filter { $0.kind == .picture && $0.sampleCount > 0 }
             guard let track = tracks.first(where: \.isEnabled) ?? tracks.first,
-                  let first = try await index.reader(for: track).samples(0..<1).first, first.isKey, index.holds(first) else { return .unknown }
+                  let first = try await index.reader(for: track).samples(0..<1).first, first.isKey, index.holds(first), Int64(first.size) <= IndexedFilm.mostSample else { return .unknown }
             let sample = try await source.exactly(first.place..<first.place + Int64(first.size))
             let entry = try SampleEntry(track.descriptions, kind: .picture).completed(from: sample)
             return await test(picture, sample: sample, entry: entry.box)

@@ -34,7 +34,10 @@ kinds of picture or sound that are not in `CarriedFormats`, more than one sound 
 different descriptions or edits, a film that begins more than a second after a keyframe, and more than 60 s or 8 MB between
 keyframes. Nothing is ever left out silently.
 
-An upload that broke off is as long as what there is of it.
+An upload that broke off is as long as what there is of it: the last sample of every fragment on the list is in the file.
+
+A damaged index can promise anything. `MP4Error.tooLarge` stands for films of more than 48 hours or 100,000 fragments, fragments of
+more than 32 MB and single samples of more than 16 MB. Nothing is loaded for them.
 
 ## Listening to a player in tests
 

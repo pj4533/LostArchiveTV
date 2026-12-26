@@ -32,14 +32,31 @@ extension MP4Suites {
                         count += try await reader.samples(group.lowerBound..<min(group.upperBound, group.lowerBound + 2000)).count
                     } catch is MP4Error {}
                 }
+                try await play(index, source)
             } catch is MP4Error {}
             #expect(await source.bytesRead < 100 * source.size + 1_000_000)
             return count
         }
 
+        /// Opens it as a film that is played, with every table that this takes, and makes the fragments at its ends.
+        private func play(_ index: MP4Index, _ source: CountingReader) async throws {
+            let began = ProcessInfo.processInfo.systemUptime
+            defer { #expect(ProcessInfo.processInfo.systemUptime - began < 5, "Nobody waits for that") }
+            let film = try await IndexedFilm(index: index, content: source, pictures: nil, sounds: nil), pieces = film.plan.pieces
+            #expect(!pieces.isEmpty && pieces.count <= FragmentPlan.Limits().mostPieces)
+            for number in Set([0, pieces.count - 1]) {
+                do {
+                    let data = try await film.fragment(number)
+                    #expect(Int64(data.count) <= IndexedFilm.mostFragment + 32 * Int64(MP4SampleReader.mostSamples))
+                } catch is MP4Error {}
+            }
+        }
+
         private static func smallFilms() throws -> [Data] {
             let film = MadeUpFilm(.init(pictures: 150, packets: 200, hasLongHeaders: true, pictureEdits: [(100, -1), (4000, 2000)]))
-            return [film.wholeFile(), try Data(contentsOf: try MP4IndexTests.clip("mov-h264.mov"))]
+            // One that can be opened for playing, which the first cannot
+            let plain = MadeUpFilm(.init(pictures: 150, packets: 0, pictureEdits: [(4000, 2000)]))
+            return [film.wholeFile(), plain.wholeFile(), try Data(contentsOf: try MP4IndexTests.clip("mov-h264.mov"))]
         }
 
         @Test func filesCutAnywhere_giveAnErrorOrWhatIsLeft() async throws {

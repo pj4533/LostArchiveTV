@@ -32,6 +32,8 @@ struct MadeUpFilm: Sendable {
         var hasUnevenTimes = false
         /// All pictures in one chunk.
         var isOneChunk = false
+        /// One picture takes this many bytes. They exist only when somebody reads them.
+        var largePicture: (number: Int, size: Int)?
     }
 
     let options: Options
@@ -89,7 +91,8 @@ struct MadeUpFilm: Sendable {
             if some > 0 { pictureChunks.append((place, some)) }
             for _ in 0..<some {
                 let number = pictures.count, isKey = heads[number].isIDR
-                let size = options.hasEqualSizes ? 80 : (isKey ? 900 : 60) + random.next(300)
+                var size = options.hasEqualSizes ? 80 : (isKey ? 900 : 60) + random.next(300)
+                if let large = options.largePicture, large.number == number { size = large.size }
                 var offset = times[ranks[number]] + 2 * Self.duration - times[number]
                 if let late = options.lateFrom, number >= late.picture { offset += Int64(late.by) }
                 pictures.append(MP4Sample(number: number, time: times[number], duration: durations[number], offset: offset, place: place,
