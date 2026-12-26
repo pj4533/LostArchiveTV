@@ -117,6 +117,9 @@ struct run {
 };
 
 struct converter {                  // sound.c
+/// Apple's players take the first 2112 samples of every AAC sound for the silence of an encoder, when nothing is said about
+/// it, and in fragments nothing that is said helps. So they play each packet earlier than it is stated by this.
+#define AAC_IS_EARLY_BY 2112
     AVCodecContext *decoder, *encoder;
     SwrContext *resampler;
     AVAudioFifo *waiting;

@@ -306,6 +306,7 @@ static packager_result add_sound(packager_session *s, AVPacket *packet) {
     } else {
         time = film_time(s, time, &s->sound, 1);
         if (time == NONE) return PACKAGER_OK;
+        if (!s->converts_sound && s->sound.output->codec_id == AV_CODEC_ID_AAC) time += AAC_IS_EARLY_BY;
     }
     if (s->converts_sound) return sound_add(s, packet, time);
     return s->sound_filter ? filter_sound(s, packet, time) : copy_sound(s, packet, time);

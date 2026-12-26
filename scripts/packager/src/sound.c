@@ -84,11 +84,11 @@ void sound_close(struct converter *c) {
 }
 
 /// What comes out of the encoder next begins at this block of the grid. Its first packets are later than what it is
-/// given by the silence that it adds, which is not a whole number of blocks.
+/// given by the silence that it adds, which is not a whole number of blocks. The player undoes that.
 static void set_position(packager_session *s, int64_t block) {
     struct converter *c = &s->converter;
     c->next_packet = block * BLOCK;
-    c->position = c->next_packet + c->padding;
+    c->position = c->next_packet + c->padding - AAC_IS_EARLY_BY;
 }
 
 void sound_begin(packager_session *s, double from) {

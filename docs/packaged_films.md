@@ -76,6 +76,10 @@ packets -> decoder (FFmpeg, dav1d) -> whole pictures (bwdif) -> size, shape, tur
   that is wrong; the right one is read from inside the picture (`correct_real_time`).
 - **After a jump** the decoder is a new one, because some old decoders stay at their end when they are only flushed. It gets
   the colour table again, which readers tell only once.
+- **AAC, copied or converted, is stated 2112 samples later than it belongs** (`AAC_IS_EARLY_BY`). AVPlayer takes that many
+  samples for the silence of an encoder in every fragmented film, also after a jump, whatever an edit list says. Measured with
+  AAC-LC of 22 to 48 kHz and HE-AAC: without this, sound was 44 to 96 ms early. FFmpeg's own tools do not do that, so for
+  them the pieces seem to have late sound. AC-3 needs nothing.
 - **Sound** is laid exactly at its time after a jump. A distance that stays (more than 30 ms, four times in a row) is
   corrected, for example after the first packet of WMA.
 
