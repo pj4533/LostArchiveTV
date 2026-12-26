@@ -135,7 +135,7 @@ static void one_round(struct film whole, uint64_t seed, int64_t counts[9]) {
         for (int i = 0, piece = film.first_piece; i < 6; i++) {
             if (any() % 5 == 0) { pipe.reads = 0; pipe.fails_at = 1 + below(20); }
             if (any() % 12 == 0) packager_rest(session);
-            if (any() % 12 == 0) encoder_break(&session->painter);
+            if (any() % 12 == 0) encoder_break(&session->painter, any() % 4 ? 0 : 1 + (int)below(3));
             result = packager_piece(session, piece, any() % 2, &bytes, &facts);
             wants(result != PACKAGER_OK || (bytes.data && bytes.count > 16 && facts.pictures + facts.sounds > 0), "OK without a piece", seed);
             wants(result >= PACKAGER_OK || !bytes.data, "a piece without OK", seed);

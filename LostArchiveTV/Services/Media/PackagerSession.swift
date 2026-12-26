@@ -131,6 +131,18 @@ final class PackagerSession: @unchecked Sendable {
         }
     }
 
+    #if DEBUG
+    /// What the system does while the app is not on screen: it takes the encoder away and refuses the next ones.
+    func loseEncoder(refusals: Int = 0) async {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                if let session { packager_lose_encoder(session, Int32(refusals)) }
+                continuation.resume()
+            }
+        }
+    }
+    #endif
+
     /// About how many bytes converting takes now. What the encoder of the system needs for itself is not known.
     var converterBytes: Int { converterMemory.withLock { $0 } }
 

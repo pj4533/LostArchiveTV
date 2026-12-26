@@ -26,8 +26,10 @@ static packager_result open_decoder(packager_session *s) {
     if (!codec) return fail(s, PACKAGER_NOT_THIS_WAY, "no decoder for %s", avcodec_get_name(input->codec_id));
     AVCodecContext *decoder = painter->decoder = avcodec_alloc_context3(codec);
     if (!painter->frame) painter->frame = av_frame_alloc();
-    if (!decoder || !painter->frame || avcodec_parameters_to_context(decoder, input) < 0)
+    if (!decoder || !painter->frame || avcodec_parameters_to_context(decoder, input) < 0) {
+        avcodec_free_context(&painter->decoder);        // one that is not open must not pass for one that is
         return fail(s, PACKAGER_NO_MEMORY, "no memory for the decoder");
+    }
     decoder->pkt_timebase = s->picture.out;
     // Every thread holds pictures. Large ones take more memory than speed is worth, and a slide show has no hurry
     // but would wait for as many slides as there are threads.
@@ -36,8 +38,10 @@ static packager_result open_decoder(packager_session *s) {
     int error = avcodec_open2(decoder, codec, NULL);
     if (error < 0) {
         avcodec_free_context(&painter->decoder);
-        return fail_av(s, error, PACKAGER_NOT_THIS_WAY, "the decoder cannot be opened");
+        // When it was open before, the film is not to blame. Some decoders say nothing about memory
+        return fail_av(s, error, painter->has_opened ? PACKAGER_NO_MEMORY : PACKAGER_NOT_THIS_WAY, "the decoder cannot be opened");
     }
+    painter->has_opened = true;
     return PACKAGER_OK;
 }
 
@@ -81,6 +85,7 @@ void painter_begin(packager_session *s) {
     // Not flushed: some of the old decoders, such as Sorenson 3's, stay at their end after that
     if (painter->has_fed) avcodec_free_context(&painter->decoder);
     painter->has_fed = false;
+    encoder_discard(painter);
     close_filter(painter);
     av_frame_free(&painter->last);
     av_frame_free(&painter->held);
@@ -336,7 +341,7 @@ int64_t painter_end(const packager_session *s) {
 /// Pictures that are kept in any case. What the decoder keeps of its own depends on the kind of film.
 int64_t painter_bytes(const packager_session *s) {
     const struct painter *painter = &s->painter;
-    if (!painter->decoder) return 0;
+    if (!painter->decoder) return encoder_bytes(painter);
     AVFrame *frame = painter->last ? painter->last : painter->held;
     int64_t one = 0;
     for (int i = 0; frame && i < AV_NUM_DATA_POINTERS && frame->buf[i]; i++) one += (int64_t)frame->buf[i]->size;

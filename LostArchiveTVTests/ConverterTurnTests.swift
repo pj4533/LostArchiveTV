@@ -132,7 +132,8 @@ struct ConverterTurnTests {
             // Only the first time: the next film asks as well, and the answers can come in any order
             let isFirst = !diary.all.contains("slow rests")
             diary.write("slow rests")
-            if isFirst { try? await diary.wait(for: "next begins") }
+            // In a task of its own, which nobody cancels
+            if isFirst { try? await Task { try await diary.wait(for: "next begins") }.value }
             diary.write("slow has rested")
         }
         let next = await film("next", .neighbour, turns, diary), third = await film("third", .neighbour, turns, diary)

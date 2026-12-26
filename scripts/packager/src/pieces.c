@@ -63,7 +63,7 @@ static packager_result open_writer(packager_session *s, AVFormatContext **result
     av_dict_set_int(&options, "video_track_timescale", s->picture.out.den, 0);
     if (error >= 0) error = avformat_write_header(writer, &options);
     av_dict_free(&options);
-    if (error < 0) { close_writer(writer); return fail_av(s, error, PACKAGER_NOT_THIS_WAY, "the writer refuses the tracks"); }
+    if (error < 0) { close_writer(writer); return fail_av(s, error, s->header ? PACKAGER_NO_MEMORY : PACKAGER_NOT_THIS_WAY, "the writer refuses the tracks"); }
     *result = writer;
     return PACKAGER_OK;
 }
@@ -423,7 +423,7 @@ packager_result packager_piece(packager_session *s, int piece, bool alone, packa
     if (result < 0 || !s->written_count) return result;
 
     size_t start = box_at(s, MKBETAG('m','o','o','f'));
-    if (start + 16 > s->written_count) return fail(s, PACKAGER_BROKEN, "the writer gave nothing");
+    if (start + 16 > s->written_count) return fail(s, PACKAGER_NO_MEMORY, "the writer gave nothing");
     memmove(s->written, s->written + start, s->written_count - start);
     *bytes = (packager_bytes){s->written, s->written_count - start};
     s->written = NULL;

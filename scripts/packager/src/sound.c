@@ -144,7 +144,7 @@ static packager_result encode(packager_session *s, bool all) {
         c->block->pts = c->position;
         c->position += BLOCK;
         int error = avcodec_send_frame(c->encoder, c->block);
-        if (error < 0) return fail_av(s, error, PACKAGER_BROKEN, "the sound cannot be encoded");
+        if (error < 0) return fail_av(s, error, PACKAGER_NO_MEMORY, "the sound cannot be encoded");
         packager_result result = take_packets(s);
         if (result != PACKAGER_OK) return result;
     }

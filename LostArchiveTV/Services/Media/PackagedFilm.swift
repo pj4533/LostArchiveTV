@@ -155,6 +155,11 @@ actor PackagedFilm: StoredFilm {
     /// Lets go of what converting needs, for a film that nobody watches for now. Pieces that are made stay.
     func rest() async { await session?.rest() }
 
+    #if DEBUG
+    /// See `PackagerSession.loseEncoder(refusals:)`.
+    func loseEncoder(refusals: Int) async { await session?.loseEncoder(refusals: refusals) }
+    #endif
+
     /// Where a jump may go. AVPlayer waits for ever when it jumps to where it was already told that nothing is.
     func reachable(_ seconds: Double) -> Double {
         guard let end else { return seconds }

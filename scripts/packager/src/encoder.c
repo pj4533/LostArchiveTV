@@ -3,12 +3,13 @@
 #include "internal.h"
 
 #include <VideoToolbox/VideoToolbox.h>
+#include <dispatch/dispatch.h>
 #include <libavutil/intreadwrite.h>
 #include <pthread.h>
 
 /// Pictures that the encoder holds at a time. More only cost memory.
 #define MOST_WAITING 16
-/// No picture takes this long. An encoder that says nothing for so long never will.
+/// Nothing takes this long. An encoder that says nothing for so long never will.
 #define MOST_SECONDS 10
 /// Bits for each dot. The bytes only go from memory to the player, so there is no reason to be sparing.
 #define BITS_PER_DOT 0.25
@@ -29,6 +30,11 @@ struct encoder {
     int done_count;
     uint8_t *parameters;            // the box `avcC`
     size_t parameters_count;
+    bool has_changed;               // a later picture came with other parameters
+    // Finishing happens on a queue, because nothing can make the system return from it
+    dispatch_queue_t queue;
+    bool is_finishing, is_stuck;
+    bool is_abandoned;              // whoever finishes also cleans up
 };
 
 static packager_result lost(packager_session *s, OSStatus status, const char *what) {
@@ -37,11 +43,19 @@ static packager_result lost(packager_session *s, OSStatus status, const char *wh
 
 // ---- What comes out -------------------------------------------------------------------------------------
 
+static bool is_same(const uint8_t *one, size_t one_count, const uint8_t *other, size_t other_count) {
+    return one_count == other_count && !memcmp(one, other, one_count);
+}
+
 static void keep_parameters(struct encoder *e, CMFormatDescriptionRef format) {
-    if (e->parameters || !format) return;
+    if (!format) return;
     CFDictionaryRef atoms = CMFormatDescriptionGetExtension(format, kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms);
     CFDataRef box = atoms ? CFDictionaryGetValue(atoms, CFSTR("avcC")) : NULL;
     if (!box || CFGetTypeID(box) != CFDataGetTypeID() || CFDataGetLength(box) < 7) return;
+    if (e->parameters) {
+        e->has_changed = e->has_changed || !is_same(e->parameters, e->parameters_count, CFDataGetBytePtr(box), (size_t)CFDataGetLength(box));
+        return;
+    }
     e->parameters_count = (size_t)CFDataGetLength(box);
     e->parameters = av_mallocz(e->parameters_count + AV_INPUT_BUFFER_PADDING_SIZE);
     if (e->parameters) memcpy(e->parameters, CFDataGetBytePtr(box), e->parameters_count);
@@ -74,13 +88,20 @@ static void take(void *context, void *picture, OSStatus status, VTEncodeInfoFlag
     if (status != noErr) e->failure = status;
     else if (sample && !packet) e->has_no_memory = true;
     if (packet) {
-        keep_parameters(e, CMSampleBufferGetFormatDescription(sample));
+        if (packet->flags & AV_PKT_FLAG_KEY) keep_parameters(e, CMSampleBufferGetFormatDescription(sample));
         if (e->done_count < (int)(sizeof e->done / sizeof *e->done)) e->done[e->done_count++] = packet;
         else { av_packet_free(&packet); e->has_no_memory = true; }
     }
     e->waiting--;
     pthread_cond_signal(&e->changed);
     pthread_mutex_unlock(&e->lock);
+}
+
+static struct timespec deadline(void) {
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += MOST_SECONDS;
+    return until;
 }
 
 /// Moves what is done into the queue of the session, and waits until the encoder holds at most `most` pictures.
@@ -102,9 +123,7 @@ static packager_result collect(packager_session *s, int most) {
         if (e->failure) { result = lost(s, e->failure, "the encoder stopped"); break; }
         if (e->has_no_memory) { result = fail(s, PACKAGER_NO_MEMORY, "no memory for an encoded picture"); break; }
         if (e->waiting <= most) break;
-        struct timespec until;
-        clock_gettime(CLOCK_REALTIME, &until);
-        until.tv_sec += MOST_SECONDS;
+        struct timespec until = deadline();
         if (pthread_cond_timedwait(&e->changed, &e->lock, &until)) { result = lost(s, 0, "the encoder says nothing"); break; }
     }
     pthread_mutex_unlock(&e->lock);
@@ -158,16 +177,12 @@ static CFDictionaryRef buffer_wishes(int width, int height) {
     return wishes;
 }
 
-void encoder_close(struct painter *painter) {
-    struct encoder *e = painter->encoder;
-    if (!e) return;
-    painter->encoder = NULL;
+static void destroy(struct encoder *e) {
     if (e->session) {
-        // Nothing calls back after this
-        VTCompressionSessionCompleteFrames(e->session, kCMTimeInvalid);
         VTCompressionSessionInvalidate(e->session);
         CFRelease(e->session);
     }
+    if (e->queue) dispatch_release(e->queue);
     for (int i = 0; i < e->done_count; i++) av_packet_free(&e->done[i]);
     av_free(e->parameters);
     pthread_cond_destroy(&e->changed);
@@ -175,12 +190,65 @@ void encoder_close(struct painter *painter) {
     av_free(e);
 }
 
+static void finish_on_queue(void *context) {
+    struct encoder *e = context;
+    OSStatus status = VTCompressionSessionCompleteFrames(e->session, kCMTimeInvalid);
+    pthread_mutex_lock(&e->lock);
+    if (status && !e->failure) e->failure = status;
+    e->is_finishing = false;
+    bool is_abandoned = e->is_abandoned;
+    pthread_cond_broadcast(&e->changed);
+    pthread_mutex_unlock(&e->lock);
+    if (is_abandoned) destroy(e);
+}
+
+/// Waits until the encoder has given everything out. Nothing calls back after this.
+/// - Returns: false when it never does. Then it is only good for `encoder_close`.
+static bool finish(struct encoder *e) {
+    pthread_mutex_lock(&e->lock);
+    if (!e->is_finishing) {
+        e->is_finishing = true;
+        dispatch_async_f(e->queue, e, finish_on_queue);
+    }
+    struct timespec until = deadline();
+    while (e->is_finishing && !e->is_stuck) e->is_stuck = pthread_cond_timedwait(&e->changed, &e->lock, &until);
+    bool is_finished = !e->is_finishing;
+    pthread_mutex_unlock(&e->lock);
+    return is_finished;
+}
+
+void encoder_close(struct painter *painter) {
+    struct encoder *e = painter->encoder;
+    if (!e) return;
+    painter->encoder = NULL;
+    if (e->session && !finish(e)) {
+        // It is still in the hands of the system. If that ever returns, the rest is done there
+        pthread_mutex_lock(&e->lock);
+        bool is_stuck = e->is_abandoned = e->is_finishing;
+        pthread_mutex_unlock(&e->lock);
+        if (is_stuck) return;
+    }
+    destroy(e);
+}
+
+void encoder_discard(struct painter *painter) {
+    struct encoder *e = painter->encoder;
+    if (!e || (!e->waiting && !e->done_count)) return;      // only the thread of the session makes them more
+    if (!finish(e)) { encoder_close(painter); return; }
+    pthread_mutex_lock(&e->lock);
+    for (int i = 0; i < e->done_count; i++) av_packet_free(&e->done[i]);
+    e->done_count = 0;
+    pthread_mutex_unlock(&e->lock);
+}
+
 static packager_result open_encoder(packager_session *s) {
     struct painter *painter = &s->painter;
+    if (painter->refusals > 0) { painter->refusals--; return lost(s, 0, "no encoder, for a test"); }
     struct encoder *e = painter->encoder = av_mallocz(sizeof *e);
     if (!e) return fail(s, PACKAGER_NO_MEMORY, "no memory for the encoder");
     pthread_mutex_init(&e->lock, NULL);
     pthread_cond_init(&e->changed, NULL);
+    e->queue = dispatch_queue_create("PackagerEncoder", NULL);
     e->width = painter->width;
     e->height = painter->height;
     CFDictionaryRef wishes = buffer_wishes(e->width, e->height);
@@ -259,9 +327,13 @@ packager_result encoder_draw(packager_session *s, AVFrame *frame, int64_t time, 
 packager_result encoder_finish(packager_session *s) {
     struct encoder *e = s->painter.encoder;
     if (!e) return PACKAGER_OK;
-    OSStatus status = VTCompressionSessionCompleteFrames(e->session, kCMTimeInvalid);
-    if (status) return lost(s, status, "the encoder does not finish");
-    return collect(s, 0);
+    if (!finish(e)) return lost(s, 0, "the encoder does not finish");
+    packager_result result = collect(s, 0);
+    if (result != PACKAGER_OK) return result;
+    // The player has the header. What was encoded with other parameters would be noise to it
+    const AVCodecParameters *output = s->picture.output;
+    bool is_other = s->header && e->parameters && !is_same(e->parameters, e->parameters_count, output->extradata, (size_t)output->extradata_size);
+    return e->has_changed || is_other ? lost(s, 0, "the encoder is of another kind than the first one") : PACKAGER_OK;
 }
 
 const uint8_t *encoder_parameters(const struct painter *painter, size_t *count) {
@@ -274,6 +346,7 @@ int64_t encoder_bytes(const struct painter *painter) {
     return e ? (int64_t)e->width * e->height * 3 / 2 * MOST_WAITING : 0;
 }
 
-void encoder_break(struct painter *painter) {
+void encoder_break(struct painter *painter, int refusals) {
+    painter->refusals = refusals;
     if (painter->encoder && painter->encoder->session) VTCompressionSessionInvalidate(painter->encoder->session);
 }

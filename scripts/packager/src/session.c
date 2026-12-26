@@ -98,13 +98,15 @@ double packager_piece_start(const packager_session *s, int piece) {
 }
 
 void packager_rest(packager_session *s) {
-    if (!s->converts_picture || !s->painter.decoder) return;
+    if (!s->converts_picture || (!s->painter.decoder && !s->painter.encoder)) return;
     painter_rest(s);
     // The next piece reads from its beginning again
     queue_clear(&s->pictures);
     queue_clear(&s->sounds);
     s->run.is_open = false;
 }
+
+void packager_lose_encoder(packager_session *s, int refusals) { encoder_break(&s->painter, refusals); }
 
 int64_t packager_memory(const packager_session *s) {
     if (!s->converts_picture) return 0;

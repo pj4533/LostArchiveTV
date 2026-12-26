@@ -342,8 +342,8 @@ extension QueueSuites {
         }
 
         /// Packets that every reader passes over make the clip larger than what the store loads at once. It lasts 30 s.
-        private static func padded() throws -> Data {
-            let packet = 188, clip = try Data(contentsOf: QueueTestClips.file("ts-keyframes-10s", type: "mp4"))
+        static func padded(_ name: String = "ts-keyframes-10s", type: String = "mp4") throws -> Data {
+            let packet = 188, clip = try Data(contentsOf: QueueTestClips.file(name, type: type))
             let nothing = Data([0x47, 0x1f, 0xff, 0x10]) + Data(repeating: 0xff, count: packet - 4)
             let padding = (0..<40).reduce(into: Data()) { all, _ in all += nothing }
             var content = Data()

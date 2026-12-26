@@ -29,6 +29,13 @@ scripts/packager/build.sh --mac && scripts/packager/tools/make.sh fuzz
 .build/packager/tools/fuzz 1000 1 LostArchiveTVTests/Clips/*
 ```
 
+`tools/make.sh trouble` makes a second one: it lets memory run out at one moment after the other, lets the encoder hang, and
+expects that the next call works as if nothing had happened. Every film given to it must be one that is converted:
+
+```bash
+scripts/packager/tools/make.sh trouble && .build/packager/tools/trouble LostArchiveTVTests/Clips/wmv2.wmv
+```
+
 Releases (`scripts/testflight.sh`, `ci_scripts/ci_pre_xcodebuild.sh`) run `build.sh` and stop when it fails.
 
 **A new version of FFmpeg or dav1d**: change `sources.lock` (check the signature), run `build.sh`, and follow what

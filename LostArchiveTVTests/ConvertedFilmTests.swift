@@ -1,6 +1,7 @@
 #if canImport(Packager)
 import AVFoundation
 import Foundation
+import os
 import Testing
 @testable import LATV
 
@@ -180,6 +181,79 @@ extension QueueSuites {
             let right = look.distance(to: before.turned), left = look.distance(to: before.turned.turned.turned)
             #expect(min(right, left) < 25 && max(right, left) > 40, "\(right) and \(left)")
             #expect(left < right, "ffmpeg's 90 degrees are against the clock")
+        }
+
+        // MARK: - When the system takes the encoder away
+
+        /// Everything about it that a player would notice.
+        private func check(_ piece: DecodedFile, like whole: DecodedFile, from: Double, to: Double) throws {
+            let expected = zip(whole.pictures, whole.looks).filter { $0.0 > from - 0.001 && $0.0 < to - 0.001 }
+            try #require(piece.pictures.count == expected.count && expected.count > 10)
+            for (index, (time, look)) in expected.enumerated() {
+                #expect(abs(piece.pictures[index] - time) < 0.002)
+                #expect(piece.looks[index].distance(to: look) < 9, "Another picture at \(time)")
+            }
+            #expect(piece.loudness > -40)
+        }
+
+        /// The library itself makes the piece once more. The session is used without the film, which would hide it by trying again.
+        @Test func encoderThatIsTakenAway_isReplacedAtOnce() async throws {
+            let clip = try await PackagedClip("wmv2", type: "wmv", converts: true), whole = try await whole(clip)
+            let source = PackagerSource(clip.file, size: try await clip.store.size(of: clip.file, priority: .current), store: clip.store, priority: .current)
+            let session = PackagerSession(source)
+            let film = try await session.open(start: 0, statedSeconds: nil, copiesAV1: false, converts: true)
+            let header = try await session.header()
+
+            for piece in [0, 1, 2] {
+                await session.loseEncoder()
+                let data = try await session.piece(piece, alone: piece == 0).data
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
+                try (header + data).write(to: url)
+                try check(try await DecodedFile(url), like: whole, from: film.marks[piece], to: film.marks[piece + 1])
+            }
+        }
+
+        /// As in the first moments after the app has come back. Nothing is known against the film, so nobody may hear of it.
+        @Test func encoderThatIsRefusedForAWhile_isWaitedFor() async throws {
+            let clip = try await PackagedClip("wmv2", type: "wmv", converts: true), whole = try await whole(clip)
+            let film = try #require(await clip.film.description)
+            await clip.film.dropMemory()
+            await clip.film.loseEncoder(refusals: 3)
+
+            let piece = try await DecodedFile(clip.file(of: [1]))
+
+            try check(piece, like: whole, from: film.marks[1], to: film.marks[2])
+        }
+
+        /// A jump ends the piece that is being made. Its pictures are still in the encoder, and once came out with the next piece,
+        /// which then could not be written.
+        @Test func pieceThatWasInterrupted_leavesNothingToTheNextOne() async throws {
+            let content = try PackagedFilmTests.padded("ts-late-ac3-mpeg2", type: "m2ts"), held = content.count / 2..<content.count * 9 / 10
+            let isHeld = OSAllocatedUnfairLock(initialState: false)
+            let clip = try await PackagedClip("", type: "", content: content, converts: true, script: { request in
+                let isMissing = request.range.overlaps(held) && isHeld.withLock { $0 }
+                return isMissing ? .stop(max(0, held.lowerBound - request.range.lowerBound)) : .content
+            })
+            try await clip.film.open()
+            let film = try #require(await clip.film.description)
+            isHeld.withLock { $0 = true }
+            await clip.store.dropMemory()
+            var interrupted: Int?
+            for piece in film.pieces / 4..<film.pieces where interrupted == nil {
+                let asking = Task { try await clip.served(FragmentPlaylist.pieceName(piece)) }
+                let isMade = await eventually(timeout: .seconds(1.5)) { clip.film.ledger.stretch(from: film.marks[piece] + 0.01).pieces > 0 }
+                guard !isMade else { continue }
+                interrupted = piece
+                asking.cancel()
+                _ = await asking.result
+            }
+            let piece = try #require(interrupted, "Nothing was held back")
+            isHeld.withLock { $0 = false }
+
+            let decoded = try await DecodedFile(clip.file(of: [piece]))
+
+            #expect(abs(try #require(decoded.pictures.first) - film.marks[piece]) < 0.002)
+            #expect((50...51).contains(decoded.pictures.count), "\(decoded.pictures.count)")
         }
 
         // MARK: - Memory

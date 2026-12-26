@@ -133,6 +133,9 @@ void packager_rest(packager_session *session);
 /// About how many bytes the session holds for converting. What the encoder of the system needs for itself is not in it.
 int64_t packager_memory(const packager_session *session);
 
+/// For tests: the system takes the encoder away, as it does in the background, and gives none the next times.
+void packager_lose_encoder(packager_session *session, int refusals);
+
 /// What went wrong last, for the log.
 const char *packager_message(const packager_session *session);
 

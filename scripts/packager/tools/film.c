@@ -74,7 +74,7 @@ int main(int argc, char **argv) {
         int i = step == -3 ? d.first_piece : step == -2 ? d.pieces - 1 : step == -1 ? d.pieces / 2 : step;
         packager_piece_facts facts;
         // As when the app was in the background
-        if (getenv("BREAK") && step % 3 == 0) encoder_break(&s->painter);
+        if (getenv("BREAK") && step % 3 == 0) encoder_break(&s->painter, 0);
         if (getenv("BREAK") && step % 3 == 1) packager_rest(s);
         double at = now();
         int64_t before = f.bytes; int jumps = f.jumps;

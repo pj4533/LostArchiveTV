@@ -149,7 +149,9 @@ struct colours {
 struct encoder;
 struct painter {                    // painter.c, shape.c, encoder.c
     AVCodecContext *decoder;        // NULL while it rests
+    bool has_opened;                // once before, so that the film is known to be good for it
     struct encoder *encoder;        // the same
+    int refusals;                   // so many encoders are not to be had. For tests
     struct SwsContext *scaler;
     AVFrame *turned;
     int width, height;              // of what comes out. 0 until the first picture
@@ -310,11 +312,13 @@ packager_result encoder_draw(packager_session *s, AVFrame *frame, int64_t time, 
 /// Waits for all of them and puts them into the queue of pictures.
 packager_result encoder_finish(packager_session *s);
 void encoder_close(struct painter *painter);
+/// Throws away what a piece that was interrupted has left in the encoder. The next piece would get it.
+void encoder_discard(struct painter *painter);
 /// The contents of the box `avcC`, once a picture was encoded.
 const uint8_t *encoder_parameters(const struct painter *painter, size_t *count);
 int64_t encoder_bytes(const struct painter *painter);
-/// Does what the system does to an encoder when the app goes to the background. For tests.
-void encoder_break(struct painter *painter);
+/// Does what the system does to an encoder when the app goes to the background, and refuses so many new ones. For tests.
+void encoder_break(struct painter *painter, int refusals);
 
 // converted.c
 /// - Parameter piece: -1 for the header only.

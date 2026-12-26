@@ -93,7 +93,8 @@ packets -> decoder (FFmpeg, dav1d) -> whole pictures (bwdif) -> size, shape, tur
 among equals, one that takes longer than 4 seconds lets the others go first. A film that loses its turn lets go of decoder and
 encoder, and so does a film beside the screen once it can start (`rest`). `PackagedFilm.converterBytes` says how much memory
 converting takes now. While the app is not on screen nobody converts, because the system takes encoders away. An encoder that
-is lost all the same is replaced, and the piece is made again.
+is lost all the same is replaced, and the piece is made again. So is one that says nothing for ten seconds, and one whose
+pictures would not fit the header that the player has. What an interrupted piece left in the encoder is thrown away.
 
 Converted pieces are not kept on disk: the bytes of the film are, and converting them again is faster than playing.
 
