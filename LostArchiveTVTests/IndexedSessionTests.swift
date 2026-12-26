@@ -107,8 +107,7 @@ extension QuietSuites {
             // Each more than half a second before a flash: the listener gets nothing of the first moment after a jump
             for place in [3000.2, 1201.3, 5900.0] {
                 let before = scene.web.sentBytes, began = ProcessInfo.processInfo.systemUptime
-                #expect(await scene.watched.seek(to: place))
-                #expect(abs(scene.watched.time - place) < 0.3)
+                #expect(await scene.watched.item.land(at: place).map { abs($0 - place) < 0.3 } == true)
                 await eventually("a flash after \(place)") { scene.watched.flashes.contains { $0 > place && $0 < place + 4 } }
                 print("SESSION jump to \(place): \(ProcessInfo.processInfo.systemUptime - began) s, \(scene.web.sentBytes - before) bytes")
                 #expect(scene.web.sentBytes - before < 1_500_000)

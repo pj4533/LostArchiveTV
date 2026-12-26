@@ -37,6 +37,11 @@ extension Trait where Self == PlacesTrait {
     static func places(_ places: Places) -> Self { Self(places: places) }
 }
 
+extension Trait where Self == FirstTrait {
+    /// For suites that would keep the whole group waiting in the end: very long tests, or many that cannot run beside each other.
+    static var goesFirst: Self { Self() }
+}
+
 extension Trait where Self == SilenceTrait {
     /// For a test of `QueueSuites` that even the quiet films would disturb: none of them plays while it runs.
     static var withoutQuietFilms: Self { Self() }
@@ -48,9 +53,15 @@ struct AloneTrait: SuiteTrait, TestScoping {
     func provideScope(for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void) async throws {
         // At the start the ordinary unit tests keep the Mac busy, which matters least to the tests that wait
         if test.name == "QueueSuites" { try await Task.sleep(for: .milliseconds(500)) }
-        await Self.place.take()
+        await Self.place.take(.newTest)
         defer { Self.place.giveBack() }
         try await function()
+    }
+}
+
+struct FirstTrait: SuiteTrait, TestScoping {
+    func provideScope(for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void) async throws {
+        try await PlacesTrait.$rank.withValue(.first) { try await function() }
     }
 }
 
@@ -69,6 +80,7 @@ struct PlacesTrait: SuiteTrait, TestTrait, TestScoping {
     fileprivate let places: Places
     /// The place that a test function has waited for, until its first case takes it.
     @TaskLocal private static var reserved: Reserved?
+    @TaskLocal fileprivate static var rank = Places.Rank.newTest
 
     var isRecursive: Bool { true }
 
@@ -78,7 +90,7 @@ struct PlacesTrait: SuiteTrait, TestTrait, TestScoping {
     /// come before that.
     func provideScope(for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void) async throws {
         guard testCase != nil else {
-            await places.take()
+            await places.take(Self.rank)
             let reserved = Reserved()
             defer { if reserved.use() { places.giveBack() } }
             return try await Self.$reserved.withValue(reserved) { try await function() }
@@ -104,7 +116,7 @@ struct PlacesTrait: SuiteTrait, TestTrait, TestScoping {
 final class Places: Sendable {
     static let sideBySide = Places(4), quiet = Places(2)
 
-    enum Rank: Int { case silence, startedTest, newTest }
+    enum Rank: Int { case silence, startedTest, first, newTest }
 
     private struct State {
         var free: Int
@@ -119,7 +131,7 @@ final class Places: Sendable {
         state = Mutex(State(free: count))
     }
 
-    func take(_ rank: Rank = .newTest) async {
+    func take(_ rank: Rank) async {
         await withCheckedContinuation { begin in
             let isFree = state.withLock { state in
                 guard state.free == 0 else { state.free -= 1; return true }

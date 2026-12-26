@@ -66,8 +66,7 @@ extension QuietSuites {
             await eventually("two flashes") { watched.time > 3.5 }
             #expect(watched.flashes.count == 2, "\(watched.flashes)")
 
-            #expect(await watched.seek(to: 6.3))
-            #expect(abs(watched.time - 6.3) < 0.3)
+            #expect(await watched.item.land(at: 6.3).map { abs($0 - 6.3) < 0.3 } == true)
             await eventually("the end") { ending.isReached }
 
             #expect(!watched.isDead, "\(String(describing: watched.error))")
@@ -107,8 +106,7 @@ extension QuietSuites {
             watched.player.play()
             await eventually("moving") { watched.time > 1.5 }
             #expect(watched.pictures > 10)
-            #expect(await watched.seek(to: 3.7))
-            #expect(abs(watched.time - 3.7) < 0.3)
+            #expect(await watched.item.land(at: 3.7).map { abs($0 - 3.7) < 0.3 } == true)
             await eventually("the end") { ending.isReached }
             #expect(!watched.isDead, "\(String(describing: watched.error))")
             #expect(abs(watched.time - 6) < 0.3, "\(watched.time)")

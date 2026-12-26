@@ -49,9 +49,8 @@ extension QuietSuites {
             /// - Returns: seconds until the film moves at the new place.
             func jump(to place: Double) async -> Double {
                 let began = ProcessInfo.processInfo.systemUptime
-                let target = CMTime(seconds: place, preferredTimescale: 600)
-                #expect(await item.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero))
-                #expect(abs(time - place) < 0.3, "Landed at \(time) instead of \(place)")
+                let landed = await item.land(at: place)
+                #expect(landed.map { abs($0 - place) < 0.3 } == true, "Landed at \(landed ?? -1) instead of \(place)")
                 #expect(await eventually { self.time > place + 0.2 }, "Does not move at \(place): \(String(describing: item.error))")
                 return ProcessInfo.processInfo.systemUptime - began
             }

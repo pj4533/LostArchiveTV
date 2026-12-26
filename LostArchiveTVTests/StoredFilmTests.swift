@@ -6,7 +6,7 @@ import Testing
 
 extension QuietSuites {
     /// Films in pieces, all the way: a web server that misbehaves, the byte store, the server in the app, and AVPlayer.
-    @MainActor @Suite(.timeLimit(.minutes(3))) struct StoredFilmTests {
+    @MainActor @Suite(.timeLimit(.minutes(3)), .goesFirst) struct StoredFilmTests {
         /// One film in one player.
         @MainActor private final class Scene {
             let film: FragmentedFilm
@@ -87,9 +87,7 @@ extension QuietSuites {
 
             for place in [31.3, 12.7, 36.1] {
                 let began = Self.now
-                let target = CMTime(seconds: place, preferredTimescale: 600)
-                #expect(await scene.item.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero))
-                #expect(abs(scene.time - place) < 0.3)
+                #expect(await scene.item.land(at: place).map { abs($0 - place) < 0.3 } == true)
                 await eventually("a picture at \(place)") { scene.hasPicture }
                 await eventually("moving at \(place)") { scene.time > place + 0.5 }
                 #expect(Self.now - began < 5)
