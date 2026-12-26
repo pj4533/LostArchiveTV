@@ -705,7 +705,7 @@ extension PlaybackQueue {
         guard let reading = slot.lastReading else { return }
         // A film that waits for bytes goes on by itself when they come. No nudge, and nothing to hold against it.
         if isStarved(slot) {
-            slot.stalledSince = nil
+            stallEnded(slot)
             slot.lastProgress = now
             slot.starvedAt = now
             return
@@ -726,10 +726,18 @@ extension PlaybackQueue {
                 player.playImmediately(atRate: max(player.rate, 1))
             }
         } else {
-            slot.stalledSince = nil
+            stallEnded(slot)
             // The source has proven itself
             if slot.attempts > 0, reading.time > slot.startTime + 5 { clearFailures(slot) }
         }
+    }
+
+    /// The other loads made way for the video on screen, see `load`. They go on now, and not only when something else happens.
+    /// A player that has just been started looks stalled for a moment as well.
+    private func stallEnded(_ slot: QueueSlot) {
+        guard slot.stalledSince != nil else { return }
+        slot.stalledSince = nil
+        scheduleUpdate()
     }
 
     /// Time in which no data could arrive does not count.

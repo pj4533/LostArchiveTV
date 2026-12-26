@@ -264,8 +264,10 @@ struct SlimmingTests {
     }
 
     /// Every place for a player counts then. The videos that were just left have all they need.
-    @Test
-    func flickingWithSlowServers_loadsGetThePlacesOfVideosThatHavePassed() async throws {
+    /// - Parameter seemsStalled: a check comes just when each video begins to play, and takes that for a stall. Until the next one,
+    /// the other loads have to wait. They must not wait any longer.
+    @Test(arguments: [false, true])
+    func flickingWithSlowServers_loadsGetThePlacesOfVideosThatHavePassed(seemsStalled: Bool) async throws {
         let clip = try await QueueTestClips.shared.clip(seconds: 120)
         let server = try await TestVideoServer.start(serving: clip)
         defer { server.stop() }
@@ -280,7 +282,11 @@ struct SlimmingTests {
         await eventually("all places are taken") { queue.readyAhead(3) && queue.livePlayers == configuration.mostPlayers }
         for _ in 0..<3 {
             queue.advance()
-            try await Task.sleep(for: .milliseconds(300))
+            // Until everything else that follows a swipe is over
+            for _ in 0..<30 {
+                if seemsStalled { queue.current?.stalledSince = ProcessInfo.processInfo.systemUptime }
+                try await Task.sleep(for: .milliseconds(10))
+            }
         }
         await eventually("given up", within: 1.5) { queue.behind.dropLast().allSatisfy { $0.player == nil && $0.isPrimed } && queue.livePlayers == configuration.mostPlayers }
         #expect(queue.next?.isReady == true && queue.previous?.isReady == true)
