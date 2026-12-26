@@ -28,7 +28,8 @@ extension QueueSuites {
             var error: String?
 
             var hasPicture: Bool { error == nil && flashes.first.map { abs($0 - 1) < 0.25 } ?? false }
-            var hasSound: Bool { error == nil && level ?? -99 > -40 && tones?.first.map { abs($0 - 1) < 0.06 } ?? false }
+            /// MP3 at the low rate blurs the start of a tone by up to three of its frames of 26 ms.
+            var hasSound: Bool { error == nil && level ?? -99 > -40 && tones?.first.map { abs($0 - 1) < 0.08 } ?? false }
         }
 
         /// All clips, several at a time: one after the other they would take two minutes. Every test looks at the same run.
@@ -50,7 +51,7 @@ extension QueueSuites {
                 seen.picture = try SampleEntry(film.picture.track.descriptions, kind: .picture).format
                 seen.sound = try film.sound.map { try SampleEntry($0.track.descriptions, kind: .sound).format }
                 let playback = StoredFilmPlayback(session, server: MediaServer())
-                let watched = try WatchedPlayer(try await playback.asset())
+                let watched = WatchedPlayer(try await playback.asset())
                 watched.player.play()
                 let deadline = Date().addingTimeInterval(12)
                 while !watched.isDead, watched.time < 2, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }

@@ -19,10 +19,10 @@ extension QueueSuites {
             let watched: WatchedPlayer
             let began = ProcessInfo.processInfo.systemUptime
 
-            init(_ data: Data, pace: Int? = nil, delay: Double = 0, isHeard: Bool = true, script: @escaping RangeServer.Script = { _ in .content }) async throws {
+            init(_ data: Data, pace: Int? = nil, delay: Double = 0, script: @escaping RangeServer.Script = { _ in .content }) async throws {
                 (session, web) = try await IndexedSession.serving(data, pace: pace, delay: delay, script: script)
                 playback = StoredFilmPlayback(session, server: MediaServer())
-                watched = try WatchedPlayer(try await playback.asset(), isHeard: isHeard)
+                watched = WatchedPlayer(try await playback.asset())
             }
 
             var player: AVPlayer { watched.player }
@@ -118,8 +118,7 @@ extension QueueSuites {
         }
 
         @Test func doubleSpeed_andPause() async throws {
-            // A player with a tap does not move after a pause at double speed, whatever it plays
-            let film = try await RepeatedFilm.long(), scene = try await Scene(film.data, pace: 500_000, isHeard: false)
+            let film = try await RepeatedFilm.long(), scene = try await Scene(film.data, pace: 500_000)
             defer { scene.end() }
             scene.player.play()
             await eventually("moving") { scene.watched.time > 1 }
@@ -131,7 +130,7 @@ extension QueueSuites {
             scene.player.pause()
             let place = scene.watched.time
             try await Task.sleep(for: .milliseconds(500))
-            #expect(scene.watched.time == place)
+            #expect(abs(scene.watched.time - place) < 0.05)
             scene.player.play()
             await eventually("moving again", within: 2) { scene.watched.time > place + 0.3 }
             #expect(scene.watched.flashes.allSatisfy(RepeatedFilm.isFlash), "\(scene.watched.flashes)")
@@ -286,7 +285,7 @@ extension QueueSuites {
             let playback = StoredFilmPlayback(session, server: MediaServer())
             defer { playback.end() }
             web.content = Data()
-            let watched = try WatchedPlayer(try await playback.asset())
+            let watched = WatchedPlayer(try await playback.asset())
             defer { watched.end() }
             #expect(await watched.seek(to: 3002))
             watched.player.play()

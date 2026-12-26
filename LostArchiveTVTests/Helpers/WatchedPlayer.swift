@@ -18,22 +18,16 @@ final class WatchedPlayer {
     private(set) var ending: Error?
 
     private let flashFinder: FlashFinder
-    private var meter: Any?
-    private var finder: Any?
+    private var listener: Any?
     private var observer: NSObjectProtocol?
 
-    /// - Parameter isHeard: whether to listen. It takes a tap, with which AVPlayer behaves a little differently.
-    init(_ asset: AVURLAsset, isHeard: Bool = true) throws {
+    init(_ asset: AVURLAsset) {
         item = AVPlayerItem(asset: asset)
         flashFinder = FlashFinder(item)
         StoredFilmPlayback.configure(item)
         player.volume = 0
-        if isHeard, #available(iOS 27.0, macOS 27.0, *) {
-            meter = try SoundMeter(item)
-            // Works for films in fragments only
-            if asset.url.pathExtension == "m3u8" { finder = ToneFinder(item) }
-            player.volume = SoundMeter.volume
-        }
+        // Works for films in fragments only
+        if #available(iOS 27.0, macOS 27.0, *), asset.url.pathExtension == "m3u8" { listener = SoundListener(item) }
         observer = NotificationCenter.default.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main) { [weak self] note in
             let error = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
             MainActor.assumeIsolated { self?.ending = error ?? CocoaError(.featureUnsupported) }
@@ -48,15 +42,15 @@ final class WatchedPlayer {
     var time: Double { item.currentTime().seconds }
     var isDead: Bool { item.status == .failed || ending != nil }
     var error: Error? { ending ?? item.error }
-    /// In decibels below full scale. Nil where a player cannot be listened to.
+    /// The loudest moment, in decibels below full scale. Nil where a player cannot be listened to.
     var level: Double? {
         guard #available(iOS 27.0, macOS 27.0, *) else { return nil }
-        return (meter as? SoundMeter)?.level
+        return (listener as? SoundListener)?.level
     }
-    /// When a tone began, in the time of the player. The player decodes ahead, so they can lie in the future.
+    /// When tones began, in the time of the player. They can lie in the future.
     var tones: [Double]? {
         guard #available(iOS 27.0, macOS 27.0, *) else { return nil }
-        return (finder as? ToneFinder)?.tones
+        return (listener as? SoundListener)?.tones
     }
 
     func seek(to seconds: Double) async -> Bool {
@@ -65,7 +59,7 @@ final class WatchedPlayer {
 
     func end() {
         flashFinder.end()
-        finder = nil
+        listener = nil
         observer.map(NotificationCenter.default.removeObserver)
         player.replaceCurrentItem(with: nil)
     }
