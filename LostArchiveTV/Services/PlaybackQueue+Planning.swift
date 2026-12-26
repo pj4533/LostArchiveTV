@@ -102,7 +102,8 @@ extension PlaybackQueue {
         let isEnough: ([QueueSlot]) -> Bool = { slots in
             slots.count >= wanted * 2 || slots.filter { !$0.isSlow && !$0.isUnavailable }.count >= wanted
         }
-        while planHold == nil || ahead.isEmpty, !isEnough(ahead),
+        // Also with nothing ahead: when everything is gone, that would be one lookup after the other without a pause
+        while planHold == nil, !isEnough(ahead),
               let descriptor = source.descriptor(after: (ahead.last ?? current)?.descriptor.position, context: context) {
             ahead.append(QueueSlot(descriptor: descriptor))
             if source.isUnordered { remember(descriptor.identifier.identifier) }

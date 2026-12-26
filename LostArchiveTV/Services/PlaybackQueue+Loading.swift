@@ -141,6 +141,8 @@ extension PlaybackQueue {
 
     private func useNextSource(_ slot: QueueSlot) {
         guard let source = nextSource(of: slot) else { return endRound(slot) }
+        // Its requests go on for a minute otherwise, also without a player
+        if let old = slot.video?.asset, !allSlots.contains(where: { $0 !== slot && $0.video?.asset === old }) { old.cancelLoading() }
         slot.source = source
         slot.video = slot.video?.playing(from: source)
         slot.forgetData()

@@ -90,10 +90,10 @@ extension PlaybackQueue {
         guard let key = fileKey(of: slot) else { return wait(slot, .fileMissing) }
         if statuses.values.contains(where: { $0.map { (200..<300).contains($0) } ?? false }) {
             evidence[key] = nil
-            return wait(slot, .fileMissing)
+            return wait(slot, .badAnswer)
         }
         // While nobody answers, nothing is learned
-        guard statuses.values.allSatisfy({ $0.map { [401, 403, 404, 410].contains($0) } ?? false }) else { return wait(slot, .fileMissing) }
+        guard statuses.values.allSatisfy({ $0.map { [401, 403, 404, 410].contains($0) } ?? false }) else { return wait(slot, .badAnswer) }
         evidence[key, default: GoneEvidence()].add(StatusEvidence.Look(at: now, statuses: statuses))
         guard let known = evidence[key] else { return wait(slot, .fileMissing) }
         let hosts = Set(statuses.keys.compactMap(\.host))
@@ -120,7 +120,8 @@ extension PlaybackQueue {
             slot.resumeTime = nil
             return wait(slot, .undecodable)
         }
-        // The player knows only what it was sent. A page in place of the file looks like a file of no known kind.
+        // The player knows only what it was sent. A page in place of the file looks like a file of no known kind, and so does
+        // status 403 (iOS 27).
         guard let name = slot.unfit.first(where: { ![.noPicture, .decodeFailed].contains($0.value) })?.key,
               let file = slot.sources.first(where: { $0.file.name == name })?.file else { return conclude(slot) }
         slot.state = .waiting
@@ -134,7 +135,7 @@ extension PlaybackQueue {
                 self.conclude(slot)
             } else {
                 self.forgetWays(slot)
-                self.wait(slot, .badAnswer)
+                self.askServers(about: slot)
             }
             self.update()
         }
@@ -169,7 +170,13 @@ extension PlaybackQueue {
         }
         evidence[slot.identifier] = nil
         if let key = fileKey(of: slot) { evidence[key] = nil }
-        let twins = allSlots.filter { $0 !== slot && !$0.isReady && (slot.video == nil ? $0.identifier == slot.identifier && $0.video == nil : $0.isSameVideo(as: slot)) }
+        if let name = slot.descriptor.chosenFile, slot.video != nil { endedVideos[slot.identifier, default: [:]][name] = verdict }
+        // An item can hold other videos that play
+        let isWholeItem = slot.video.map { endedVideos[slot.identifier]?.count ?? 0 >= $0.totalFiles } ?? true
+        let twins = allSlots.filter { other in
+            guard other !== slot, other.identifier == slot.identifier, !other.isReady else { return false }
+            return other.video == nil ? isWholeItem : other.isSameVideo(as: slot)
+        }
         for ended in [slot] + twins {
             ended.releasePlayer()
             ended.isSlow = false
@@ -178,15 +185,13 @@ extension PlaybackQueue {
             case .setAside(let need): ended.state = .setAside(need)
             }
         }
-        if let name = slot.descriptor.chosenFile, slot.video != nil { endedVideos[slot.identifier, default: [:]][name] = verdict }
-
         guard source.isUnordered else { return }
-        // An item can hold other videos that play
-        if slot.video.map({ endedVideos[slot.identifier]?.count ?? 0 >= $0.totalFiles }) ?? true { unplayable[slot.identifier] = verdict }
+        if isWholeItem { unplayable[slot.identifier] = verdict }
         failureStreak += 1
         if failureStreak >= Self.streakLimit {
+            // Short, because there may be nothing left to swipe to
             let step = min(failureStreak - Self.streakLimit, configuration.backoff.count - 1)
-            planHold = now + (step >= 0 ? configuration.backoff[step] : 1)
+            planHold = now + (step >= 0 ? min(configuration.backoff[step], 4) : 1)
         }
     }
 
