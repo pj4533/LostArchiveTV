@@ -148,6 +148,7 @@ struct StoredQueueTests {
         let session = try #require(odd.session)
         #expect(!session.stretch(from: 21).isEnough && !session.isStarved(at: 21))
         scene.queue.buildWhereItIs(odd, SlotReadiness.Snapshot(status: .readyToPlay, time: 21))
+        #expect(odd.opening != nil, "the queue asks, and does not leave it to the player")
         await eventually("made") { session.stretch(from: 21).isEnough }
         #expect(odd.attempts == 0 && odd.source?.method == .indexed)
     }
