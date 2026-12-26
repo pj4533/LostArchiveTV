@@ -505,6 +505,7 @@ def report(out):
         "prev_ready_s": stats([r["prev_ready_s"] for r in rows if r["prev_ready_s"] is not None]),
         "stalls_over_10s": len(stalls),
         "failed": [{k: e.get(k) for k in ("id", "reason", "attempts")} for e in events if e["evt"] == "slot_failed"],
+        "set_aside": [{k: e.get(k) for k in ("id", "kind", "reason")} for e in events if e["evt"] == "set_aside"],
         "slow": sorted({e["id"] for e in during if e["evt"] == "slot_slow"}),
         "retries": sum(e["evt"] == "slot_retry" for e in during),
         "refused_after_gate": sum(e["evt"] == "refused" and e.get("reason") != "end" for e in during),

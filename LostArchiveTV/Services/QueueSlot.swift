@@ -22,7 +22,9 @@ final class QueueSlot: ObservableObject, Identifiable {
         /// The last attempt failed. Another one follows by itself.
         case waiting
         /// Proven unplayable.
-        case unavailable(PlaybackFailure)
+        case unavailable(Proof)
+        /// The app has no way to play it yet, or not on this device now. Nothing more is loaded.
+        case setAside(Need)
     }
 
     nonisolated let id = UUID()
@@ -52,7 +54,13 @@ final class QueueSlot: ObservableObject, Identifiable {
     var isReady: Bool { state == .ready }
     /// A swipe to it plays at once, or a moment later.
     var isSwipeReady: Bool { isReady || isPrimed }
-    var isUnavailable: Bool { if case .unavailable = state { return true } else { return false } }
+    /// It will not play, for whichever reason. Home passes it over, and a list says so.
+    var isUnavailable: Bool {
+        switch state {
+        case .unavailable, .setAside: return true
+        case .idle, .resolving, .buffering, .ready, .waiting: return false
+        }
+    }
     var isLoading: Bool { state == .resolving || state == .buffering }
 
     // MARK: - Bookkeeping, for the queue only
@@ -132,8 +140,10 @@ final class QueueSlot: ObservableObject, Identifiable {
     var source: PlaybackSource?
     /// Sources that failed in this round, with their reasons.
     var failures: [URL: PlaybackFailure] = [:]
-    /// Lookups in a row that gave a lasting reason not to play.
-    var failedLookups = 0
+    /// Files that are here and still did not play, by name. They are not loaded again, from wherever.
+    var unfit: [String: PlaybackFailure] = [:]
+    /// Waits in a row. Each is longer than the one before.
+    var waits = 0
     /// Times in a row that the device had no decoder or memory left for it.
     var shortages = 0
 
@@ -192,6 +202,7 @@ final class QueueSlot: ObservableObject, Identifiable {
         switch state {
         case .ready: return "ready"
         case .unavailable: return "unavailable"
+        case .setAside: return "set_aside"
         case _ where isPrimed: return "primed"
         case .waiting: return "waiting"
         case .idle: return video == nil ? "planned" : "parked"

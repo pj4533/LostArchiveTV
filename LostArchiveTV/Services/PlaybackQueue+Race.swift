@@ -61,6 +61,9 @@ extension PlaybackQueue {
     func firstDataArrived(_ slot: QueueSlot) {
         lastPicture = now
         slot.hadPicture = true
+        if !slot.isPrimed, slot.heldBytes > 0, let host = slot.source?.playURL.host {
+            configuration.inspector.record.noteFile(of: slot.identifier, host: host)
+        }
         if !slot.isTimed, !slot.isPrimed { usedBytes += slot.heldBytes }
         noteTime(of: slot)
         if slot.rival != nil { endRace(slot) }

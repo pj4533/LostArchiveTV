@@ -232,7 +232,7 @@ struct ListFeedTests {
     @Test
     func favoriteThatDoesNotLoad_canStillBeRemoved() async throws {
         let manager = try makeFavorites(["gone", "b"])
-        let model = favorites(manager, try await library(["gone": .fails(.itemUnavailable)]))
+        let model = favorites(manager, try await library(["gone": .fails(.itemIsDark)]))
         model.play(at: 0)
         await eventually("reported") { model.feedQueue.current?.isUnavailable == true }
         #expect(model.currentIdentifier == "gone", "an unavailable favorite keeps its place")
@@ -287,10 +287,10 @@ struct ListFeedTests {
 
     @Test
     func unavailableResult_saysSo_andTheOthersPlay() async throws {
-        let model = try search(["gone", "b"], await library(["gone": .fails(.itemUnavailable)]))
+        let model = try search(["gone", "b"], await library(["gone": .fails(.itemIsDark)]))
         model.play(at: 0)
         #expect(model.currentTitle == "Title of gone")
-        await eventually("reported") { model.feedQueue.current?.state == .unavailable(.itemUnavailable) }
+        await eventually("reported") { model.feedQueue.current?.proven == .takenDown }
         await eventually("the next one is ready") { model.feedQueue.next?.isReady == true }
         model.feedQueue.advance()
         #expect(model.feedQueue.isPlayingCurrent && model.currentIdentifier == "b")

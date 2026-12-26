@@ -29,6 +29,7 @@ class VideoPlayerViewModel: QueueFeedViewModel {
 
         PreloadingIndicatorManager.shared.registerHome(feedQueue)
         followHealth()
+        followVerdicts()
         observeSettings()
         start()
     }
@@ -59,7 +60,7 @@ class VideoPlayerViewModel: QueueFeedViewModel {
 
     /// The button on the error screen.
     func retry() {
-        feedQueue.revalidate()
+        feedQueue.revalidate(everything: true)
         startOver()
     }
 
@@ -78,18 +79,29 @@ class VideoPlayerViewModel: QueueFeedViewModel {
             for _ in 0..<Int(Self.launchPatience) {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 guard let self, self.feedQueue.current == nil, self.errorMessage == nil else { return }
-                if self.isPresetGone {
-                    return self.showLaunchError("The videos in this preset are no longer available. Choose another preset in Settings.")
-                }
+                if self.isPresetGone(self.feedQueue.unplayable) { return self.showPresetGone() }
             }
             self?.showLaunchError("The Internet Archive is not responding. Still trying to load a video.")
         }
     }
 
-    /// The preset has only single videos, and none of them can be played. The queue goes on asking for them, but
-    /// waiting will hardly help (issue #202).
-    private var isPresetGone: Bool {
-        pool.collections.isEmpty && !pool.identifiers.isEmpty && pool.identifiers.isSubset(of: feedQueue.unplayable)
+    /// The preset has only single videos, and none of them can be played, so waiting will not help (issue #202).
+    private func isPresetGone(_ unplayable: [String: Verdict]) -> Bool {
+        pool.collections.isEmpty && !pool.identifiers.isEmpty && pool.identifiers.isSubset(of: unplayable.keys)
+    }
+
+    private func showPresetGone() {
+        showLaunchError("The videos in this preset are no longer available. Choose another preset in Settings.")
+    }
+
+    /// Some proofs take longer than `launchPatience`.
+    private func followVerdicts() {
+        feedQueue.$unplayable
+            .sink { [weak self] unplayable in
+                guard let self, self.feedQueue.current == nil, self.isPresetGone(unplayable) else { return }
+                self.showPresetGone()
+            }
+            .store(in: &feedSubscriptions)
     }
 
     private func showLaunchError(_ message: String) {
@@ -116,9 +128,11 @@ class VideoPlayerViewModel: QueueFeedViewModel {
         switch health {
         case .offline:
             showLaunchError(NetworkError.noInternetConnection.localizedDescription)
+        case .exhausted where isPresetGone(feedQueue.unplayable):
+            showPresetGone()
         case .exhausted:
             showLaunchError("No videos found for the home feed. Choose another preset in Settings.")
-        case .ok where errorMessage != nil && !isPresetGone:
+        case .ok where errorMessage != nil && !isPresetGone(feedQueue.unplayable):
             startOver()
         case .ok, .recovering:
             break

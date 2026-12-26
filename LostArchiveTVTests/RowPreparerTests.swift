@@ -109,7 +109,7 @@ struct RowPreparerTests {
 
     @Test
     func rowsThatFailOrHang_makeRoomForTheOthers() async throws {
-        let library = try await library(["gone": .fails(.itemUnavailable), "hangs": .never, "hangs too": .never])
+        let library = try await library(["gone": .fails(.itemIsDark), "hangs": .never, "hangs too": .never])
         let rows = makeRows(library)
         identifiers(["hangs", "gone", "hangs too", "a", "b"]).forEach(rows.rowAppeared)
         await eventually("others prepared") { rows.preparedRows == ["a", "b"] && rows.isIdle }

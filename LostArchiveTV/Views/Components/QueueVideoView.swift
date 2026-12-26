@@ -147,7 +147,7 @@ private struct StillFrameView: View {
 }
 
 /// What the user is waiting for, when a video takes a moment, or why it will not play.
-private struct SlotStatusView: View {
+struct SlotStatusView: View {
     @ObservedObject var slot: QueueSlot
     let isOffline: Bool
     let tryAnother: (() -> Void)?
@@ -155,10 +155,10 @@ private struct SlotStatusView: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            if case .unavailable(let failure) = slot.state {
+            if let explanation = Self.explanation(slot.state) {
                 Image(systemName: "film")
                     .font(.largeTitle)
-                Text(Self.explanation(failure))
+                Text(explanation)
                     .multilineTextAlignment(.center)
                 if let tryAnother {
                     Button("Try Another Video", action: tryAnother)
@@ -189,10 +189,16 @@ private struct SlotStatusView: View {
         }
     }
 
-    private static func explanation(_ failure: PlaybackFailure) -> String {
-        switch failure {
-        case .itemUnavailable, .fileMissing: "This video is no longer available on Archive.org"
-        default: "This video cannot be played"
+    /// Nil while there is still something to wait for.
+    static func explanation(_ state: QueueSlot.State) -> String? {
+        switch state {
+        case .unavailable(let proof):
+            switch proof.reason {
+            case .takenDown, .goneEverywhere: "This video is no longer available on Archive.org"
+            case .noVideoInItem, .everyVideoPrivate, .nothingInside, .noDecoderForIt: "This video cannot be played"
+            }
+        case .setAside: "This video cannot be played"
+        case .idle, .resolving, .buffering, .ready, .waiting: nil
         }
     }
 }

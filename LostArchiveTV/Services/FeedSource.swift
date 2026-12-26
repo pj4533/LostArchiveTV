@@ -35,7 +35,7 @@ struct FeedDescriptor: Equatable, Sendable {
 struct FeedContext {
     /// Identifiers that were in the queue, oldest first.
     var recent: [String] = []
-    /// Identifiers proven unplayable.
+    /// Identifiers that will not play. An unordered feed does not offer them.
     var failed: Set<String> = []
 }
 
@@ -52,8 +52,15 @@ protocol FeedSource: AnyObject {
     func descriptor(at position: FeedPosition) -> FeedDescriptor?
     func descriptor(after position: FeedPosition?, context: FeedContext) -> FeedDescriptor?
     func descriptor(before position: FeedPosition) -> FeedDescriptor?
+    /// The queue could not load this one so far and needs its place. It should come again later.
+    func putBack(_ identifier: ArchiveIdentifier)
     /// Drops everything prepared in advance, because the pool of videos changed.
     func reset()
+}
+
+extension FeedSource {
+    /// Entries of a list keep their places.
+    func putBack(_ identifier: ArchiveIdentifier) {}
 }
 
 // MARK: - Random (home)
@@ -70,11 +77,18 @@ final class RandomFeedSource: FeedSource {
     private let pick: Picker
     private let stockSize: Int
     private let retryDelay: Double
+    /// Seconds until a video that was put back is offered again. Longer from the second time on.
+    private let returnDelays: (first: Double, later: Double)
+    private var putBack: [(identifier: ArchiveIdentifier, due: Double)] = []
+    private var timesPutBack: [String: Int] = [:]
     private var stock: [ArchiveIdentifier] = []
     private var refill: Task<Void, Never>?
     private var generation = 0
 
-    init(stockSize: Int = 12, retryDelay: Double = 2, pick: @escaping Picker) {
+    private var now: Double { ProcessInfo.processInfo.systemUptime }
+
+    init(stockSize: Int = 12, retryDelay: Double = 2, returnDelays: (first: Double, later: Double) = (60, 300), pick: @escaping Picker) {
+        self.returnDelays = returnDelays
         self.stockSize = stockSize
         self.retryDelay = retryDelay
         self.pick = pick
@@ -85,14 +99,22 @@ final class RandomFeedSource: FeedSource {
     }
 
     func descriptor(after position: FeedPosition?, context: FeedContext) -> FeedDescriptor? {
-        let recent = Set(context.recent)
+        putBack.removeAll { context.failed.contains($0.identifier.identifier) }
+        if let index = putBack.firstIndex(where: { $0.due <= now }) {
+            let identifier = putBack.remove(at: index).identifier
+            SwipeMetrics.event("redrawn", ["id": identifier.identifier])
+            return FeedDescriptor(identifier: identifier)
+        }
+        let recent = Set(context.recent), hidden = context.failed.union(putBack.map(\.identifier.identifier))
+        // Offering what will not play would only make the queue ask for it again and again
+        stock.removeAll { hidden.contains($0.identifier) }
         // Stock was picked a while ago: prefer entries that are still new, then anything but the latest video.
-        let index = stock.firstIndex { !recent.contains($0.identifier) && !context.failed.contains($0.identifier) }
-            ?? stock.firstIndex { !context.failed.contains($0.identifier) && $0.identifier != context.recent.last }
+        let index = stock.firstIndex { !recent.contains($0.identifier) }
+            ?? stock.firstIndex { $0.identifier != context.recent.last }
             ?? stock.indices.first
         let choice = index.map { stock.remove(at: $0) }
         if stock.count < stockSize / 2 {
-            refillStock(recent: context.recent + (choice.map { [$0.identifier] } ?? []), failed: context.failed)
+            refillStock(recent: context.recent + (choice.map { [$0.identifier] } ?? []), failed: hidden)
         }
         return choice.map { FeedDescriptor(identifier: $0) }
     }
@@ -106,6 +128,13 @@ final class RandomFeedSource: FeedSource {
         refill = nil
         isLoading = false
         stock = []
+        putBack = []
+    }
+
+    func putBack(_ identifier: ArchiveIdentifier) {
+        let times = timesPutBack[identifier.identifier, default: 0]
+        timesPutBack[identifier.identifier] = times + 1
+        putBack.append((identifier, now + (times == 0 ? returnDelays.first : returnDelays.later)))
     }
 
     private func refillStock(recent: [String], failed: Set<String>) {
@@ -121,6 +150,7 @@ final class RandomFeedSource: FeedSource {
             } catch {
                 Logger.metadata.error("Could not pick videos for the home feed: \(error.localizedDescription)")
             }
+            picked.removeAll { failed.contains($0.identifier) }
             // The queue asks again as soon as this ends, so an empty answer must not return at once
             if picked.isEmpty { try? await Task.sleep(for: .seconds(retryDelay)) }
             guard let self, self.generation == generation else { return }
