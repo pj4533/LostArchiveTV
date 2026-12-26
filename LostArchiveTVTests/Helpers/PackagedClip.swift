@@ -13,12 +13,15 @@ struct PackagedClip {
 
     /// - Parameter content: instead of the clip as it is.
     init(_ name: String, type: String, content: Data? = nil, start: Double = 0, statedSeconds: Double? = nil, delay: Double = 0,
-         priority: StorePriority = .current, converts: Bool = false, turns: ConverterTurn = ConverterTurn(), script: @escaping RangeServer.Script = { _ in .content }) async throws {
+         priority: StorePriority = .current, converts: Bool = false, turns: ConverterTurn = ConverterTurn(),
+         known: [UnindexedFilm.Settings] = UnindexedFilm.Settings.periscope,
+         script: @escaping RangeServer.Script = { _ in .content }) async throws {
         let bytes = try content ?? Data(contentsOf: QueueTestClips.file(name, type: type))
         web = try await RangeServer(bytes, delay: delay, script: script)
         store = RangeStore(throttle: ArchiveThrottle(), disk: nil, cookie: { nil })
         file = StoreFile(identifier: UUID().uuidString, name: "film", mirrors: [try web.url()])
-        film = PackagedFilm(file, start: start, statedSeconds: statedSeconds, store: store, priority: priority, converts: converts, turns: turns)
+        film = PackagedFilm(file, start: start, statedSeconds: statedSeconds, store: store, priority: priority, converts: converts, turns: turns,
+                            known: known)
     }
 
     /// What the player gets for a name.
@@ -132,6 +135,8 @@ struct DecodedFile {
     private(set) var size = CGSize.zero
     /// When a loud moment begins after a quiet one.
     private(set) var beeps: [Double] = []
+    /// When the first sound is heard that is not silence.
+    private(set) var heardFrom = Double.infinity
     private(set) var loudness = -Double.infinity
     private(set) var soundSeconds = 0.0
     private(set) var soundFrom = Double.infinity
@@ -164,8 +169,10 @@ struct DecodedFile {
             let channels = Int(sample.formatDescription?.audioStreamBasicDescription?.mChannelsPerFrame ?? 1)
             let rate = sample.formatDescription?.audioStreamBasicDescription?.mSampleRate ?? 1
             bytes.withUnsafeBytes { raw in
-                for (index, value) in raw.bindMemory(to: Float.self).enumerated() where abs(value) > 0.2 {
+                for (index, value) in raw.bindMemory(to: Float.self).enumerated() where abs(value) > 0.05 {
                     let time = sample.presentationTimeStamp.seconds + begin - Self.lead + Double(index / channels) / rate
+                    heardFrom = min(heardFrom, time)
+                    guard abs(value) > 0.2 else { continue }
                     if time - quietSince > 0.3 { beeps.append(time) }
                     quietSince = time
                 }

@@ -33,7 +33,9 @@ actor PackagedFilm: StoredFilm {
     private let converts: Bool
     private let turns: ConverterTurn
     private var converter: ConverterTurn.Film?
-    private var priority: StorePriority
+    private let known: [UnindexedFilm.Settings]
+    /// Read from outside too, by whoever loads the parts of a damaged film.
+    private let priority: OSAllocatedUnfairLock<StorePriority>
 
     private var opening: Task<Void, Error>?
     private var session: PackagerSession?
@@ -69,15 +71,18 @@ actor PackagedFilm: StoredFilm {
     ///   - statedSeconds: the length by the metadata, for films that do not know their own.
     ///   - priority: who waits for the film. `setPriority(_:)` changes it at any time.
     ///   - converts: whether pictures that iOS does not play are converted. Else such a film throws `notThisWay`.
+    ///   - known: what films without an index can be like, for the tests of that. The app takes the default.
     init(_ file: StoreFile, start: Double = 0, statedSeconds: Double? = nil, store: RangeStore = .shared, priority: StorePriority = .stock,
-         copiesAV1: Bool = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1), converts: Bool = false, turns: ConverterTurn = .shared) {
+         copiesAV1: Bool = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1), converts: Bool = false, turns: ConverterTurn = .shared,
+         known: [UnindexedFilm.Settings] = UnindexedFilm.Settings.periscope) {
         self.file = file
         self.store = store
         self.statedSeconds = statedSeconds
         self.copiesAV1 = copiesAV1
         self.converts = converts
         self.turns = turns
-        self.priority = priority
+        self.known = known
+        self.priority = OSAllocatedUnfairLock(initialState: priority)
         wantedStart = start
     }
 
@@ -111,7 +116,7 @@ actor PackagedFilm: StoredFilm {
             _ = try await piece(Key(piece: next, alone: next == first), ticket: takeTicket())
         }
         // It has what it needs to start. Until then the memory is better used for others
-        if priority != .current { await rest() }
+        if priority.withLock({ $0 }) != .current { await rest() }
     }
 
     func answer(for name: String) -> MediaAnswer? {
@@ -139,7 +144,7 @@ actor PackagedFilm: StoredFilm {
 
     /// Whether the film is on screen, next to it or further away. Its bytes come before those of lower films.
     func setPriority(_ priority: StorePriority) async {
-        self.priority = priority
+        self.priority.withLock { $0 = priority }
         source?.setPriority(priority)
         if let converter { await turns.setPriority(priority, of: converter) }
     }
@@ -180,14 +185,19 @@ actor PackagedFilm: StoredFilm {
     // MARK: - Opening
 
     private func openSession() async throws {
-        let size = try await store.size(of: file, priority: priority)
+        let size = try await store.size(of: file, priority: priority.withLock { $0 })
         guard !isClosed else { throw CancellationError() }
-        let source = PackagerSource(file, size: size, store: store, priority: priority), session = PackagerSession(source)
+        let restored = try await restored(size), now = priority.withLock { $0 }
+        guard !isClosed else { throw CancellationError() }
+        let source = restored.map { PackagerSource($0, priority: now) } ?? PackagerSource(file, size: size, store: store, priority: now)
+        let session = PackagerSession(source)
         self.source = source        // so that `setPriority` and `close` reach it while the film opens
-        let description = try await session.open(start: wantedStart, statedSeconds: statedSeconds, copiesAV1: copiesAV1, converts: converts)
+        // Of a damaged film the metadata state the length of the whole one
+        let stated = restored == nil ? statedSeconds : restored?.seconds
+        let description = try await session.open(start: wantedStart, statedSeconds: stated, copiesAV1: copiesAV1, converts: converts)
         guard !isClosed else { throw CancellationError() }
         if description.convertsPicture {
-            converter = ConverterTurn.Film(priority: priority) { [weak session] in await session?.rest() }
+            converter = ConverterTurn.Film(priority: priority.withLock { $0 }) { [weak session] in await session?.rest() }
         }
         let header = try await converting { try await session.header() }
         guard !isClosed else { throw CancellationError() }
@@ -205,6 +215,18 @@ actor PackagedFilm: StoredFilm {
             """)
         if description.lacksSound {
             Logger.network.warning("sound_missing: nothing was found in the sound track of a film in \(description.container, privacy: .public)")
+        }
+    }
+
+    /// The film as an intact file, if it is damaged in a way that can be mended. If it cannot, the library may still find a way.
+    /// For intact films this loads what the library reads next anyway.
+    private func restored(_ size: Int64) async throws -> RestoredFile? {
+        let content = StoredFile(store: store, file: file) { [priority] in priority.withLock { $0 } }
+        do {
+            return try await DamagedFilm(source: content, content: content, size: size, known: known).restored()
+        } catch let error as MP4Error {
+            Logger.network.info("A damaged film cannot be restored: \(String(describing: error), privacy: .public)")
+            return nil
         }
     }
 

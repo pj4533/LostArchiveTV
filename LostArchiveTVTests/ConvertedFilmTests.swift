@@ -125,7 +125,7 @@ extension QueueSuites {
             #expect(try await DecodedFile(clip.file(of: [first - 2])).loudness < -60)
             // The piece in which it begins, with the silence before it
             let around = try await DecodedFile(clip.file(of: [first]))
-            #expect(abs(try #require(around.beeps.first) - from) < 0.05, "\(around.beeps)")
+            #expect(abs(around.heardFrom - from) < 0.05, "\(around.heardFrom)")
             let last = try await DecodedFile(clip.file(of: [film.pieces - 1]))
             #expect(last.loudness > -40, "\(last.loudness) dB in the last piece")
             #expect(!last.pictures.isEmpty)

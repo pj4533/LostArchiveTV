@@ -30,6 +30,7 @@ static packager_result open_reader(packager_session *s) {
     reader->max_streams = 200;
     error = avformat_open_input(&s->reader, "", format, NULL);
     if (error < 0) return fail_av(s, error, PACKAGER_BROKEN, "the container cannot be opened");
+    s->has_no_times = format->flags & AVFMT_NOTIMESTAMPS;
     return PACKAGER_OK;
 }
 
@@ -96,7 +97,7 @@ static bool is_described(const packager_session *s) {
     const AVStream *stream = s->reader->streams[s->picture.index];
     const AVCodecParameters *picture = stream->codecpar;
     // Without a picture nobody knows how far decoding is ahead of showing
-    return stream->start_time != NONE && (picture->extradata_size > 0 || !copies_picture(s, picture));
+    return (stream->start_time != NONE || s->has_no_times) && (picture->extradata_size > 0 || !copies_picture(s, picture));
 }
 
 /// RealMedia can announce the same film for many speeds of a line and hold only one of them. What the tracks say about
@@ -252,11 +253,13 @@ static packager_result use_picture(packager_session *s) {
     bool is_usable = stream->time_base.num == 1 && den >= 100 && den <= 1000000;
     s->picture.out = (AVRational){1, is_usable ? den * ((90000 + den - 1) / den) : 90000};
     s->rate = stream->avg_frame_rate.num > 0 && stream->avg_frame_rate.den > 0 ? stream->avg_frame_rate : stream->r_frame_rate;
+    // Of pictures without a container the reader always says 25 a second. They can say it themselves
+    if (s->has_no_times && picture->framerate.num > 0 && picture->framerate.den > 0) s->rate = picture->framerate;
     double rate = s->rate.num > 0 && s->rate.den > 0 ? av_q2d(s->rate) : 0;
     s->frame = rate >= 0.1 && rate <= 1000 ? 1 / rate : 1 / 25.0;
 
     // Some containers, such as AVI, know when a picture is decoded, not when it is shown
-    s->counts_pictures = !strcmp(s->reader->iformat->name, "avi");
+    s->counts_pictures = s->has_no_times || !strcmp(s->reader->iformat->name, "avi");
     if (s->converts_picture) {
         packager_result result = look_for_palette(s);
         return result == PACKAGER_OK ? painter_open(s) : result;

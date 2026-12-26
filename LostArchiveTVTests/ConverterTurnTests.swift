@@ -128,27 +128,27 @@ struct ConverterTurnTests {
     /// when a third one comes, or two films hold a decoder and an encoder.
     @Test func filmThatRestsSlowly_doesNotMakeTheNextOneForgotten() async throws {
         let center = NotificationCenter(), turns = ConverterTurn(center: center), diary = Diary()
-        let (gate, open) = AsyncStream.makeStream(of: Void.self)
         let slow = ConverterTurn.Film(priority: .neighbour) {
+            // Only the first time: the next film asks as well, and the answers can come in any order
+            let isFirst = !diary.all.contains("slow rests")
             diary.write("slow rests")
-            for await _ in gate { break }
+            if isFirst { try? await diary.wait(for: "next begins") }
+            diary.write("slow has rested")
         }
         let next = await film("next", .neighbour, turns, diary), third = await film("third", .neighbour, turns, diary)
         let first = Task { try await turns.run(slow, work("slow", .seconds(30), diary)) }
         try await diary.wait(for: "slow begins")
-        let second = Task { try await turns.run(next, work("next", .milliseconds(300), diary)) }
+        let second = Task { try await turns.run(next, work("next", .milliseconds(500), diary)) }
         center.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
         try await diary.wait(for: "slow rests")
         first.cancel()
         center.post(name: UIApplication.willEnterForegroundNotification, object: nil)
-        // The next film first makes sure that the slow one has let go, so both wait for the same
-        while diary.all.filter({ $0 == "slow rests" }).count < 2 { try await Task.sleep(for: .milliseconds(5)) }
-        open.finish()
         try await second.value
+        #expect(diary.all.filter { $0 == "slow has rested" }.count == 2)
 
         try await turns.run(third, work("third", .milliseconds(1), diary))
 
-        #expect(diary.all.suffix(5) == ["next begins", "next ends", "next rests", "third begins", "third ends"], "\(diary.all)")
+        #expect(diary.all.suffix(4) == ["next ends", "next rests", "third begins", "third ends"], "\(diary.all)")
     }
 
     /// Each time both notes come at once, also before anybody could have listened.

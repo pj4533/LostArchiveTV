@@ -106,6 +106,7 @@ struct run {
     int64_t keyframe;               // when the last keyframe is shown
     int64_t shift[2];               // pictures, sound: added where times leap
     int64_t last_seen[2];
+    int64_t untimed;                // pictures so far, where nothing else tells their times
     int64_t real_time;              // of the newest picture on which others can rest, in RealVideo
     uint32_t real_stamp;            // what is written inside it
     int64_t last_stated_sound;      // as the container says it
@@ -200,6 +201,7 @@ struct packager_session {
     double frame;                   // seconds
     AVCodecParserContext *order_parser;     // for containers without times for showing
     bool counts_pictures;           // in AVI, where the first picture in the file is at zero
+    bool has_no_times;              // pictures one after the other, without a container
     AVCodecContext *order_context;
     AVBSFContext *sound_filter;     // ADTS to plain AAC
     bool converts_sound;

@@ -105,9 +105,9 @@ struct MethodRouterTests {
         .init(id: "C9p not decoded", clip: "prores.mov", format: "QuickTime", decodes: false, methods: [.packagedConvert]),
         .init(id: "C10", clip: "rm-rv10.rm", format: "Real Media", methods: [.packagedConvert]),
         .init(id: "D1", clip: "cut-off.mp4", methods: ordinary),
-        .init(id: "D2", clip: "end-only.mov", methods: copied),
-        .init(id: "D3", clip: "start-overwritten.mov", methods: []),
-        .init(id: "D4", clip: "no-index.mp4", methods: []),
+        .init(id: "D2", clip: "end-only.mov", methods: [.indexed] + copied),
+        .init(id: "D3", clip: "start-overwritten.mov", methods: [.indexed] + copied),
+        .init(id: "D4", clip: "no-index.mp4", methods: [.packagedCopy]),
     ]
 
     private static let everySet: [Set<PlaybackMethod>] = (0..<1 << PlaybackMethod.allCases.count).map { bits in
@@ -201,7 +201,7 @@ struct MethodRouterTests {
         #expect(MethodRouter.routes(for: files, kinds: ["a.mp4": empty, "b.mp4": empty], settings: Self.all) == .nothing(.nothingInside))
         guard case .play(let routes) = MethodRouter.routes(for: files, kinds: ["a.mp4": empty], settings: Self.all) else { Issue.record("b is there"); return }
         #expect(Set(routes.map(\.file.name)) == ["b.mp4"])
-        let unknown = MediaKind(container: .mp4, level: .firstBytes, findings: [.noIndex])
+        let unknown = MediaKind(container: .mp4, level: .firstBytes, findings: [.zerosAtStart])
         #expect(MethodRouter.routes(for: files, kinds: ["a.mp4": empty, "b.mp4": unknown], settings: Self.all) == .setAside(.method([])))
         #expect(MethodRouter.routes(for: [], kinds: [:], settings: Self.all) == .setAside(.method([])))
     }
