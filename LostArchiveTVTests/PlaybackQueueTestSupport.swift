@@ -133,11 +133,27 @@ extension PlaybackQueue.Configuration {
         configuration.lookupDeadline = 1
         configuration.suspendedAfter = 0.2
         configuration.backoff = [0.1, 0.2, 0.3]
+        configuration.proof.gap = 0.5
+        configuration.inspector = .isolated()
         configuration.tick = 0.05
         // The tests run one after another in the same app, which grows
         configuration.footprintLimit = .max
         return configuration
     }
+}
+
+extension ItemInspector {
+    /// Asks real servers in the real way, and shares nothing with other tests. A refusal in one test would count in the next.
+    static func isolated(askAboutAnother: @escaping @Sendable (ControlRecord) -> Void = { _ in }) -> ItemInspector {
+        let record = ControlRecord()
+        return ItemInspector(store: RangeStore(throttle: ArchiveThrottle(), disk: nil), record: record, askAboutAnother: { _ in askAboutAnother(record) })
+    }
+}
+
+extension QueueSlot {
+    /// Why it was proven unplayable.
+    var proven: Proof.Reason? { if case .unavailable(let proof) = state { return proof.reason } else { return nil } }
+    var isSetAside: Bool { if case .setAside = state { return true } else { return false } }
 }
 
 @MainActor

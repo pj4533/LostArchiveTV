@@ -440,9 +440,15 @@ struct PrimingTests {
     /// Decoding can also fail because the file is broken. That shows when it fails with few other players around.
     @Test
     func failedDecoding_countsAgainstTheVideo_onlyWithRoomToDecode() async throws {
-        let queue = makeQueue(list(), Library(good: try await QueueTestClips.shared.clip(seconds: 30)))
+        let good = try await QueueTestClips.shared.clip(seconds: 30)
+        let server = try await TestVideoServer.start(serving: good)
+        defer { server.stop() }
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.stallDeadline = 60
+        // The first never shows a picture. The other one has, so it can play.
+        let queue = makeQueue(list(), Library(good: good, ["p1": .plays([try server.url("silent")])]), configuration)
         queue.start()
-        await eventually("ready") { queue.readyAhead(3) }
+        await eventually("ready") { queue.next?.player != nil && queue.ahead.count > 1 && queue.ahead[1].isReady }
         let next = try #require(queue.next), second = queue.ahead[1]
         // Both fail in the same moment, from the same shortage
         queue.playbackFailed(next, .decodeFailed)
@@ -452,7 +458,7 @@ struct PrimingTests {
             await eventually("tried again") { next.player != nil || next.isUnavailable }
             queue.playbackFailed(next, .decodeFailed)
         }
-        #expect(next.state == .unavailable(.decodeFailed))
+        #expect(next.isSetAside)
         await eventually("the other one is fine") { second.isReady }
         queue.endSession()
     }

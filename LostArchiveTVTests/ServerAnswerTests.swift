@@ -11,12 +11,13 @@ struct ServerAnswerTests {
     @Test(arguments: [429, 500, 502, 503])
     func busyServer_isAskedAgainLater(status: Int) {
         let failure = PlaybackFailure(NetworkError.serverError(statusCode: status, message: ""))
-        #expect(failure == .server(status) && failure.recovery == .retry)
+        #expect(failure == .server(status) && failure.subject == .trouble)
     }
 
-    @Test(arguments: [(403, PlaybackFailure.itemUnavailable), (404, .fileMissing), (410, .fileMissing)])
-    func missingVideo_isPassedOver(status: Int, expected: PlaybackFailure) {
+    /// Said by one server, once. What it takes to be proof is in `ProofTests`.
+    @Test(arguments: [(401, PlaybackFailure.refused(401)), (403, .refused(403)), (404, .fileMissing), (410, .fileMissing)])
+    func missingVideo_isAskedForElsewhere(status: Int, expected: PlaybackFailure) {
         let failure = PlaybackFailure(NetworkError.serverError(statusCode: status, message: ""))
-        #expect(failure == expected && failure.recovery == .skip)
+        #expect(failure == expected && failure.subject == .absence)
     }
 }

@@ -17,7 +17,7 @@ struct SearchFeedViewModelTests {
             searchViewModel: SearchViewModel(
                 favoritesManager: FavoritesManager(defaults: storage.defaults),
                 connectivity: AsyncStream { $0.yield(NetworkConditions()) },
-                resolve: { _ in throw PlaybackFailure.itemUnavailable }
+                resolve: { _ in throw PlaybackFailure.itemIsDark }
             )
         )
     }
