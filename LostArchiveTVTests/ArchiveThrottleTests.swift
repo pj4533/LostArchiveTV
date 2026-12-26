@@ -22,6 +22,18 @@ struct ArchiveThrottleTests {
         #expect(ArchiveThrottle.Limits(NetworkConditions(isExpensive: true, isConstrained: true)) == .init(perHost: 1, total: 1))
     }
 
+    /// Small reads would rather ask another server.
+    @Test func pauseWhileSomebodyImpatientWaits_sendsThemAway() async throws {
+        let clock = Clock(), throttle = Self.throttle(clock, .init(perHost: 1, total: 6))
+        try await throttle.enter(UUID(), host: "a", priority: .current)
+        let waiting = Task { try await throttle.enter(UUID(), host: "a", priority: .stock, isPatient: false) }
+        try await Task.sleep(for: .milliseconds(100))
+        await throttle.note(status: 503, host: "a", item: "one", retryAfter: 60, began: clock.now)
+        await #expect(throws: ArchiveThrottle.Paused.self) { try await waiting.value }
+        await #expect(throws: ArchiveThrottle.Paused.self) { try await throttle.enter(UUID(), host: "a", priority: .current, isPatient: false) }
+        try await throttle.enter(UUID(), host: "b", priority: .stock, isPatient: false)
+    }
+
     @Test func refusalsOfFourItemsInAMinute_countAsBlocked() async {
         let clock = Clock()
         let throttle = Self.throttle(clock)

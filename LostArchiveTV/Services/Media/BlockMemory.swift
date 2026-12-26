@@ -35,6 +35,11 @@ struct BlockMemory {
         uses += 1
         bytes += data.count - (files[key]?[index]?.data.count ?? 0)
         files[key, default: [:]][index] = Block(data: data, lastUse: uses)
+        shrink(beside)
+    }
+
+    /// Makes room for unfinished blocks that have grown.
+    mutating func shrink(_ beside: Int) {
         while bytes + beside > limit, let oldest = oldest() { remove(oldest.index, of: oldest.key) }
     }
 

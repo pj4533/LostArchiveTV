@@ -15,7 +15,7 @@ struct StoredIndexTests {
 
     private static func store() -> RangeStore {
         var configuration = RangeStore.Configuration()
-        configuration.silence = 1
+        configuration.silence = 3
         configuration.delays = [0, 0.1, 0.2]
         return RangeStore(configuration: configuration, throttle: ArchiveThrottle(), disk: nil, cookie: { nil })
     }

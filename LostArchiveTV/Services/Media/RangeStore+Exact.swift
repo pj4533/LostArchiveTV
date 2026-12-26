@@ -10,6 +10,7 @@ import Foundation
 extension RangeStore {
     /// More than this is better read in blocks, which are kept.
     static let longestExact: Int64 = 128 * 1024
+    private static let refusals: Set<Int> = [401, 403, 404, 410]
 
     /// The bytes of a range, exactly. They are not kept: the caller has to.
     ///
@@ -34,22 +35,26 @@ extension RangeStore {
     }
 
     private func quickly(_ range: Range<Int64>, of file: StoreFile, size: Int64, priority: StorePriority) async -> Data? {
-        let time = ProcessInfo.processInfo.systemUptime
-        let mirror = file.mirrors.first { troubled[Self.server(redirects[$0] ?? $0)] ?? 0 < time }
-        guard let mirror else { return nil }
+        let mirrors = file.mirrors.filter { !Self.refusals.contains(films[file.key]?.lastStatus[$0] ?? 0) }
+        guard let (mirror, isReady) = await best(of: mirrors, priority: priority), isReady else { return nil }
         for _ in 0..<5 {
-            let url = redirects[mirror] ?? mirror, host = Self.server(url)
-            do { try await throttle.enter(UUID(), host: host, priority: priority) } catch { return nil }
+            let url = address(mirror), host = Self.host(url)
+            // A server that asks for a pause now is not waited for: another one may be free
+            do { try await throttle.enter(UUID(), host: host, priority: priority, isPatient: false) } catch { return nil }
             guard !isSuspended else {
                 await throttle.leave(host: host)
                 return nil
             }
-            let reply = await ask(url, host: host, range, of: file, size: size)
+            let reply = await ask(url, of: mirror, host: host, range, of: file, size: size)
             await throttle.leave(host: host)
             switch reply {
             case .data(let data): return data
             case .moved(let target): redirects[mirror] = target
-            case .useless: return nil
+            case .refused: return nil
+            case .useless:
+                // The next read need not find that out again. Leaving the app and giving up say nothing about the server
+                if !Task.isCancelled, !isSuspended { noteTrouble(host: host) }
+                return nil
             }
         }
         return nil
@@ -58,10 +63,12 @@ extension RangeStore {
     private enum Reply {
         case data(Data)
         case moved(URL)
+        case refused
         case useless
     }
 
-    private func ask(_ url: URL, host: String, _ range: Range<Int64>, of file: StoreFile, size: Int64) async -> Reply {
+    private func ask(_ url: URL, of mirror: URL, host: String, _ range: Range<Int64>, of file: StoreFile,
+                     size: Int64) async -> Reply {
         let began = ProcessInfo.processInfo.systemUptime
         let transfer = RangeTransfer(RangeTransfer.request(url, bytes: range, cookie: cookie(), silence: configuration.silence), in: session)
         return await withTaskCancellationHandler {
@@ -73,8 +80,10 @@ extension RangeStore {
                     case .answer(let response):
                         await throttle.note(status: response.statusCode, host: host, item: file.identifier,
                                             retryAfter: RangeAnswer.retryAfter(response), began: began)
+                        films[file.key]?.lastStatus[mirror] = response.statusCode
                         if (301...308).contains(response.statusCode), let place = response.value(forHTTPHeaderField: "Location"),
                            let target = URL(string: place, relativeTo: url)?.absoluteURL { return .moved(target) }
+                        if Self.refusals.contains(response.statusCode) { return .refused }
                         let answer = RangeAnswer(response)
                         // Never the whole film instead of a few kB of it
                         guard response.statusCode == 206, answer.start == range.lowerBound, answer.total ?? size == size else { return .useless }
@@ -91,6 +100,4 @@ extension RangeStore {
             return data.count == range.count ? .data(data) : .useless
         } onCancel: { transfer.cancel() }
     }
-
-    private static func server(_ url: URL) -> String { "\(url.host ?? "")\(url.port.map { ":\($0)" } ?? "")" }
 }
