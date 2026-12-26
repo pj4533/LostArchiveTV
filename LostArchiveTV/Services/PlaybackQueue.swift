@@ -607,7 +607,7 @@ final class PlaybackQueue: ObservableObject {
         stopSlimming()
         let before = heldBytes
         for slot in allSlots where slot !== current {
-            if slot.player != nil || slot.state == .resolving { park(slot) }
+            if slot.player != nil || slot.opening != nil || slot.state == .resolving { park(slot) }
             // After a while on screen each of them holds up to 33 MB, which the other feed needs
             if slot !== next && slot !== previous || slot.heldBytes > configuration.fullBytes / 2 { slot.releaseData() }
         }
@@ -676,7 +676,7 @@ final class PlaybackQueue: ObservableObject {
     /// Lets go of everything that nobody needs while the queue is paused. All of it loads again.
     private func shed() {
         for slot in behind + ahead {
-            if slot.player != nil || slot.state == .resolving { park(slot) }
+            if slot.player != nil || slot.opening != nil || slot.state == .resolving { park(slot) }
             if slot !== ahead.first && slot !== behind.last { slot.releaseData() }
         }
         publish()
@@ -812,6 +812,8 @@ final class PlaybackQueue: ObservableObject {
 
     /// - Parameter seconds: 0 leaves it to the system.
     private func limitForwardBuffer(_ slot: QueueSlot, to seconds: Double) {
+        // A film loads ahead in the store. Its player keeps the few seconds without which it would never get ready.
+        if slot.isStored { return keepFilmBuffer(slot) }
         guard slot.forwardBuffer != seconds, let item = slot.player?.currentItem else { return }
         slot.forwardBuffer = seconds
         item.preferredForwardBufferDuration = seconds

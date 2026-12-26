@@ -48,10 +48,15 @@ final class PlayerItemObserver {
     private var openBytes: Int64?
     /// Snapshots from before the last jump of the playhead say nothing about where it is now.
     private var generation = 0
+    /// The item plays a film from the byte store, see `SlotReadiness.Snapshot.init(item:start:opened:isStored:)`.
+    private let isStored: Bool
+    /// What the item said when it last failed, for whoever has to tell a film without bytes from a broken one.
+    private(set) var lastError: Error?
 
-    init(item: AVPlayerItem, start: Double, handler: @escaping @MainActor (Event) -> Void) {
+    init(item: AVPlayerItem, start: Double, isStored: Bool = false, handler: @escaping @MainActor (Event) -> Void) {
         self.item = item
         self.start = start
+        self.isStored = isStored
         self.handler = handler
         addOutput()
         // KVO can fire on any thread and in the middle of an AVFoundation call, so always hop to a later main turn.
@@ -69,8 +74,14 @@ final class PlayerItemObserver {
         let center = NotificationCenter.default
         tokens = [
             center.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: nil) { [weak self] note in
-                let failure = PlaybackFailure(note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)
-                DispatchQueue.main.async { MainActor.assumeIsolated { self?.send(.failed(failure)) } }
+                let error = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+                let failure = PlaybackFailure(error)
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self?.lastError = error
+                        self?.send(.failed(failure))
+                    }
+                }
             },
             // The place to resume from must be the new one, also when playback breaks right after a jump
             center.addObserver(forName: AVPlayerItem.timeJumpedNotification, object: item, queue: nil) { _ in notify() },
@@ -209,16 +220,17 @@ final class PlayerItemObserver {
         }
         isReading = true
         needsAnotherRead = false
-        readQueue.async { [weak self, item, start, generation, hasPicture, openSince, openBytes] in
+        readQueue.async { [weak self, item, start, generation, hasPicture, openSince, openBytes, isStored] in
             let now = ProcessInfo.processInfo.systemUptime
             // Before the picture: an item that opens in between would count as ready without having been checked
-            var snapshot = SlotReadiness.Snapshot(item: item, start: start, opened: openBytes)
+            var snapshot = SlotReadiness.Snapshot(item: item, start: start, opened: openBytes, isStored: isStored)
             let isUnknownKind = !hasPicture && SlotReadiness.isUnknownKind(item, openFor: now - (openSince ?? now))
             let bytes = snapshot.bytes
             let isOpen = item.status == .readyToPlay
             let event: Event
+            let error = item.status == .failed ? item.error : nil
             if item.status == .failed {
-                event = .failed(PlaybackFailure(item.error))
+                event = .failed(PlaybackFailure(error))
             } else if isUnknownKind {
                 event = .failed(.noPicture)
             } else {
@@ -229,6 +241,7 @@ final class PlayerItemObserver {
                 MainActor.assumeIsolated {
                     guard let self, self.generation == generation else { return }
                     self.isReading = false
+                    if let error { self.lastError = error }
                     if isOpen, self.openSince == nil {
                         self.openSince = now
                         self.openBytes = bytes

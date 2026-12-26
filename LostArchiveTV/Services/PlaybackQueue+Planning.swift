@@ -209,7 +209,8 @@ extension PlaybackQueue {
         for slot in behind + ahead where !liveIDs.contains(slot.id) {
             let mayFinish = shortageBegan == nil && depth.travel > 0 && keptData.contains(slot.id)
             let isPriming = mayFinish && slot.state == .buffering && !slot.isPrimed
-            if slot.player != nil && !isPriming || slot.state == .resolving && !lookedUp.contains(slot.id) { park(slot) }
+            // A film that is still opening has no player yet, and loads like one that has
+            if (slot.player != nil || slot.opening != nil) && !isPriming || slot.state == .resolving && !lookedUp.contains(slot.id) { park(slot) }
         }
 
         for slot in behind + ahead where !keptData.contains(slot.id) && !liveIDs.contains(slot.id) { slot.releaseData() }
@@ -298,7 +299,10 @@ extension PlaybackQueue {
     }
 
     /// All players, also those of second attempts from another server.
-    var playerCount: Int { allSlots.reduce(0) { $0 + ($1.player == nil ? 0 : 1) + ($1.rival == nil ? 0 : 1) } + (slimming == nil ? 0 : 1) }
+    /// A film that is opening is about to have one.
+    var playerCount: Int {
+        allSlots.reduce(0) { $0 + ($1.player == nil && $1.opening == nil ? 0 : 1) + ($1.rival == nil ? 0 : 1) } + (slimming == nil ? 0 : 1)
+    }
 
     /// Neighbours that are primed get their players at once. Loads further away wait for that, the furthest first. They go on
     /// later from what they have.
@@ -338,7 +342,7 @@ extension PlaybackQueue {
         guard !isInteracting, isPaused || now - lastMove > 0.3 else { return }
         var isChanged = false
         for slot in behind + ahead where slot.isReady && slot.player != nil && rests(slot) {
-            guard let reading = slot.lastReading, SlotReadiness.isEnoughToPrime(reading) else { continue }
+            guard let reading = slot.lastReading, isEnoughToPrime(slot, reading) else { continue }
             if slot.isVisited, slot.picture == nil, !slot.isPictured {
                 // One tick is enough for that
                 slot.isPictured = true
@@ -368,7 +372,7 @@ extension PlaybackQueue {
             for other in allSlots where other !== slot && other !== current && other.holdsData && other.isSameVideo(as: slot) {
                 if let time = other.primedTime, other.isPrimed {
                     slot.share(other, from: time)
-                } else if other.isReady, let reading = other.lastReading, SlotReadiness.isEnoughToPrime(reading) {
+                } else if other.isReady, let reading = other.lastReading, isEnoughToPrime(other, reading) {
                     slot.share(other, from: reading.time)
                 } else { continue }
                 break
@@ -431,7 +435,7 @@ extension PlaybackQueue {
         guard isFlicking else { return false }
         let passed = direction == .forward ? Array(behind) : ahead.reversed(), upcoming = direction == .forward ? ahead.reversed() : Array(behind)
         guard let slot = (passed.dropLast() + upcoming.dropLast()).first(where: {
-            $0.isReady && $0.player != nil && $0.lastReading.map(SlotReadiness.isEnoughToPrime) == true
+            slot in slot.isReady && slot.player != nil && slot.lastReading.map { self.isEnoughToPrime(slot, $0) } == true
         }) else { return false }
         park(slot)
         return true

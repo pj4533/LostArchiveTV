@@ -34,7 +34,7 @@ extension PlaybackQueue {
         if slot === current { noticeUserPause() }
         rememberPosition(slot)
         // Less than a video is primed with, but loading it again would take longer than the little it may have to wait
-        if slot.isReady, let reading = slot.lastReading, reading.isBufferFull || SlotReadiness.isBuffered(reading) {
+        if slot.isReady, let reading = slot.lastReading, holdsEnough(slot, reading) {
             markPrimed(slot, at: reading.time)
         }
         // The asset still holds it, and the buffer display says so
@@ -50,7 +50,7 @@ extension PlaybackQueue {
     }
 
     /// Before the start position is reached, the playhead says nothing about where the user was.
-    private func rememberPosition(_ slot: QueueSlot) {
+    func rememberPosition(_ slot: QueueSlot) {
         guard slot.isVisited, slot.isPositioned, slot.hadPicture, let reading = slot.lastReading else { return }
         slot.resumeTime = reading.time
         // The one on screen has moved on from its first picture
@@ -253,7 +253,7 @@ extension PlaybackQueue {
         slot.retryAt = max(time, now + (slot === current && failure.subject == .trouble ? min(delay, 4) : delay))
     }
 
-    private func logRetry(_ slot: QueueSlot, _ failure: PlaybackFailure, step: String) {
+    func logRetry(_ slot: QueueSlot, _ failure: PlaybackFailure, step: String) {
         SwipeMetrics.event("slot_retry", ["feed": configuration.feedName, "id": slot.identifier,
                                           "reason": failure.logName, "attempt": "\(slot.attempts)", "step": step,
                                           "host": slot.source?.host ?? ""])
@@ -261,24 +261,34 @@ extension PlaybackQueue {
 
     // MARK: - Player
 
-    private func createPlayer(_ slot: QueueSlot) {
+    /// - Parameter asset: of a film that is open, from `openFilm`. A stored slot gets its player only there.
+    func createPlayer(_ slot: QueueSlot, asset: AVURLAsset? = nil) {
         guard let video = slot.video else { return }
+        if slot.isStored, asset == nil { return openFilm(slot) }
+        // For a film, the task that waited for it is the one that calls, and letting go of the player would cancel it. The
+        // time it took to open belongs to the load.
+        let began = asset == nil ? nil : slot.loadStarted
+        slot.opening = nil
         slot.releasePlayer()
         slot.state = .buffering
-        slot.loadStarted = now
+        slot.loadStarted = began ?? now
         slot.loadBegan = slot.loadBegan ?? now
         slot.lastProgress = now
 
-        let item = AVPlayerItem(asset: video.asset)
-        slot.forwardBuffer = slot === current ? 0 : configuration.neighbourBuffer
-        item.preferredForwardBufferDuration = slot.forwardBuffer
+        let item = AVPlayerItem(asset: asset ?? video.asset)
         let player = AVPlayer(playerItem: item)
+        if slot.isStored {
+            configureFilm(slot, item, player)
+        } else {
+            slot.forwardBuffer = slot === current ? 0 : configuration.neighbourBuffer
+            item.preferredForwardBufferDuration = slot.forwardBuffer
+        }
         player.isMuted = true
         slot.player = player
         slot.holdsData = true
         slot.isSlim = false
-        slot.startTime = (slot.isPrimed ? slot.primedTime : nil) ?? slot.resumeTime ?? (slot.startsOver ? 0 : video.startPosition)
-        slot.observer = PlayerItemObserver(item: item, start: slot.startTime, handler: handler(for: slot, item))
+        slot.startTime = startPlace(of: slot)
+        slot.observer = PlayerItemObserver(item: item, start: slot.startTime, isStored: slot.isStored, handler: handler(for: slot, item))
         if slot.picture == nil { slot.observer?.onPicture = pictureHandler(for: slot) }
         // Seek before anything is loaded, so that no data is wasted on the beginning of the file
         if slot.startTime > 0 { seek(slot) }
@@ -331,6 +341,7 @@ extension PlaybackQueue {
     private func handle(_ event: PlayerItemObserver.Event, for slot: QueueSlot, _ item: AVPlayerItem) {
         switch event {
         case .failed(let failure):
+            if slot.isStored, !filmMayFail(slot, failure) { return }
             playbackFailed(slot, failure)
         case .changed(let snapshot):
             if snapshot.totalLoaded > slot.totalLoaded + 0.01 || isArriving(snapshot, slot) {
@@ -340,23 +351,26 @@ extension PlaybackQueue {
             // Opening the video is progress too: long ones begin with a large index
             if snapshot.status == .readyToPlay, !slot.isOpened {
                 slot.isOpened = true
+                slot.openedBytes = snapshot.bytes
                 slot.lastProgress = now
             }
             slot.totalLoaded = snapshot.totalLoaded
-            slot.heldBytes = max(slot.heldBytes, snapshot.bytes)
+            // What a film holds is in its session. Its player only counts the pieces that were passed on to it.
+            slot.heldBytes = slot.isStored ? slot.session?.heldBytes ?? 0 : max(slot.heldBytes, snapshot.bytes)
             slot.lastReading = snapshot
             if let remaining = snapshot.remaining { slot.length = snapshot.time + remaining }
             if abs(slot.bufferedAhead - snapshot.bufferedAhead) >= 0.25 || (snapshot.bufferedAhead == 0) != (slot.bufferedAhead == 0) { slot.bufferedAhead = snapshot.bufferedAhead }
             guard slot.state == .buffering, snapshot.status == .readyToPlay, position(slot, item) else { return }
             if slot === current { playUnlessUserPaused() }
-            slot.pictureDue = SlotReadiness.lacksOnlyPicture(snapshot) ? slot.pictureDue ?? now : nil
-            guard SlotReadiness.isReady(snapshot) else { return }
-            // The keyframe where it starts is known only now, because the seek "ends" before the file is open
-            if !slot.isVisited { slot.startTime = snapshot.time }
+            slot.pictureDue = lacksOnlyPicture(slot, snapshot) ? slot.pictureDue ?? now : nil
+            guard isReady(slot, snapshot) else { return }
+            // The keyframe where it starts is known only now, because the seek "ends" before the file is open. A film that was
+            // prepared starts where its pieces begin.
+            if !slot.isVisited, !(slot.isStored && slot.isPrimed) { slot.startTime = snapshot.time }
             firstDataArrived(slot)
             if slot === current || liveIDs.contains(slot.id) {
                 preroll(slot)
-            } else if SlotReadiness.isEnoughToPrime(snapshot) || now - slot.lastProgress > Self.primingPatience {
+            } else if isEnoughToPrime(slot, snapshot) || now - slot.lastProgress > Self.primingPatience {
                 finishPriming(slot, snapshot)
             }
         }
@@ -484,6 +498,8 @@ extension PlaybackQueue {
     func playbackFailed(_ slot: QueueSlot, _ failure: PlaybackFailure) {
         guard slot.player != nil else { return }
         if slot === current { noticeUserPause() }
+        // Until films are renewed properly: an item of a film that waits for bytes has not failed, whatever it says
+        if slot.isStored, reopenStarvedFilm(slot) { return }
         if failure == .noPictureHere { return pictureIsMissing(slot) }
         // As bad as one that never answers, although it may have failed quickly
         if network.isSatisfied, failure == .timedOut || failure.isServerTrouble { noteTime(of: slot, atLeast: configuration.stallDeadline) }
@@ -506,10 +522,15 @@ extension PlaybackQueue {
         }
         slot.releasePlayer()
         slot.isPrimed = false
+        sourceFailed(slot, failure, isShort: isShort, step: "play")
+    }
+
+    /// The source that the slot was loading from has failed, and its player is gone. Also for a film that never had one.
+    func sourceFailed(_ slot: QueueSlot, _ failure: PlaybackFailure, isShort: Bool, step: String) {
         slot.attempts += 1
         if isShort { return waitForResources(slot, failure) }
         if network.isSatisfied { slot.isSlow = true }
-        logRetry(slot, failure, step: "play")
+        logRetry(slot, failure, step: step)
         if !network.isSatisfied {
             wait(slot, failure)
         } else if failure.subject == .method {
@@ -602,13 +623,16 @@ extension PlaybackQueue {
                 let isDirect = slot.source?.isDirect ?? false
                 let patience = isDirect && slot.isOpened && slot.round == 0 ? configuration.directStallDeadline
                     : configuration.stallDeadline * Double(min(slot.round + 1, 4))
-                let limit = slot.isOpened ? patience : Self.openingTime(slot.video?.mp4File.duration, patience: patience)
+                // A film is open before it has a player
+                let limit = slot.isOpened || slot.isStored ? patience : Self.openingTime(slot.video?.mp4File.duration, patience: patience)
                 // One that has shown its picture may take longer to come back to it, unless something is wrong at this place
-                if !slot.hadPicture || !slot.unfit.isEmpty || !slot.tried.isEmpty || slot.skips > 0, let due = slot.pictureDue {
+                if isStarved(slot) {
+                    waitForFilm(slot)
+                } else if !slot.hadPicture || !slot.unfit.isEmpty || !slot.tried.isEmpty || slot.skips > 0, let due = slot.pictureDue {
                     // The server has done its part
                     if now - due > SlotReadiness.pictureDeadline { playbackFailed(slot, .noPictureHere) }
                 } else if now - slot.lastProgress > limit {
-                    playbackFailed(slot, .timedOut)
+                    if slot.isStored { checkFilm(slot) } else { playbackFailed(slot, .timedOut) }
                 } else {
                     startRivalIfLate(slot)
                 }
@@ -637,6 +661,12 @@ extension PlaybackQueue {
         guard let player = slot.player else { return }
         slot.observer?.report()
         guard let reading = slot.lastReading else { return }
+        // A film that waits for bytes goes on by itself when they come. No nudge, and nothing to hold against it.
+        if isStarved(slot) {
+            slot.stalledSince = nil
+            slot.lastProgress = now
+            return
+        }
         // A silent video "plays" on without data, with a frozen picture
         let isFrozen = player.timeControlStatus == .playing && reading.isDoubtful && reading.bufferedAhead < 0.25
         if player.timeControlStatus == .waitingToPlayAtSpecifiedRate || isFrozen {

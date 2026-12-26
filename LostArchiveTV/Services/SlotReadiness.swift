@@ -126,7 +126,9 @@ extension SlotReadiness.Snapshot {
     /// - Parameters:
     ///   - start: where loading began. Needed only for videos without sound, like the next one.
     ///   - opened: the bytes that had arrived when the video opened.
-    init(item: AVPlayerItem, start: Double = 0, opened: Int64? = nil) {
+    ///   - isStored: the item plays a film from the byte store. What has arrived is known there, and not from the bytes that the
+    ///     server in this app passed on: with those, a film without sound would count as doubtful for ever.
+    init(item: AVPlayerItem, start: Double = 0, opened: Int64? = nil, isStored: Bool = false) {
         let now = item.currentTime().seconds
         let duration = item.duration.seconds
         var ahead = 0.0
@@ -140,7 +142,7 @@ extension SlotReadiness.Snapshot {
             }
         }
         let isLikelyToKeepUp = item.isPlaybackLikelyToKeepUp
-        let streamed = isLikelyToKeepUp ? nil : SlotReadiness.streamedSeconds(ofSilent: item, opened: opened)
+        let streamed = isLikelyToKeepUp || isStored ? nil : SlotReadiness.streamedSeconds(ofSilent: item, opened: opened)
         if let streamed {
             ahead = min(ahead, max(0, streamed - max(0, now - start)))
             total = min(total, streamed)

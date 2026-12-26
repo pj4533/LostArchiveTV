@@ -50,6 +50,128 @@ struct StoredQueueTests {
         return Scene(films: films, queue: queue, server: server)
     }
 
+    /// A list in which `odd` is played from the byte store first, and directly after that.
+    ///
+    /// - Parameters:
+    ///   - start: where `odd` begins to play.
+    ///   - seconds: the length of `odd` by its metadata.
+    private func stored(_ films: FilmScene, names: [String] = ["odd"] + names.dropFirst(2), start: Double = 0, seconds: Double? = nil,
+                        configure: (inout PlaybackQueue.Configuration) -> Void = { _ in }) async throws -> Scene {
+        let good = try await QueueTestClips.shared.clip(seconds: 30)
+        let server = try await TestVideoServer.start(serving: good), library = Library(good: good), mirror = try films.web.url()
+        let permanent = try server.url("ok", "permanent.mp4")
+        let file = ArchiveFile(name: "film.mp4", format: "h.264", size: nil, length: seconds.map { "\($0)" })
+        let sources = [PlaybackSource.stored(file: file, method: .indexed, mirrors: [mirror], download: permanent),
+                       .direct(file: file, url: permanent, download: permanent)]
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.films = films.films
+        configuration.methods = [.direct, .indexed]
+        configure(&configuration)
+        let queue = PlaybackQueue(source: ListFeedSource(items: { identifiers(names) }), configuration: configuration,
+                                  connectivity: AsyncStream { $0.yield(NetworkConditions()) }) { descriptor in
+            guard descriptor.identifier.identifier == "odd" else { return try await library.resolve(descriptor) }
+            // Each slot gets an asset of its own, which cannot load anything: the film is in the session
+            let video = CachedVideo(identifier: "odd", collection: "test", metadata: ArchiveMetadata(files: [], metadata: nil), mp4File: file,
+                                    videoURL: permanent, asset: sources[0].asset, startPosition: start, addedToFavoritesAt: nil, totalFiles: 1)
+            return ResolvedVideo(video: video, sources: sources)
+        }
+        return Scene(films: films, queue: queue, server: server)
+    }
+
+    private static func time(of slot: QueueSlot?) -> Double { slot?.player?.currentTime().seconds ?? -1 }
+
+    // MARK: - A film loads and plays
+
+    /// 100 minutes with an index of 2 MB, from a server that needs 13 seconds for it over one connection. The file itself would
+    /// show nothing before all of that has come.
+    @Test func indexedVideo_playsInAQueue() async throws {
+        let film = try await RepeatedFilm.long(), place = 4000.0
+        let scene = try await stored(FilmScene(content: film.data, pace: 150_000), start: place, seconds: film.seconds)
+        defer { scene.end() }
+        scene.queue.start()
+
+        await eventually("moving", within: 30) { scene.queue.current?.isReady == true && Self.time(of: scene.queue.current) > place + 0.3 }
+        let odd = try #require(scene.queue.current)
+        #expect(scene.films.web.sentBytes < film.index.count, "moving before the index could have come")
+        #expect(odd.identifier == "odd" && odd.source?.method == .indexed && odd.methodName == "indexed")
+        #expect(odd.attempts == 0 && odd.failures.isEmpty && odd.tried.isEmpty)
+        #expect(abs(odd.startTime - place) < 2.01 && Self.time(of: odd) < place + 10)
+        let session = try #require(odd.session)
+        #expect(session.owners == 1 && scene.films.films.count == 1 && scene.films.films.ports == 1)
+        // The player of a film is told to load little ahead, and nobody sets that back after the landing
+        let item = try #require(odd.player?.currentItem)
+        await always("the forward buffer of a film", for: 1.5) { item.preferredForwardBufferDuration == SlotReadiness.neededSeconds }
+        #expect(odd.player?.allowsExternalPlayback == false)
+
+        scene.queue.endSession()
+        #expect(session.isEnded && scene.films.films.count == 0)
+    }
+
+    /// AVPlayer says after one piece that it will keep up, which is not true. And while the bytes are late, nothing that takes
+    /// long is a failure: the deadlines here are a second.
+    @Test func halfSpeedSource_isNotReadyWithOneFragment_andNeverFails() async throws {
+        // 40 seconds in 83 kB, from a server that sends 1 kB each second
+        let scene = try await stored(FilmScene("ordinary.mp4", pace: 1000), seconds: 40)
+        defer { scene.end() }
+        scene.queue.start()
+        await eventually("on screen") { scene.queue.current?.identifier == "odd" }
+        let odd = try #require(scene.queue.current)
+
+        var believed = false, wrong: [String] = [], waits = 0, waited = false, piecesWhenReady: Int?
+        await eventually("8 seconds of film", within: 80) {
+            guard let session = odd.session else { return false }
+            if odd.state == .buffering, let reading = odd.lastReading, reading.status == .readyToPlay, reading.isLikelyToKeepUp,
+               !reading.lacksPicture, session.stretch(from: reading.time).pieces == 1 { believed = true }
+            if odd.isReady, piecesWhenReady == nil { piecesWhenReady = session.stretch(from: odd.startTime).pieces }
+            if odd.state == .waiting || odd.attempts > 0 || !odd.isStored { wrong.append("\(odd.state) \(odd.attempts) \(odd.methodName)") }
+            let isWaiting = scene.queue.isStarved(odd)
+            if isWaiting, !waited { waits += 1 }
+            waited = isWaiting
+            return Self.time(of: odd) > 8 || !wrong.isEmpty
+        }
+        #expect(wrong.isEmpty, "\(wrong)")
+        #expect(believed, "The player never believed in one piece, so nothing was tested")
+        #expect((piecesWhenReady ?? 0) >= 2, "ready with \(String(describing: piecesWhenReady)) pieces")
+        #expect(waits >= 2, "The source was too fast to test anything")
+        #expect(odd.isReady && odd.attempts == 0 && odd.failures.isEmpty && odd.tried.isEmpty && odd.source?.method == .indexed)
+    }
+
+    /// FLAC in MP4 is not carried: the film says so as soon as it has read the index. That is no trouble, so nothing waits.
+    @Test func refusedKind_goesToTheNextMethod_withoutAWait() async throws {
+        let scene = try await stored(FilmScene("carried-flac.mp4"))
+        defer { scene.end() }
+        scene.queue.start()
+        var waited = false
+        await eventually("plays in the other way") {
+            if scene.queue.current?.state == .waiting { waited = true }
+            return scene.queue.current?.isReady == true
+        }
+        let odd = try #require(scene.queue.current)
+        #expect(odd.identifier == "odd" && odd.source?.method == .direct && odd.session == nil)
+        #expect(odd.tried == ["film.mp4": [.indexed]] && odd.unfit.isEmpty)
+        #expect(!waited && odd.waits == 0 && odd.attempts == 1)
+        await eventually("the film is let go") { scene.films.films.count == 0 }
+    }
+
+    /// A list that is shorter than the stock has every video more than once. They are one film with one port.
+    @Test func sameVideoTwice_inAListShorterThanTheStock() async throws {
+        let scene = try await stored(FilmScene("ordinary.mp4"), names: ["odd", "a"])
+        defer { scene.end() }
+        scene.queue.start()
+        await eventually("the first one plays") { scene.queue.current?.isReady == true && scene.queue.ahead.count >= 2 }
+        let first = try #require(scene.queue.current), second = scene.queue.ahead[1]
+        #expect(first.identifier == "odd" && second.identifier == "odd" && first !== second)
+        await eventually("the second one can be swiped to") { second.isSwipeReady }
+        scene.queue.advance()
+        scene.queue.advance()
+        await eventually("both are ready") { first.isReady && second.isReady && Self.time(of: second) > 0.3 }
+        let session = try #require(second.session)
+        #expect(first.session === session && session.owners >= 2)
+        #expect(scene.films.films.count == 1 && scene.films.films.ports == 1)
+        #expect(first.player?.currentItem?.asset !== second.player?.currentItem?.asset, "an asset for each item")
+        #expect(scene.queue.allSlots.allSatisfy { $0.attempts == 0 })
+    }
+
     /// Direct has failed with the whole file in hand, wherever it came from. That says nothing about the other way.
     @Test func failuresAreKeptPerMethod() async throws {
         let scene = try await scene()
@@ -93,8 +215,8 @@ struct StoredQueueTests {
         let odd = try #require(scene.odd)
         scene.queue.playbackFailed(odd, .noPicture)
         let session = try #require(odd.session)
-        // For now the player gets an asset that cannot load, and any player will do
-        await eventually("has a player") { odd.player != nil }
+        // While it waits for bytes, a film cannot fail
+        await eventually("plays as a film") { odd.isReady && odd.isStored }
         scene.queue.playbackFailed(odd, .noPicture)
         #expect(odd.state == .setAside(.method([.transport, .packagedCopy, .packagedConvert])))
         #expect(odd.session == nil && session.isEnded && scene.films.films.count == 0)
