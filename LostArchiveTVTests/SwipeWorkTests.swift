@@ -205,6 +205,82 @@ struct SwipeWorkTests {
         #expect(second["id"] == "b" && second["stalls"] == "0", "the user paused it, which is no stall")
     }
 
+    /// `scripts/swipetest.py g1` judges the stored films by these fields.
+    @Test
+    func theLogOfALanding_tellsAStoredFilmFromAFile() async throws {
+        // Arrange: a film in pieces between two ordinary videos
+        let films = try await FilmScene("ordinary.mp4")
+        let good = try await QueueTestClips.shared.clip(seconds: 30), library = Library(good: good)
+        let address = try films.web.url(), file = ArchiveFile(name: "film.mp4", format: "h.264", size: nil, length: "40")
+        let source = PlaybackSource.stored(file: file, method: .indexed, mirrors: [address], download: address)
+        let lines = listen()
+        defer { SwipeMetrics.listener.withLock { $0 = nil } }
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.films = films.films
+        configuration.methods = [.direct, .indexed]
+        let names = ["a", "film"] + (1...30).map { "good\($0)" }
+        let queue = PlaybackQueue(source: ListFeedSource(items: { identifiers(names) }), configuration: configuration,
+                                  connectivity: AsyncStream { $0.yield(NetworkConditions()) }) { descriptor in
+            guard descriptor.identifier.identifier == "film" else { return try await library.resolve(descriptor) }
+            let video = CachedVideo(identifier: "film", collection: "test", metadata: ArchiveMetadata(files: [], metadata: nil), mp4File: file,
+                                    videoURL: address, asset: source.asset, startPosition: 0, addedToFavoritesAt: nil, totalFiles: 1)
+            return ResolvedVideo(video: video, sources: [source])
+        }
+        defer { queue.endSession() }
+
+        // Act
+        queue.start()
+        await eventually("the film is ready") { queue.current?.isReady == true && queue.next?.isReady == true }
+        queue.advance()
+        await eventually("it moved") { lines().contains { $0.name == "playing" && $0.fields["id"] == "film" } }
+        let film = try #require(queue.current)
+        queue.advance()
+        await eventually("told") { lines().contains { $0.name == "watched" && $0.fields["id"] == "film" } }
+
+        // Assert
+        func fields(_ name: String, _ id: String) throws -> [String: String] {
+            try #require(lines().last { $0.name == name && $0.fields["id"] == id }).fields
+        }
+        #expect(try fields("landed", "a")["method"] == "direct" && fields("landed", "a")["starved"] == "false")
+        let landed = try fields("landed", "film")
+        #expect(landed["method"] == "indexed" && landed["prepared"] == "true" && landed["player"] == "true" && landed["starved"] == "false")
+        #expect(try fields("watched", "film")["method"] == "indexed")
+
+        // The app has one set of films. The one of this queue has to be named.
+        SwipeMetrics.landed(film, how: "next", feed: "test", films: films.films, isOnScreen: { false }, isWanted: { false })
+        let counted = try fields("landed", "film")
+        #expect(counted["sessions"] == "1" && counted["ports"] == "1")
+    }
+
+    /// Late is not the same as slow to start: the report counts these landings apart.
+    @Test
+    func aStoredFilmWithoutBytes_landsStarved() async throws {
+        // Arrange: a server that says nothing
+        let films = try await FilmScene("ordinary.mp4", script: { _ in .silence })
+        let session = try films.session()
+        session.retain()
+        let slot = QueueSlot(descriptor: FeedDescriptor(identifier: ArchiveIdentifier(identifier: "film", collection: "test")))
+        let address = try films.web.url(), file = ArchiveFile(name: "film.mp4", format: nil, size: nil, length: nil)
+        slot.source = .stored(file: file, method: .indexed, mirrors: [address], download: address)
+        slot.session = session
+        let opening = Task { try await session.asset() }
+        defer {
+            opening.cancel()
+            slot.session = nil
+            session.release()
+        }
+        let lines = listen()
+        defer { SwipeMetrics.listener.withLock { $0 = nil } }
+
+        // Act
+        await eventually("asked for") { !films.web.requests.isEmpty }
+        SwipeMetrics.landed(slot, how: "next", feed: "test", films: films.films, isOnScreen: { false }, isWanted: { false })
+
+        // Assert
+        let landed = try #require(lines().last { $0.name == "landed" && $0.fields["id"] == "film" }).fields
+        #expect(landed["starved"] == "true" && landed["player"] == "false" && landed["prepared"] == "false" && landed["method"] == "indexed")
+    }
+
     @Test
     func theClock_isHeardOnlyByWhoShowsIt() async throws {
         // Arrange
