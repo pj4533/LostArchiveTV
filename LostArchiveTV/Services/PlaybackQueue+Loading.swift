@@ -227,6 +227,7 @@ extension PlaybackQueue {
         slot.isSlim = false
         slot.startTime = (slot.isPrimed ? slot.primedTime : nil) ?? slot.resumeTime ?? (slot.startsOver ? 0 : video.startPosition)
         slot.observer = PlayerItemObserver(item: item, start: slot.startTime, handler: handler(for: slot, item))
+        slot.observer?.mayLoadGap = gapCheck(for: slot)
         if slot.picture == nil { slot.observer?.onPicture = pictureHandler(for: slot) }
         // Seek before anything is loaded, so that no data is wasted on the beginning of the file
         if slot.startTime > 0 { seek(slot) }
@@ -234,6 +235,11 @@ extension PlaybackQueue {
         announceCurrentPlayer()
         // Somebody has just tapped on it. It takes a moment, and even less without five others beside it.
         if lastMove == 0, slot.isPrimed { flickHold = now + 0.5 }
+    }
+
+    /// A video that plays asks for what is missing by itself, and one that is ready may be started at any moment.
+    func gapCheck(for slot: QueueSlot) -> @MainActor () -> Bool {
+        { [weak self, weak slot] in slot.map { $0.state == .buffering && $0 !== self?.current } ?? false }
     }
 
     /// The one on screen moves on, so its picture would be the wrong one later.

@@ -46,6 +46,10 @@ kept. The slot is `idle` again with `isPrimed` set. The next player on that asse
 (`primedTime`) and is ready in a few tenths of a second without the server. Starting at another keyframe nearby, or with
 less than about 5 seconds, it has to wait for the server again.
 
+A random start is usually seconds after a keyframe, and the player goes back to that. It then leaves out what lies between the first 64 kB
+behind the keyframe and the random place, and loads the rest of the file, up to 33 MB. The observer notices bytes that do not count as loaded
+and seeks to the same place once more, which closes the gap (`loadGap()`, `EVT gap_loaded`). Only while the video loads off screen.
+
 A primed slot also keeps the picture it will start with (`picture`), or the one where the user left it. Its page shows that
 instead of the small blurred still, so nobody sees whether a page has a player.
 
@@ -292,7 +296,7 @@ The login cookie goes only to archive.org hosts over HTTPS, see `ArchiveAddress`
 ## Checking it
 
 `SwipeMetrics` logs lines that start with `EVT` in the `metrics` category: `landed`, `playing`, `watched`, `ready`, `slot_slow`,
-`slot_retry`, `slot_failed` (proven), `set_aside`, `slot_inspected`, `damage_passed`, `deferred`, `redrawn`, `slot_slimmed`, `slot_nudged`, `queue_rest`, `rows_rest`, `rival_start`, `rival_end` and
+`slot_retry`, `slot_failed` (proven), `set_aside`, `slot_inspected`, `damage_passed`, `gap_loaded`, `deferred`, `redrawn`, `slot_slimmed`, `slot_nudged`, `queue_rest`, `rows_rest`, `rival_start`, `rival_end` and
 others. `scripts/swipetest.py` drives the app in the simulator and summarises them:
 
 ```bash

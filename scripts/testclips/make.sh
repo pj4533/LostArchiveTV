@@ -38,4 +38,6 @@ ff -f lavfi -i "testsrc=size=128x96:rate=10:duration=20,format=yuv444p" -f lavfi
 ff -f lavfi -i "$(picture 20)" -f lavfi -i "$(sound 20)" -c:v libx265 -x265-params log-level=error:pools=1:frame-threads=1 -crf 36 -g 40 -tag:v hev1 -flags:v +bitexact "${aac[@]}" -movflags +faststart hevc-hev1.mp4
 # 45 minutes of a still picture: next to no data, a large index
 ff -f lavfi -i "color=gray:size=64x48:rate=2:duration=2700,format=yuv420p" -c:v libx264 -preset veryfast -crf 45 -bf 0 -g 60 -flags:v +bitexact -threads 1 -an -movflags +faststart large-index.mp4
+# A keyframe every 8 s and enough data that the first 64 kB behind one do not reach the next
+ff -f lavfi -i "testsrc2=size=160x120:rate=15:duration=30,noise=alls=14:allf=t:all_seed=1,format=yuv420p" -f lavfi -i "sine=frequency=440:sample_rate=22050:duration=30" -c:v libx264 -preset veryfast -b:v 200k -maxrate 260k -bufsize 400k -g 120 -keyint_min 120 -sc_threshold 0 -flags:v +bitexact -threads 1 -c:a aac -b:a 24k -ac 1 -flags:a +bitexact -movflags +faststart late-start.mp4
 ls -l *.mp4 | awk '{print $5, $NF; s += $5} END {print s, "in total"}'

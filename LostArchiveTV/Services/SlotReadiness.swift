@@ -98,6 +98,11 @@ private protocol LoadedTrack {
 extension AVAssetTrack: LoadedTrack {}
 
 extension SlotReadiness {
+    /// What this many seconds of an opened item take, on average.
+    static func bytes(ofSeconds seconds: Double, in item: AVPlayerItem) -> Double {
+        item.tracks.compactMap(\.assetTrack).reduce(0.0) { $0 + Double(($1 as LoadedTrack).estimatedDataRate) } / 8 * seconds
+    }
+
     /// Whether an opened item holds no kind of picture that the player knows. AVPlayer reports no error for that: the
     /// item becomes ready and its clock runs, over a black screen.
     ///
