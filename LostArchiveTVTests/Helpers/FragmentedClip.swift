@@ -96,7 +96,7 @@ struct FragmentedClip: Sendable {
 
 extension FragmentedClip {
     /// A fragment whose pictures and sound are nonsense. Its first part, which describes them, is sound.
-    static func withBrokenContent(_ piece: Data) -> Data {
+    @Sendable static func withBrokenContent(_ piece: Data) -> Data {
         guard let name = piece.range(of: Data("mdat".utf8)) else { return piece }
         return piece[..<name.upperBound] + RangeServer.content(piece.endIndex - name.upperBound)
     }

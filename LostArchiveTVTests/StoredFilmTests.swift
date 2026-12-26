@@ -150,10 +150,10 @@ extension QueueSuites {
         @Test func silentSourceForAMinute_goesOn() async throws {
             let clip = try await FragmentedClip.shared()
             let limit = Int(clip.places[1].upperBound), began = Self.now, silence = 60.0
-            let scene = try await Scene { request in
+            let scene = try await Scene(script: { request in
                 guard ProcessInfo.processInfo.systemUptime - began < silence else { return .content }
                 return request.range.upperBound <= limit ? .content : .stop(max(0, limit - request.range.lowerBound))
-            }
+            })
             defer { scene.end() }
             scene.player.play()
             await eventually("moving") { scene.time > 1 }
@@ -172,7 +172,7 @@ extension QueueSuites {
         @Test func silentFilms_doNotHoldUpAnotherOne() async throws {
             let server = MediaServer()
             var silent: [Scene] = []
-            for _ in 0..<8 { silent.append(try await Scene(server: server) { _ in .silence }) }
+            for _ in 0..<8 { silent.append(try await Scene(server: server, script: { _ in .silence })) }
             defer { silent.forEach { $0.end() } }
             for scene in silent {
                 let deadline = Self.now + 10
@@ -230,7 +230,7 @@ extension QueueSuites {
         /// The web server refuses until the item has failed. Then the bytes come.
         @Test func itemThatFailedWhileBytesWereMissing_isRenewedWhenTheyAreThere() async throws {
             let opens = OSAllocatedUnfairLock(initialState: false)
-            let scene = try await Scene { _ in opens.withLock { $0 } ? .content : .status(503) }
+            let scene = try await Scene(script: { _ in opens.withLock { $0 } ? .content : .status(503) })
             defer { scene.end() }
             await eventually("asked for") { scene.playback.isStarved(at: 0) }
 
