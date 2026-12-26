@@ -86,7 +86,7 @@ extension PlaybackQueue {
     private func begin(_ rival: RivalLoad, for slot: QueueSlot, _ first: PlaybackSource) {
         // One that has started has found its keyframe, so the rival goes to the same place
         rival.seek(toleranceBefore: slot.isPositioned ? .zero : Self.firstTolerance.before,
-                   toleranceAfter: slot.isPositioned ? .zero : Self.firstTolerance.after)
+                   toleranceAfter: slot.isPositioned ? .zero : Self.toleranceAfter(isStored: rival.source.isStored))
         slot.rival = rival
         SwipeMetrics.event("rival_start", ["feed": configuration.feedName, "id": slot.identifier,
                                            "ms": "\(Int((now - slot.loadStarted) * 1000))",
@@ -135,7 +135,7 @@ extension PlaybackQueue {
 
     /// The slot goes on with the player of the rival, and with everything that has loaded.
     func use(_ rival: RivalLoad, for slot: QueueSlot) {
-        guard let player = rival.player, let observer = rival.observer, let item = player.currentItem else { return }
+        guard let player = rival.player, let observer = rival.observer, let item = player.currentItem else { return takeFilm(of: rival, for: slot) }
         if slot === current { noticeUserPause() }
         slot.rival = nil
         logEnd(slot, rival, winner: "second")
@@ -144,6 +144,7 @@ extension PlaybackQueue {
         // A film comes with the rival's place among its owners. Its asset is the item's, and the video keeps none.
         setSource(slot, rival.source, video: slot.video?.playing(from: rival.source, asset: rival.source.isStored ? nil : rival.asset),
                   session: rival.handOverSession())
+        setTitle(of: item, for: slot)
         slot.state = .buffering
         slot.holdsData = true
         slot.hadRival = true
@@ -162,6 +163,24 @@ extension PlaybackQueue {
         publish()
         scheduleUpdate()
         slot.observer?.report()
+    }
+
+    /// The first source has failed before the rival had a player: its film is not made as far as a start needs. So the slot waits
+    /// for the film like any other that is played this way.
+    private func takeFilm(of rival: RivalLoad, for slot: QueueSlot) {
+        guard let session = rival.handOverSession() else { return }
+        slot.rival = nil
+        logEnd(slot, rival, winner: "second")
+        rival.stop()
+        rememberPosition(slot)
+        slot.releasePlayer()
+        // Its requests go on for a minute otherwise, also without a player
+        if let old = slot.video?.asset, !allSlots.contains(where: { $0 !== slot && $0.video?.asset === old }) { old.cancelLoading() }
+        slot.forgetData()
+        setSource(slot, rival.source, session: session)
+        slot.state = .idle
+        publish()
+        scheduleUpdate()
     }
 
     private func logEnd(_ slot: QueueSlot, _ rival: RivalLoad, winner: String) {

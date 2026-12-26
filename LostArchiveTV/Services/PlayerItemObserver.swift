@@ -261,7 +261,7 @@ final class PlayerItemObserver {
             let isUnknownKind = !hasPicture && SlotReadiness.isUnknownKind(item, openFor: now - (openSince ?? now))
             let bytes = snapshot.bytes
             let isOpen = item.status == .readyToPlay
-            let needed = isOpen && !hasLoadedGap ? SlotReadiness.bytes(ofSeconds: SlotReadiness.neededSeconds, in: item) : 0
+            let needed = isOpen && !hasLoadedGap && !isStored ? SlotReadiness.bytes(ofSeconds: SlotReadiness.neededSeconds, in: item) : 0
             let event: Event
             let error = item.status == .failed ? item.error : nil
             if item.status == .failed {

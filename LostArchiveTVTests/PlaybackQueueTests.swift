@@ -46,6 +46,20 @@ struct PlaybackQueueMovementTests {
         #expect(queue.deck.pages.isEmpty)
     }
 
+    /// The lock screen shows the title of the item, whichever way its video is played.
+    @Test
+    func everyVideo_tellsTheSystemItsTitle() async throws {
+        let queue = makeQueue(countingSource(), Library(good: try await QueueTestClips.shared.clip(seconds: 30)))
+        queue.start()
+        await eventually("started") { queue.current?.player != nil && queue.next?.player != nil }
+        for slot in [queue.current, queue.next] {
+            let item = try #require(slot?.player?.currentItem), title = try #require(slot?.video?.title)
+            let names = AVMetadataItem.metadataItems(from: item.externalMetadata, filteredByIdentifier: .commonIdentifierTitle)
+            #expect(try await names.first?.load(.stringValue) == title)
+        }
+        queue.endSession()
+    }
+
     @Test
     func tenSwipes_refillEachTime_withoutRepeats() async throws {
         let queue = makeQueue(countingSource(), Library(good: try await QueueTestClips.shared.clip(seconds: 30)))

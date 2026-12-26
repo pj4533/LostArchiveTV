@@ -136,6 +136,22 @@ struct StoredQueueTests {
         #expect(odd.isReady && odd.attempts == 0 && odd.failures.isEmpty && odd.tried.isEmpty && odd.source?.method == .indexed)
     }
 
+    /// A player that prefers the keyframe behind the start is in the next piece, and one piece is all it wants. Nobody asked for the
+    /// second one, so the film was not late but stuck, and gave way to the file after a minute.
+    @Test func playerInAnotherPiece_getsWhatItNeeds() async throws {
+        let scene = try await stored(FilmScene("uneven-keyframes.mp4"), seconds: 40)
+        defer { scene.end() }
+        scene.queue.start()
+        await eventually("on screen") { scene.queue.current?.identifier == "odd" }
+        let odd = try #require(scene.queue.current)
+        await eventually("open") { odd.player != nil && odd.opening == nil }
+        let session = try #require(odd.session)
+        #expect(!session.stretch(from: 21).isEnough && !session.isStarved(at: 21))
+        scene.queue.buildWhereItIs(odd, SlotReadiness.Snapshot(status: .readyToPlay, time: 21))
+        await eventually("made") { session.stretch(from: 21).isEnough }
+        #expect(odd.attempts == 0 && odd.source?.method == .indexed)
+    }
+
     /// FLAC in MP4 is not carried: the film says so as soon as it has read the index. That is no trouble, so nothing waits.
     @Test func refusedKind_goesToTheNextMethod_withoutAWait() async throws {
         let scene = try await stored(FilmScene("carried-flac.mp4"))

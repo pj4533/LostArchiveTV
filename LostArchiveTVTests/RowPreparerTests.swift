@@ -411,6 +411,34 @@ struct RowPreparerTests {
         #expect(session.isEnded && films.films.count == 0)
     }
 
+    /// The player closes, and the next video was never watched. Its row becomes an owner of the film, which would load again otherwise.
+    @Test
+    func filmThatNobodyWatched_goesBackToItsRow() async throws {
+        let films = try await FilmScene("ordinary.mp4")
+        let (rows, resolve) = try await filmRows(films)
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.films = films.films
+        configuration.methods = [.direct, .indexed]
+        let names = ["a", "odd"] + (1...30).map { "v\($0)" }
+        let queue = PlaybackQueue(source: ListFeedSource(items: { identifiers(names) }), configuration: configuration,
+                                  connectivity: AsyncStream { $0.yield(NetworkConditions()) }, resolve: resolve)
+        rows.isSuspended = true
+        rows.rowAppeared(row("odd"))
+        queue.start()
+        await eventually("next is ready") { queue.current?.isReady == true && queue.next?.isReady == true }
+        let odd = try #require(queue.next), session = try #require(odd.session)
+        // As `ListFeedViewModel.close`
+        queue.park(odd)
+        rows.takeBack(queue.allSlots)
+        queue.endSession()
+        #expect(rows.primedRows == ["odd"] && session.owners == 1 && !session.isEnded)
+
+        let taken = try #require(rows.take(descriptor("odd")))
+        #expect(taken.session === session && taken.primed != nil && session.owners == 1)
+        session.release()
+        #expect(session.isEnded && films.films.count == 0)
+    }
+
     /// No film outlives its row.
     @Test
     func storedRow_thatIsDropped_letsItsFilmGo() async throws {

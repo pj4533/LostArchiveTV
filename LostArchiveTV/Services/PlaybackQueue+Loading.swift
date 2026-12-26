@@ -294,6 +294,7 @@ extension PlaybackQueue {
 
         let item = AVPlayerItem(asset: asset ?? video.asset)
         let player = AVPlayer(playerItem: item)
+        setTitle(of: item, for: slot)
         if slot.isStored {
             configureFilm(slot, item, player)
         } else {
@@ -314,6 +315,16 @@ extension PlaybackQueue {
         announceCurrentPlayer()
         // Somebody has just tapped on it. It takes a moment, and even less without five others beside it.
         if lastMove == 0, slot.isPrimed { flickHold = now + 0.5 }
+    }
+
+    /// For the lock screen, which finds none in most files and in no list of pieces.
+    func setTitle(of item: AVPlayerItem, for slot: QueueSlot) {
+        guard let title = slot.video?.title else { return }
+        let name = AVMutableMetadataItem()
+        name.identifier = .commonIdentifierTitle
+        name.value = title as NSString
+        name.extendedLanguageTag = "und"
+        item.externalMetadata = [name]
     }
 
     /// A video that plays asks for what is missing by itself, and one that is ready may be started at any moment.
@@ -341,6 +352,10 @@ extension PlaybackQueue {
     /// they had a picture.
     static let firstTolerance = (before: CMTime.positiveInfinity, after: CMTime(seconds: 2, preferredTimescale: 600))
 
+    /// A film is made from the piece that holds its start. The keyframe after it begins the next one, and then the first piece would
+    /// be for nothing, and one more missing.
+    static func toleranceAfter(isStored: Bool) -> CMTime { isStored ? .zero : firstTolerance.after }
+
     private func seek(_ slot: QueueSlot) {
         slot.isSeeking = true
         slot.seekAttempts += 1
@@ -351,7 +366,7 @@ extension PlaybackQueue {
         let isFirst = slot.resumeTime == nil && !isExact
         slot.observer?.seek(to: slot.startTime,
                             toleranceBefore: isFirst ? Self.firstTolerance.before : CMTime(seconds: isExact ? 0 : 1, preferredTimescale: 600),
-                            toleranceAfter: isFirst ? Self.firstTolerance.after : .zero
+                            toleranceAfter: isFirst ? Self.toleranceAfter(isStored: slot.isStored) : .zero
         ) { [weak slot, number = slot.loadNumber] finished in
             guard let slot, slot.loadNumber == number else { return }
             slot.isSeeking = false
@@ -386,7 +401,7 @@ extension PlaybackQueue {
             guard slot.state == .buffering, snapshot.status == .readyToPlay, position(slot, item) else { return }
             if slot === current { playUnlessUserPaused() }
             slot.pictureDue = lacksOnlyPicture(slot, snapshot) ? slot.pictureDue ?? now : nil
-            guard isReady(slot, snapshot) else { return }
+            guard isReady(slot, snapshot) else { return buildWhereItIs(slot, snapshot) }
             // The keyframe where it starts is known only now, because the seek "ends" before the file is open. A film that was
             // prepared starts where its pieces begin.
             if !slot.isVisited, !(slot.isStored && slot.isPrimed) { slot.startTime = snapshot.time }

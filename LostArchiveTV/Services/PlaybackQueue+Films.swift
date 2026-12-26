@@ -97,7 +97,7 @@ extension PlaybackQueue {
             switch result {
             case .success(let asset):
                 self.createPlayer(slot, asset: asset)
-                self.build(slot, session)
+                self.build(slot, session, from: slot.startTime)
             case .failure(let error):
                 slot.opening = nil
                 self.filmFailed(slot, error)
@@ -177,9 +177,8 @@ extension PlaybackQueue {
     /// Makes the film from where the player starts until it can start. A player asks only for as much as it wants to have ahead,
     /// and that can be a single piece, with which no film counts as ready. What is asked for here is awaited, so the slot is
     /// starved meanwhile and not stuck.
-    private func build(_ slot: QueueSlot, _ session: FilmSession) {
+    private func build(_ slot: QueueSlot, _ session: FilmSession, from place: Double) {
         guard slot.player != nil else { return }
-        let place = slot.startTime
         slot.opening = Task { [weak self, weak slot, number = slot.loadNumber] in
             let failure: Error?
             // The asset that comes with it is for nobody: the player has its own
@@ -194,6 +193,15 @@ extension PlaybackQueue {
                 slot.observer?.report()
             }
         }
+    }
+
+    /// While a film loads: its player is not always in the piece that `build` began with, for example when it prefers a keyframe
+    /// nearby. It has what it wants then, so nobody asks for the rest, and the film would look stuck with half of what it needs.
+    func buildWhereItIs(_ slot: QueueSlot, _ snapshot: SlotReadiness.Snapshot) {
+        guard slot.isStored, slot.opening == nil, let session = slot.session else { return }
+        let stretch = session.stretch(from: snapshot.time)
+        guard !stretch.isEnough, !stretch.isAwaited else { return }
+        build(slot, session, from: snapshot.time)
     }
 
     func priority(of slot: QueueSlot) -> StorePriority {
@@ -216,14 +224,6 @@ extension PlaybackQueue {
         slot.forwardBuffer = item.preferredForwardBufferDuration
         // An Apple TV cannot reach a server inside this app. The picture stays here, and the sound goes to the route.
         player.allowsExternalPlayback = false
-        // A list of pieces carries no title, so the lock screen would show none
-        if let title = slot.video?.title {
-            let name = AVMutableMetadataItem()
-            name.identifier = .commonIdentifierTitle
-            name.value = title as NSString
-            name.extendedLanguageTag = "und"
-            item.externalMetadata = [name]
-        }
         slot.toldPriority = priority(of: slot)
         slot.session?.use(priority(of: slot))
     }

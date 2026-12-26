@@ -25,16 +25,11 @@ final class FilmProbe {
     /// Looks that were started, for tests.
     private(set) var count = 0
     private var running: Task<Void, Never>?
-    /// Queues that do not use the shared one. Until `PlaybackQueue.Configuration` can name it.
-    private static let assigned = NSMapTable<PlaybackQueue, FilmProbe>.weakToStrongObjects()
 
     init(kinds: KindCache = .shared, store: RangeStore = .shared) {
         self.kinds = kinds
         self.store = store
     }
-
-    static func of(_ queue: PlaybackQueue) -> FilmProbe { assigned.object(forKey: queue) ?? shared }
-    static func use(_ probe: FilmProbe, for queue: PlaybackQueue) { assigned.setObject(probe, forKey: queue) }
 
     var isBusy: Bool { running != nil }
 
@@ -71,7 +66,7 @@ extension PlaybackQueue {
     func probeIfUseful() {
         guard configuration.methods != [.direct], isRunning, !isPaused, network.isSatisfied, memory == .normal, shortageBegan == nil,
               let current else { return }
-        let probe = FilmProbe.of(self)
+        let probe = configuration.probe
         guard !probe.isBusy else { return }
         // The first video of a launch has the connection to itself
         if lastMove == 0, current.isLoading, !current.isSlow { return }

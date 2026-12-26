@@ -10,7 +10,8 @@ import OSLog
 ///
 /// It holds no names of items or files. The system may delete it at any time.
 actor KindCache {
-    static let shared = KindCache()
+    /// While the app hosts tests, nothing of what they make up may stay for the app.
+    static let shared = AppRuntime.isRunningTests ? KindCache(url: URL.temporaryDirectory.appending(path: "MediaKinds-\(UUID().uuidString).json")) : KindCache()
 
     /// Raise this when `MediaProbe` learns something new. What an older version found is then forgotten.
     private static let format = 1

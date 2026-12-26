@@ -100,7 +100,7 @@ final class AssetPrimer {
             if !isPositioned {
                 // The place that the queue would choose too
                 observer.seek(to: start, toleranceBefore: isExact ? .zero : PlaybackQueue.firstTolerance.before,
-                              toleranceAfter: isExact ? .zero : PlaybackQueue.firstTolerance.after) { finished in
+                              toleranceAfter: isExact ? .zero : PlaybackQueue.toleranceAfter(isStored: session != nil)) { finished in
                     // The observer holds on to this object until then, because whoever took the player over needs the answer
                     if let onPositioned = self.onPositioned { return onPositioned(finished) }
                     guard !self.isStopped else { return }

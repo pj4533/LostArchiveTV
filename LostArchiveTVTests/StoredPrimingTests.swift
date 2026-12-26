@@ -46,6 +46,8 @@ struct StoredPrimingTests {
                                           .direct(file: file, url: permanent, download: url)]
         var configuration = PlaybackQueue.Configuration.quick
         configuration.films = sessions ?? films.films
+        // Whatever it looks into stays in this test
+        configuration.probe = FilmProbe(kinds: Self.kinds(), store: films.store)
         configuration.methods = [.direct, .indexed]
         configure(&configuration)
         let queue = PlaybackQueue(source: ListFeedSource(items: { identifiers(names) }), configuration: configuration,
@@ -53,8 +55,6 @@ struct StoredPrimingTests {
             guard descriptor.identifier.identifier == "odd" else { return try await library.resolve(descriptor) }
             return ResolvedVideo(video: Self.video(file, url, ways, start: start), sources: ways)
         }
-        // Whatever it looks into stays in this test
-        FilmProbe.use(FilmProbe(kinds: Self.kinds(), store: films.store), for: queue)
         return Scene(films: sessions ?? films.films, web: films.web, queue: queue, server: server)
     }
 
@@ -250,6 +250,29 @@ struct StoredPrimingTests {
         #expect(slot.rival == nil && session.owners == 0 && session.isEnded && scene.films.count == 0)
     }
 
+    /// The file fails while the film beside it has no player yet. The slot waits for that film, and no attempt is counted twice.
+    @Test func firstSource_thatFailsBeforeTheRivalHasAPlayer_leavesTheFilmToTheSlot() async throws {
+        // 40 seconds in 83 kB, from a server that sends 4 kB each second
+        let films = try await FilmScene("ordinary.mp4", pace: 4000), silent = try await RangeServer(Data(count: 10)) { _ in .silence }
+        let scene = try await scene(films, names: ["odd"] + Self.good, sources: { file, url in
+            [.direct(file: file, url: (try? silent.url()) ?? url, download: url), .stored(file: file, method: .indexed, mirrors: [url], download: url)]
+        })
+        defer { scene.end() }
+        scene.queue.start()
+        await eventually("loads") { scene.queue.current?.player != nil }
+        let odd = try #require(scene.queue.current), source = try #require(odd.sources.last)
+        let session = try #require(scene.films.session(for: source.film, identifier: "odd"))
+        odd.hadRival = true
+        odd.rival = RivalLoad(source: source, start: 0, session: session, onChange: scene.queue.rivalHandler(for: odd, source))
+        #expect(odd.rival?.player == nil && session.owners == 1)
+
+        scene.queue.playbackFailed(odd, .timedOut)
+
+        #expect(odd.source?.method == .indexed && odd.session === session && session.owners == 1 && odd.rival == nil)
+        await eventually("plays", within: 30) { odd.isReady && Self.time(of: odd) > 0.3 }
+        #expect(odd.attempts == 1 && odd.source?.method == .indexed)
+    }
+
     // MARK: - A look into the file
 
     /// What a lookup gives for `odd`, with what is known about the file by then: the real table, from the real cache.
@@ -261,6 +284,8 @@ struct StoredPrimingTests {
         var configuration = PlaybackQueue.Configuration.quick
         configuration.films = films.films
         configuration.methods = settings.methods
+        let probe = FilmProbe(kinds: kinds, store: films.store)
+        configuration.probe = probe
         configure(&configuration)
         let queue = PlaybackQueue(source: ListFeedSource(items: { identifiers(names) }), configuration: configuration,
                                   connectivity: AsyncStream { $0.yield(NetworkConditions()) }) { descriptor in
@@ -271,8 +296,6 @@ struct StoredPrimingTests {
                                                    kinds: known) { _ in ([url], url) }
             return ResolvedVideo(video: Self.video(file, url, sources, start: 0), sources: sources)
         }
-        let probe = FilmProbe(kinds: kinds, store: films.store)
-        FilmProbe.use(probe, for: queue)
         return (Scene(films: films.films, web: films.web, queue: queue, server: server), probe)
     }
 

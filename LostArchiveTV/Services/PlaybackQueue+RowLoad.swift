@@ -19,6 +19,7 @@ extension PlaybackQueue {
             slot.sources = load.video.sources
             setSource(slot, source, video: load.video.video)
         }
+        setTitle(of: item, for: slot)
         slot.state = .buffering
         // It is late as soon as it would have been for the row
         slot.loadStarted = primer.began

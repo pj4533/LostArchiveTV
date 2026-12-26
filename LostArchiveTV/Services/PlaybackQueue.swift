@@ -130,6 +130,8 @@ final class PlaybackQueue: ObservableObject {
         var methods = MethodRouter.Settings.app.methods
         /// The films that are played from the byte store.
         var films = FilmSessions.shared
+        /// Looks into files whose metadata says too little.
+        var probe = FilmProbe.shared
         /// Who asks the servers when a video seems to be gone, and what that takes to be true.
         var inspector = ItemInspector.shared
         var proof = Proof.Rules()
@@ -447,7 +449,7 @@ final class PlaybackQueue: ObservableObject {
         if slot.isReady, let remaining = slot.lastReading?.remaining, remaining < 0.5 {
             slot.player?.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
         }
-        SwipeMetrics.landed(slot, how: how, feed: configuration.feedName, isOnScreen: { [weak self, weak slot] in
+        SwipeMetrics.landed(slot, how: how, feed: configuration.feedName, films: configuration.films, isOnScreen: { [weak self, weak slot] in
             slot != nil && self?.current === slot
         }, isWanted: { [weak self] in self.map { $0.wantsPlayback && !$0.isPaused } ?? false })
         if !slot.isReady {
