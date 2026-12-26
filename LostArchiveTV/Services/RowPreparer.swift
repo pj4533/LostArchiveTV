@@ -30,6 +30,15 @@ final class RowPreparer {
         var isHopeless = false
         var primed: PrimedStart?
         var picture: Data?
+
+        /// Milliseconds since somebody began to prepare it.
+        var age: Int { Int(Date().timeIntervalSince(date) * 1000) }
+        /// For the log.
+        var stage: String {
+            if primed != nil { return "primed" }
+            if primer != nil { return "loading" }
+            return isHopeless ? "hopeless" : opened == nil ? "lookup" : "opened"
+        }
     }
 
     /// Rows prepared at the same time. Most of the work is waiting for servers.
@@ -122,6 +131,7 @@ final class RowPreparer {
         let name = descriptor.identifier.identifier
         guard !descriptor.isRetry, let entry = entries[name], isValid(entry), var prepared = entry.opened,
               fits(prepared, descriptor) else { return nil }
+        logTaken(name, entry)
         entries[name] = nil
         entry.primer?.stop()
         prepared.primed = entry.primed
@@ -138,6 +148,7 @@ final class RowPreparer {
     func resolve(_ descriptor: FeedDescriptor) async throws -> ResolvedVideo {
         // Taken out for good: an asset serves one slot
         let entry = entries.removeValue(forKey: descriptor.identifier.identifier)
+        logTaken(descriptor.identifier.identifier, entry)
         // The player of the slot goes on with whatever has arrived
         entry?.primer?.stop()
         if let entry, !descriptor.isRetry, isValid(entry), var prepared = try? await entry.lookup.value {
@@ -192,6 +203,7 @@ final class RowPreparer {
         let entry = Entry(lookup: lookup, conditions: conditions, startsAtBeginning: startsAtBeginning())
         makeRoom()
         entries[name] = entry
+        log("row_begun", name, entry.id)
         work(on: name, entry.id) {
             if let resolved = try? await lookup.value, (try? await resolved.video.asset.load(.tracks, .duration)) != nil {
                 await $0.prime(resolved, name, entry.id)
@@ -216,6 +228,7 @@ final class RowPreparer {
     private func prime(_ resolved: ResolvedVideo, _ name: String, _ id: UUID) async {
         guard entries[name]?.id == id else { return }
         entries[name]?.opened = resolved
+        log("row_opened", name, id)
         guard !isSuspended, nearestRows.prefix(Self.primedLimit).contains(where: { $0.identifier == name }),
               entries.values.filter({ $0.primer != nil }).count < Self.mostPrimers else { return }
         let primer = AssetPrimer(resolved.video, patience: primerPatience)
@@ -229,6 +242,7 @@ final class RowPreparer {
         entries[name]?.primer = nil
         entries[name]?.primed = primed
         entries[name]?.isHopeless = primer.gaveUp
+        log("row_primed", name, id)
         // The queue deals with the reason, with a new asset
         guard primer.hasFailed else { return }
         failed.insert(name)
@@ -264,6 +278,20 @@ final class RowPreparer {
         if let oldest = entries.filter({ !shown.contains($0.key) }).min(by: { $0.value.date < $1.value.date }) {
             drop(oldest.key, oldest.value.id)
         }
+    }
+
+    // MARK: - Log
+
+    /// How far a row was, and for how long somebody had been at it. Says why the opening of a video was slow.
+    private func log(_ event: String, _ name: String, _ id: UUID) {
+        guard let entry = entries[name], entry.id == id else { return }
+        SwipeMetrics.event(event, ["id": name, "place": "\(place(name) ?? -1)", "ms": "\(entry.age)", "stage": entry.stage,
+                                   "busy": "\(busy.count)", "visible": "\(visible.count)"])
+    }
+
+    private func logTaken(_ name: String, _ entry: Entry?) {
+        SwipeMetrics.event("row_taken", ["id": name, "stage": entry?.stage ?? "none", "ms": entry.map { "\($0.age)" } ?? "",
+                                         "shown": "\(visible.contains { $0.identifier == name })"])
     }
 
     // MARK: - For tests
