@@ -53,7 +53,7 @@ extension QueueSuites {
             #expect(await FilmScene.isServed(new.url))
         }
 
-        private static func take(_ port: Int) async throws -> NWListener {
+        static func take(_ port: Int) async throws -> NWListener {
             let parameters = NWParameters.tcp
             parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: try #require(NWEndpoint.Port(rawValue: UInt16(port))))
             let listener = try NWListener(using: parameters)

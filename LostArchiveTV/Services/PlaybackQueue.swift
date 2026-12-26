@@ -268,6 +268,8 @@ final class PlaybackQueue: ObservableObject {
     private let connectivity: AsyncStream<NetworkConditions>
     private var lastTick = 0.0
     private var backgroundSince: Double?
+    /// Waits for the films, after the user has come back.
+    private var returning: Task<Void, Never>?
     /// Why the current player stopped. Nil while it plays.
     private var stopReason: AVPlayer.RateDidChangeReason?
     private var resumesAfterInterruption = false
@@ -319,6 +321,7 @@ final class PlaybackQueue: ObservableObject {
     deinit {
         ticker?.cancel()
         networkTask?.cancel()
+        returning?.cancel()
     }
 
     // MARK: - Session
@@ -534,16 +537,72 @@ final class PlaybackQueue: ObservableObject {
 
     /// The app went to the background, or came back. Everything that failed or was cut off meanwhile starts again.
     func setInBackground(_ isInBackground: Bool) {
+        returning?.cancel()
+        returning = nil
         if isInBackground {
             backgroundSince = backgroundSince ?? now
             setPaused(true, reason: .background)
+            keepPictureOfFilm()
+        } else if allSlots.contains(where: { $0.session != nil }) {
+            // A player that asks a port before it is open again waits for seconds until it asks once more
+            returning = Task { [weak self, films = configuration.films] in
+                await films.whenResumed()
+                guard !Task.isCancelled else { return }
+                self?.finishReturn()
+            }
         } else {
-            // The system closes the connections of an app that it suspends, without telling
-            if let since = backgroundSince, now - since > configuration.suspendedAfter { reconnect(idleFor: 0) }
-            backgroundSince = nil
-            setPaused(false, reason: .background)
-            revalidate()
+            finishReturn()
         }
+    }
+
+    private func finishReturn() {
+        let since = backgroundSince
+        // The system closes the connections of an app that it suspends, without telling
+        if let since, now - since > configuration.suspendedAfter { reconnect(idleFor: 0) }
+        let isCutOff = since != nil && parkFilmsThatWereCutOff()
+        backgroundSince = nil
+        setPaused(false, reason: .background)
+        revalidate()
+        // Behind another tab nothing loads, and the video would have to when the user goes there
+        if isCutOff, !isResting { prepareReturn() }
+    }
+
+    /// The film on screen may get another player when the user comes back. Until that one shows something, this is what was
+    /// there. Taken now, because the old player may have nothing to show any more by then.
+    private func keepPictureOfFilm() {
+        guard let slot = current, slot.isStored, slot.isReady, slot.isPositioned, let observer = slot.observer else { return }
+        observer.onPicture = { [weak self, weak slot] picture in
+            guard let self, let slot, slot === self.current, self.backgroundSince != nil else { return }
+            slot.picture = picture
+        }
+        // The new player starts at the place of the last report
+        observer.report()
+        // In its first second, the player still has the output for the last picture
+        observer.handOver()
+        observer.takePicture()
+    }
+
+    /// Takes the players away that will not go on: those of films whose port has moved, or that were away for too long, which
+    /// the player of a film that had started never says. Also those that were waiting for a piece when the user left. They would
+    /// ask for it again only after a pause that grows with every try.
+    ///
+    /// The films keep what they have, so the next players need no server.
+    /// - Returns: whether the film on screen has lost its player.
+    private func parkFilmsThatWereCutOff() -> Bool {
+        let picture = current?.picture
+        var isCurrent = false
+        for slot in allSlots where slot.isStored && (slot.player != nil || slot.opening != nil) {
+            guard let session = slot.session else { continue }
+            let isOutdated = slot.player?.currentItem.map { session.needsNewAsset($0.asset) } ?? true
+            guard isOutdated || slot.state == .buffering || isStarved(slot) else { continue }
+            park(slot)
+            guard slot === current else { continue }
+            isCurrent = true
+            slot.picture = picture
+        }
+        // Otherwise it goes on playing, and the picture gets old
+        if !isCurrent, let current, current.isStored, current.isReady { current.picture = nil }
+        return isCurrent
     }
 
     /// The player's own controls pause it without telling the queue. Call this before anything else can pause it or take
@@ -644,6 +703,9 @@ final class PlaybackQueue: ObservableObject {
     /// Starts over what waits for data on a connection that is probably gone. Waiting for the deadline instead would
     /// cost seconds, and count against a source that works. Takes a new asset, because an asset holds on to its
     /// connection.
+    ///
+    /// Not for films. Their players talk to this app, and the store starts over for them, piece by piece. Only when their
+    /// addresses are being looked up, that has to start over too.
     /// - Parameters:
     ///   - seconds: leaves alone what received something within this time.
     ///   - time: leaves alone what began to load after this.
@@ -652,6 +714,13 @@ final class PlaybackQueue: ObservableObject {
             // A video that has just started waits for a moment too, with everything it needs
             if !slot.isLoading, let reading = slot.lastReading, !reading.isDoubtful, SlotReadiness.isBuffered(reading) { continue }
             guard now - slot.lastProgress >= seconds, slot.loadStarted <= time else { continue }
+            if slot.isStored {
+                guard slot.state == .resolving else { continue }
+                park(slot)
+                slot.state = .waiting
+                slot.retryAt = now
+                continue
+            }
             park(slot)
             slot.releaseData()
         }
@@ -668,6 +737,7 @@ final class PlaybackQueue: ObservableObject {
         updateMemory()
         stopSlimming()
         update()
+        if allSlots.contains(where: { $0.session != nil }) { configuration.films.memoryIsTight() }
         // Loading stops while the queue is paused, and with it what decides who has to go. The screen that paused it, such as
         // the trim screen, needs the memory all the more.
         if isPaused { shed() }
@@ -739,7 +809,8 @@ final class PlaybackQueue: ObservableObject {
         // Assets do not outlive the service that filled them
         for slot in allSlots where slot.player != nil || slot.holdsData {
             park(slot)
-            slot.releaseData()
+            // What a film holds is not in its asset, and its next player gets a new one
+            if !slot.isStored { slot.releaseData() }
         }
         update()
     }
@@ -867,10 +938,12 @@ final class PlaybackQueue: ObservableObject {
         }
     }
 
-    /// What all videos hold together. Two can share one asset.
+    /// What all videos hold together. Two can share one asset, or one film.
     var heldBytes: Int64 {
-        Dictionary(allSlots.compactMap { slot in slot.video.map { (ObjectIdentifier($0.asset), slot.heldBytes) } }, uniquingKeysWith: max)
-            .values.reduce(0, +)
+        Dictionary(allSlots.compactMap { slot -> (ObjectIdentifier, Int64)? in
+            if let session = slot.session { return (ObjectIdentifier(session), session.heldBytes) }
+            return slot.video.map { (ObjectIdentifier($0.asset), slot.heldBytes) }
+        }, uniquingKeysWith: max).values.reduce(0, +)
     }
 
     private func logDepth() {
@@ -883,6 +956,7 @@ final class PlaybackQueue: ObservableObject {
             "stock_behind": "\(behind.reversed().prefix { $0.isSwipeReady }.count)",
             "primed_ahead": "\(ahead.filter(\.isPrimed).count)", "primed_behind": "\(behind.filter(\.isPrimed).count)",
             "held": "\(heldBytes / 1_000_000)", "mem": "\(MemoryGauge.footprintMB)", "budget": "\(mostBytes / 1_000_000)",
+            "sessions": "\(configuration.films.count)", "ports": "\(configuration.films.ports)",
         ])
     }
 }
