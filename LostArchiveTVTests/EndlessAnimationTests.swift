@@ -198,14 +198,16 @@ struct EndlessAnimationTests {
     /// CoreGraphics reports each invalid number. The border drew itself without a size, for ever.
     @Test(arguments: Moment.allCases)
     func edge_withoutASizeDrawsNothing(moment: Moment) async throws {
-        let start = Date.now
+        // The dates in the log can be slightly behind the clock, so the messages after this line count
+        let marker = "Border without a size \(UUID())"
+        Logger(subsystem: "LATVTests", category: "border").error("\(marker, privacy: .public)")
         let window = try await open(RetroEdgePreloadIndicator(state: .preloading), first: 0, moment: moment)
         defer { close(window) }
         // Away from the main thread, and only the lines in question: this process has written very many by now
         let messages = try await Task.detached {
-            let store = try OSLogStore(scope: .currentProcessIdentifier)
-            return try store.getEntries(at: store.position(date: start), matching: NSPredicate(format: "composedMessage CONTAINS 'invalid numeric value'"))
-                .filter { $0.date >= start }.map(\.composedMessage)
+            let wanted = NSPredicate(format: "composedMessage CONTAINS 'invalid numeric value' OR composedMessage == %@", marker)
+            let lines = try OSLogStore(scope: .currentProcessIdentifier).getEntries(matching: wanted).map(\.composedMessage)
+            return lines[try #require(lines.firstIndex(of: marker))...].dropFirst()
         }.value
         #expect(messages.isEmpty)
     }
