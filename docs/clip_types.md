@@ -29,6 +29,8 @@ The tests are in `ClipTypeTests` unless another suite is named. The clips are in
 
 Setting a video aside also frees what it had downloaded, so it costs the others no memory.
 
+Several of these kinds play in another [method](playback_methods.md). While those are switched off, what is said here holds.
+
 Items with nothing but a QuickTime `.mov` (2 of 162 sampled) are set aside without loading anything. The app was made to try them once:
 iOS showed no picture for `trying_new_things_1955` and refused `63414-the-social-security-story-vwr`.
 
@@ -46,7 +48,8 @@ A check that is too strict would throw these out. `unusualKindsThatPlay` covers 
 
 ## Clips for further kinds
 
-For the playback methods that are being built. Most have no test of their own yet. 128x96 and 6 s unless said.
+For the other [playback methods](playback_methods.md), which are switched off. Their tests are in the suites named there. 128x96 and
+6 s unless said.
 
 | Clip | What it holds |
 | --- | --- |

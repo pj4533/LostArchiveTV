@@ -63,6 +63,7 @@ All of these are in `LostArchiveTV/`:
 - `Views/Components/` - Reusable UI components, such as the pager and the player buttons
 - `ViewModels/` - View models using @MainActor
 - `Services/` - Playback queue, networking, storage, export
+- `Services/Media/` - The byte store and the other playback methods
 - `Protocols/` - `FeedItem` and `VideoControlProvider`
 
 Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored data of released versions in `Fixtures/`.
@@ -71,6 +72,7 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - **One `PlaybackQueue` per feed** owns the videos, their players, preloading, history and recovery. Views and view models read from it and never create a player for a feed. See `docs/preloading_and_cacheing.md`.
 - **MVVM**: `BaseVideoViewModel` → `QueueFeedViewModel` → `VideoPlayerViewModel` (Home) or `ListFeedViewModel` → `SearchViewModel`, `FavoritesViewModel`. The lists themselves are `BaseFeedViewModel` → `SearchFeedViewModel`, `FavoritesFeedViewModel`.
 - **Protocols at the edges**: `FeedSource` supplies the entries of a feed. `VideoControlProvider` is what the player controls need. `FeedItem` is a row in a list.
+- **Playback methods**: a video is played from its address (`direct`), or from the byte store through a `FilmSession` that all its owners share. The other methods are switched off in `PlaybackSwitches`. See `docs/playback_methods.md`.
 - **Dependencies are passed in**: a queue takes its feed source, resolver, configuration and connectivity stream. Services take their `UserDefaults`, session settings or address.
 
 ### Stored Data
@@ -90,12 +92,15 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - **PlaybackQueue**: see above. `QueueSlot` is one place in it
 - **Proof**, **Need**: The only two reasons to stop trying a video, see `PlaybackQueue+Verdicts`
 - **FeedSource**: `RandomFeedSource` for Home, `ListFeedSource` for lists
-- **VideoResolver**: Turns an identifier into a playable video
+- **VideoResolver**: Turns an identifier into a playable video and its sources
 - **PlayableFileSelector**: Picks the files of an item that iOS can play
 - **RowPreparer**: Prepares the videos of list rows before one is tapped
 - **VideoPlaybackManager**: Playback controls and clock for the player on screen
 - **PreloadingIndicatorManager**: Colours the screen edge from the queue on screen
 - **MemoryBudget**, **MemoryLedger**: How much video data the queues may hold, from the memory of the device and the app. Whoever needs memory for a while reserves it there
+- **MethodRouter**, **PlaybackSwitches**: Which ways a video is tried in, and which are switched on
+- **FilmSessions**: One `FilmSession` for each file and method, see `PlaybackQueue+Films`
+- **RangeStore**, **MediaServer**: Load ranges of films, and serve their pieces to AVPlayer inside the app
 - **SwipeMetrics**: `EVT` log lines about swipes and loading, read by `scripts/swipetest.py`. **LandingWatch** counts the stalls after a landing
 - **FixedFeed**: Debug builds only. Plays the fixed list of `scripts/fixedfeed.py`
 
@@ -152,6 +157,9 @@ Never start an endless animation with `withAnimation`: every layout change of th
 
 ### How the App Works
 - **docs/preloading_and_cacheing.md** - The playback queue: preloading, retries and recovery
+- **docs/playback_methods.md** - The ways to play a file, their sessions, the queue's rules for them and the switches
+- **docs/media_server.md** - The server inside the app and how AVPlayer treats it
+- **docs/indexed_films.md** - MP4 fragments made from the index of a file
 - **docs/packaged_films.md** - Films that FFmpeg puts into MP4 pieces for AVPlayer, and converts where iOS has no decoder
 - **docs/clip_types.md** - Kinds of video files that need special care, their tests, and how to add one
 - **docs/damaged_films.md** - Uploads without a start, an end or an index, and what can be played of them

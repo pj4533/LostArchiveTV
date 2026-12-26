@@ -3,7 +3,8 @@
 Some films cannot be given to AVPlayer as an address of the Internet Archive. The app makes small fragments of them and hands
 them over from a web server inside the app, on 127.0.0.1. The code is in `LostArchiveTV/Services/Media/`.
 
-**Nothing in the app uses it yet.** The parts are reachable from tests only.
+The queue and the trim screen use it through `FilmSession`, see [playback_methods.md](playback_methods.md). **The methods that need
+it are switched off**, so the released app opens no port.
 
 ## Parts
 
@@ -99,6 +100,8 @@ Those need a new asset. An item that had everything it needed, or was interrupte
 dead and is renewed.
 
 ## For the queue
+
+The queue does not use `StoredFilmPlayback` itself: `FilmSession` holds one, shares it between its owners and hands out the assets.
 
 ```swift
 let playback = StoredFilmPlayback(film)
