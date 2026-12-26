@@ -60,7 +60,7 @@ extension QueueSuites {
                 #expect(abs(try #require(shown.last) - (to - 0.1)) < 0.11)
                 #expect(try #require(decoded.pictures.first) > from - 0.11, "Pictures before the piece move the player's clock")
                 #expect(decoded.loudness > -40, "\(decoded.loudness) dB in piece \(piece)")
-                #expect(abs(decoded.soundFrom - from) < 0.1)
+                #expect(abs(decoded.soundFrom - from) < 0.13)
             }
         }
 

@@ -74,7 +74,7 @@ extension QueueSuites {
                 #expect(look.distance(to: original.looks[same]) < 9, "Another picture at \(time)")
             }
             #expect(decoded.loudness > -40, "\(decoded.loudness) dB")
-            #expect(abs(decoded.soundFrom) < 0.05)
+            #expect(abs(decoded.soundFrom) < 0.01)
             #expect(abs(decoded.soundSeconds - 6) < 0.3)
             #expect(abs(try #require(await clip.film.end) - 6) < 0.15)
         }
@@ -92,7 +92,8 @@ extension QueueSuites {
                 let same = try #require(original.pictures.lastIndex { $0 <= first + 0.021 })
                 #expect(look.distance(to: original.looks[same]) < 9)
                 #expect(decoded.loudness > -40, "\(decoded.loudness) dB in piece \(piece)")
-                #expect(abs(decoded.soundFrom - from) < 0.05)
+                // Not later than one packet, of which the clips with the lowest rate have eight in a second
+                #expect(abs(decoded.soundFrom - from) < 0.13)
             }
         }
 
@@ -114,8 +115,9 @@ extension QueueSuites {
             let decoded = try await whole(PackagedClip("flash-and-beep", type: "wmv", converts: true))
 
             let flashes = zip(decoded.pictures, decoded.looks).filter { $0.1.brightness > 128 }.map(\.0)
-            #expect(flashes.count == 12 && decoded.beeps.count == 12, "\(flashes) \(decoded.beeps)")
-            for (flash, beep) in zip(flashes, decoded.beeps) { #expect(abs(flash - beep) < 0.04, "\(flash) and \(beep)") }
+            // Decoders of Windows Media sound leave out the very first moment
+            #expect(flashes.count == 12 && decoded.beeps.count == 11, "\(flashes) \(decoded.beeps)")
+            for (flash, beep) in zip(flashes.dropFirst(), decoded.beeps) { #expect(abs(flash - beep) < 0.01, "\(flash) and \(beep)") }
         }
 
         @Test func flashAndBeep_comeTogether_alsoAfterJumps() async throws {
@@ -126,7 +128,7 @@ extension QueueSuites {
                 let decoded = try await DecodedFile(clip.file(of: [piece]))
                 let flashes = zip(decoded.pictures, decoded.looks).filter { $0.1.brightness > 128 }.map(\.0)
                 #expect(flashes.count >= 2 && flashes.count == decoded.beeps.count, "\(flashes) \(decoded.beeps)")
-                for (flash, beep) in zip(flashes, decoded.beeps) { #expect(abs(flash - beep) < 0.04, "\(flash) and \(beep) in piece \(piece)") }
+                for (flash, beep) in zip(flashes, decoded.beeps) { #expect(abs(flash - beep) < 0.01, "\(flash) and \(beep) in piece \(piece)") }
             }
         }
 
@@ -140,7 +142,7 @@ extension QueueSuites {
             #expect(film.copiesSound && !film.convertsPicture)
             let flashes = zip(decoded.pictures, decoded.looks).filter { $0.1.brightness > 128 }.map(\.0)
             #expect(flashes.count == 12 && decoded.beeps.count == 12, "\(flashes) \(decoded.beeps)")
-            for (flash, beep) in zip(flashes, decoded.beeps) { #expect(abs(flash - beep) < 0.03, "\(flash) and \(beep)") }
+            for (flash, beep) in zip(flashes, decoded.beeps) { #expect(abs(flash - beep) < 0.01, "\(flash) and \(beep)") }
         }
 
         // MARK: - Shape

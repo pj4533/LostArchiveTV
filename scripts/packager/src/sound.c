@@ -18,6 +18,10 @@
 /// A longer hole is left as a hole.
 #define MOST_SILENCE_SECONDS 20
 
+int64_t sound_heard_at(const packager_session *s, int64_t time) {
+    return s->sound.output->codec_id == AV_CODEC_ID_AAC ? time - AAC_IS_EARLY_BY : time;
+}
+
 static int output_rate(int rate) {
     static const int known[] = {48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000};
     for (size_t i = 0; i < sizeof known / sizeof *known; i++) if (known[i] == rate) return rate;

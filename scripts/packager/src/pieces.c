@@ -280,7 +280,7 @@ static packager_result write_piece(packager_session *s, int piece, double shown_
     // Where only sound is left, the last picture stays
     double only_sound_to = 0;
     if (s->pictures.count == pictures && sounds)
-        only_sound_to = seconds_of(queue_at(&s->sounds, sounds - 1)->packet->pts, s->sound.out);
+        only_sound_to = seconds_of(sound_heard_at(s, queue_at(&s->sounds, sounds - 1)->packet->pts), s->sound.out);
     if (only_sound_to < shown_to + 0.5) only_sound_to = 0;
     int error = 0;
     for (int i = 0; i < pictures + sounds && error >= 0; i++) {
@@ -291,7 +291,7 @@ static packager_result write_piece(packager_session *s, int piece, double shown_
         // The last one may have been moved to the beginning of the piece
         if (i < pictures && !next && s->run.has_ended) length = FFMAX(frame / 2, units_of(fmax(shown_to, only_sound_to), s->picture.out) - packet->pts);
         packet->duration = length > 0 ? length : 1;
-        if (i >= pictures) facts->sound_to = seconds_of(packet->pts + packet->duration, s->sound.out);
+        if (i >= pictures) facts->sound_to = seconds_of(sound_heard_at(s, packet->pts + packet->duration), s->sound.out);
         if (i < pictures) {
             // Decoding is ahead of showing. The player ends with the last time of decoding, a few pictures too early
             if (!next && s->run.has_ended) packet->duration += FFMAX(0, packet->pts - packet->dts);

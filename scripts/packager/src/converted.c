@@ -82,7 +82,7 @@ static packager_result make_piece(packager_session *s, int piece, bool alone, pa
         shown_to = start + 1;
     }
     if (has_more) shown_to = packager_piece_start(s, piece + 1);
-    else if (sounds) shown_to = fmax(shown_to, seconds_of(queue_at(&s->sounds, sounds - 1)->packet->pts, s->sound.out));
+    else if (sounds) shown_to = fmax(shown_to, seconds_of(sound_heard_at(s, queue_at(&s->sounds, sounds - 1)->packet->pts), s->sound.out));
     if ((result = painter_finish(s, shown_to)) != PACKAGER_OK) return result;
     pictures = s->pictures.count;
     if (!pictures && !sounds) {

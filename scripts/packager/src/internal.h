@@ -243,6 +243,8 @@ double seconds_of(int64_t time, AVRational unit);
 int64_t units_of(double seconds, AVRational unit);
 
 // sound.c
+/// The time at which the player plays what is stated for this time, in units of the sound.
+int64_t sound_heard_at(const packager_session *s, int64_t time);
 packager_result sound_open(packager_session *s, const AVStream *stream);
 void sound_begin(packager_session *s, double from);
 packager_result sound_add(packager_session *s, const AVPacket *packet, int64_t time);
