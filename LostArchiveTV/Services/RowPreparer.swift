@@ -13,6 +13,10 @@ import UIKit
 /// Only on a network that is neither metered nor in Low Data Mode, because most of these videos are never played.
 /// Each costs a lookup, the index of its file and a few seconds of video, about 5 MB together. The players are gone when
 /// that is done, see `AssetPrimer`.
+///
+/// A video that is played from the byte store has no asset to open. Its row keeps the `FilmSession` instead, as one of its
+/// owners, and the film gets its first seconds and its first picture without a player. Whoever takes the row gets the film
+/// with it, and the row's place among the owners.
 @MainActor
 final class RowPreparer {
     private struct Entry {
@@ -30,6 +34,12 @@ final class RowPreparer {
         var isHopeless = false
         var primed: PrimedStart?
         var picture: Data?
+        /// The film of a video from the byte store. The row is one of its owners until somebody takes it over.
+        var session: FilmSession?
+        /// While the film gets its first seconds without a player.
+        var preparing: Task<PrimedStart, Error>?
+        /// Only a player can show the first picture of this film.
+        var needsPlayer = false
     }
 
     /// Rows prepared at the same time. Most of the work is waiting for servers.
@@ -60,7 +70,10 @@ final class RowPreparer {
     var isSuspended = false {
         didSet {
             guard isSuspended else { return schedule() }
-            for entry in entries.values { entry.primer?.stop() }
+            for entry in entries.values {
+                entry.primer?.stop()
+                entry.preparing?.cancel()
+            }
             let held = entries.values.compactMap(\.primed)
             SwipeMetrics.event("rows_rest", ["rows": "\(entries.count)", "primed": "\(held.count)",
                                              "held": "\(held.reduce(0) { $0 + $1.bytes } / 1_000_000)", "mem": "\(MemoryGauge.footprintMB)"])
@@ -68,6 +81,7 @@ final class RowPreparer {
     }
 
     private let lookUp: PlaybackQueue.Resolver
+    private let films: FilmSessions
     private var visible: [ArchiveIdentifier] = []
     private var entries: [String: Entry] = [:]
     /// The entries being prepared right now.
@@ -77,8 +91,10 @@ final class RowPreparer {
     private var scheduled: Task<Void, Never>?
     private var memoryWarning: NSObjectProtocol?
 
-    init(lookUp: @escaping PlaybackQueue.Resolver) {
+    /// - Parameter films: where the films of stored videos come from. The queue that plays the rows must use the same.
+    init(lookUp: @escaping PlaybackQueue.Resolver, films: FilmSessions? = nil) {
         self.lookUp = lookUp
+        self.films = films ?? .shared
         // What the rows hold is video data too, and the queue that plays gets that much less
         MemoryLedger.shared.register(self, held: { [weak self] in self?.heldBytes ?? 0 })
         memoryWarning = NotificationCenter.default.addObserver(
@@ -89,9 +105,13 @@ final class RowPreparer {
     deinit {
         scheduled?.cancel()
         if let memoryWarning { NotificationCenter.default.removeObserver(memoryWarning) }
+        // No film outlives its rows
+        let sessions = entries.values.compactMap(\.session)
+        if !sessions.isEmpty { Task { @MainActor in sessions.forEach { $0.release() } } }
     }
 
-    private var heldBytes: Int64 { entries.values.reduce(0) { $0 + ($1.primed?.bytes ?? 0) } }
+    /// What a film holds is in its session, and that grows after the first seconds.
+    private var heldBytes: Int64 { entries.values.reduce(0) { $0 + ($1.session?.heldBytes ?? $1.primed?.bytes ?? 0) } }
 
     // MARK: - Rows
 
@@ -124,8 +144,11 @@ final class RowPreparer {
               fits(prepared, descriptor) else { return nil }
         entries[name] = nil
         entry.primer?.stop()
+        entry.preparing?.cancel()
         prepared.primed = entry.primed
         prepared.primed?.picture = entry.picture
+        // With the row's place among its owners
+        prepared.session = entry.session
         return prepared
     }
 
@@ -140,11 +163,17 @@ final class RowPreparer {
         let entry = entries.removeValue(forKey: descriptor.identifier.identifier)
         // The player of the slot goes on with whatever has arrived
         entry?.primer?.stop()
+        entry?.preparing?.cancel()
         if let entry, !descriptor.isRetry, isValid(entry), var prepared = try? await entry.lookup.value {
             prepared.primed = entry.primed
             prepared.primed?.picture = entry.picture
-            if fits(prepared, descriptor) { return prepared }
+            if fits(prepared, descriptor), !Task.isCancelled {
+                prepared.session = entry.session
+                return prepared
+            }
         }
+        // Nobody takes the film
+        entry?.session?.release()
         try Task.checkCancellation()
         return try await lookUp(descriptor)
     }
@@ -174,7 +203,7 @@ final class RowPreparer {
                 continue
             }
             // Loading was cut short, for example by a video that was played, or the row was further down
-            if index < Self.primedLimit, let opened = entry.opened, entry.primed == nil, entry.primer == nil, !entry.isHopeless,
+            if index < Self.primedLimit, let opened = entry.opened, entry.primed == nil, entry.primer == nil, entry.preparing == nil, !entry.isHopeless,
                primingRows.count < Self.mostPrimers, !busy.contains(entry.id) {
                 work(on: row.identifier, entry.id) { await $0.prime(opened, row.identifier, entry.id) }
             }
@@ -193,10 +222,28 @@ final class RowPreparer {
         makeRoom()
         entries[name] = entry
         work(on: name, entry.id) {
-            if let resolved = try? await lookup.value, (try? await resolved.video.asset.load(.tracks, .duration)) != nil {
+            guard let resolved = try? await lookup.value else { return }
+            if resolved.sources.first?.isStored == true {
+                if await $0.openFilm(resolved, name, entry.id) { await $0.prime(resolved, name, entry.id) }
+            } else if (try? await resolved.video.asset.load(.tracks, .duration)) != nil {
                 await $0.prime(resolved, name, entry.id)
             }
         }
+    }
+
+    /// The film of a row whose video is played from the byte store. Its asset is a placeholder that opens nothing.
+    ///
+    /// - Returns: false when the film cannot be had here. The row is then left to the queue, which knows what to do about it.
+    private func openFilm(_ resolved: ResolvedVideo, _ name: String, _ id: UUID) async -> Bool {
+        guard entries[name]?.id == id, let source = resolved.sources.first,
+              let session = films.session(for: source.film, identifier: resolved.video.identifier, start: resolved.video.startPosition,
+                                          statedSeconds: source.file.duration) else { return false }
+        session.retain()
+        entries[name]?.session = session
+        // Reads the index and opens the port, so that a tap need not wait for either
+        let isOpen = (try? await session.asset()) != nil
+        guard entries[name]?.id == id else { return false }
+        return isOpen
     }
 
     /// Takes a place until the work is done, or takes too long.
@@ -216,9 +263,17 @@ final class RowPreparer {
     private func prime(_ resolved: ResolvedVideo, _ name: String, _ id: UUID) async {
         guard entries[name]?.id == id else { return }
         entries[name]?.opened = resolved
-        guard !isSuspended, nearestRows.prefix(Self.primedLimit).contains(where: { $0.identifier == name }),
-              entries.values.filter({ $0.primer != nil }).count < Self.mostPrimers else { return }
-        let primer = AssetPrimer(resolved.video, patience: primerPatience)
+        guard !isSuspended, nearestRows.prefix(Self.primedLimit).contains(where: { $0.identifier == name }) else { return }
+        var film: (session: FilmSession, asset: AVURLAsset)?
+        if let session = entries[name]?.session {
+            if entries[name]?.needsPlayer != true, await primeFilm(session, resolved, name, id) { return }
+            // Only a player has the decoder for its picture. It asks for one piece and then waits, so the film is made first.
+            guard entries[name]?.id == id, entries[name]?.needsPlayer == true, !isSuspended,
+                  let asset = try? await session.reopened(at: resolved.video.startPosition), entries[name]?.id == id else { return }
+            film = (session, asset)
+        }
+        guard !isSuspended, entries.values.filter({ $0.primer != nil }).count < Self.mostPrimers else { return }
+        let primer = AssetPrimer(resolved.video, patience: primerPatience, film: film)
         primer.isWanted = { [weak self] in self?.isStillWanted(name) ?? false }
         entries[name]?.primer = primer
         let primed = await primer.run { [weak self] picture in
@@ -233,6 +288,36 @@ final class RowPreparer {
         guard primer.hasFailed else { return }
         failed.insert(name)
         drop(name, id)
+    }
+
+    /// The first seconds and the first picture of a film, without a player.
+    ///
+    /// - Returns: false when the film needs a player for that, which `Entry.needsPlayer` then says.
+    private func primeFilm(_ session: FilmSession, _ resolved: ResolvedVideo, _ name: String, _ id: UUID) async -> Bool {
+        let preparing = Task { try await session.prepare(from: resolved.video.startPosition) }
+        entries[name]?.preparing = preparing
+        let result = await preparing.result
+        guard entries[name]?.id == id else { return true }
+        entries[name]?.preparing = nil
+        switch result {
+        case .success(let primed):
+            entries[name]?.primed = primed
+            entries[name]?.picture = primed.picture
+        case .failure(let error):
+            switch FilmFailure(error) {
+            // Without a decoder for its picture, or with a picture that could not be decoded here: a player has to say that
+            case .needsPlayer, .decodeFailed:
+                entries[name]?.needsPlayer = true
+                return false
+            // The row was taken, or a video began to play. It is tried again when it is wanted again.
+            case .interrupted: break
+            // The queue deals with the reason, with a film of its own
+            default:
+                failed.insert(name)
+                drop(name, id)
+            }
+        }
+        return true
     }
 
     /// The network can become a metered one, and the row can leave the screen, also with its whole list.
@@ -253,6 +338,8 @@ final class RowPreparer {
         guard let entry = entries[name], entry.id == id else { return }
         entry.lookup.cancel()
         entry.primer?.stop()
+        entry.preparing?.cancel()
+        entry.session?.release()
         entries[name] = nil
         busy.remove(id)
     }

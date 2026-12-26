@@ -19,6 +19,9 @@ struct PrimedStart: Equatable, Sendable {
 /// gone afterwards, and the asset keeps the data.
 ///
 /// It always ends: a player that waits for ever for a picture or for a server would download, or look for the picture, for ever.
+///
+/// With a `FilmSession` it does the same for a film from the byte store whose first picture only a player can decode. Such a film
+/// is ready by what the store holds. While it waits for bytes it is late and not broken, so nothing ends then but the caller.
 @MainActor
 final class AssetPrimer {
     struct Patience {
@@ -34,6 +37,7 @@ final class AssetPrimer {
     private let observer: PlayerItemObserver
     private let patience: Patience
     private let duration: Double?
+    private let session: FilmSession?
     private let isExact: Bool
     private var start: Double
     private var isPositioned: Bool
@@ -53,19 +57,28 @@ final class AssetPrimer {
     private var pictureDue: Double?
     private var now: Double { ProcessInfo.processInfo.systemUptime }
 
-    /// - Parameter place: where the user left the video. It goes on there and nowhere else. Without one it starts at a
-    ///   keyframe near its start position.
-    init(_ video: CachedVideo, at place: Double? = nil, patience: Patience = Patience()) {
-        let item = AVPlayerItem(asset: video.asset)
+    /// - Parameters:
+    ///   - place: where the user left the video. It goes on there and nowhere else. Without one it starts at a keyframe near
+    ///     its start position.
+    ///   - film: the film of the video and an asset from it, when it is played from the byte store. The caller keeps the film.
+    init(_ video: CachedVideo, at place: Double? = nil, patience: Patience = Patience(), film: (session: FilmSession, asset: AVURLAsset)? = nil) {
+        let item = AVPlayerItem(asset: film?.asset ?? video.asset)
+        // Or the player wants most of a minute of the film before it is ready
+        if film != nil { FilmSession.configure(item, rate: 1) }
         player = AVPlayer(playerItem: item)
         player.isMuted = true
         start = place ?? video.startPosition
         isExact = place != nil
         isPositioned = start <= 0
         duration = video.mp4File.duration
+        session = film?.session
         self.patience = patience
-        observer = PlayerItemObserver(item: item, start: start) { _ in }
+        observer = PlayerItemObserver(item: item, start: start, isStored: film != nil) { _ in }
     }
+
+    /// The film is late and not broken: bytes are missing that somebody has asked for.
+    private var isStarved: Bool { session?.isStarved(at: isPositioned ? lastTime ?? start : start) ?? false }
+    private var lastTime: Double?
 
     /// - Parameter picture: gets what the video starts with. It can come a moment after the result.
     /// - Returns: nil when the video cannot play, when nothing more comes, or `stop` came first.
@@ -98,7 +111,13 @@ final class AssetPrimer {
 
     private func handle(_ event: PlayerItemObserver.Event) {
         switch event {
-        case .failed:
+        case .failed(let failure):
+            if let session {
+                // A list of pieces can look like a file of no known kind while its first piece is not there
+                if failure == .noPicture, isStarved || !session.stretch(from: start).isEnough { return }
+                // An item that ended while the bytes were missing says nothing about the film. The next attempt finds them.
+                if isStarved { return finish(nil) }
+            }
             hasFailed = !isStopped
             finish(nil)
         case .changed(let snapshot):
@@ -108,6 +127,15 @@ final class AssetPrimer {
             }
             isOpened = isOpened || snapshot.status == .readyToPlay
             guard isPositioned else { return }
+            lastTime = snapshot.time
+            if let session {
+                var complete = snapshot
+                complete.lacksPicture = false
+                pictureDue = snapshot.lacksPicture && session.isReady(complete, at: snapshot.time) ? pictureDue ?? now : nil
+                guard session.isReady(snapshot, at: snapshot.time) else { return }
+                // What the film holds is in its session, not in the bytes that were passed on to this player
+                return finish(PrimedStart(time: snapshot.time, bytes: session.heldBytes))
+            }
             pictureDue = SlotReadiness.lacksOnlyPicture(snapshot) ? pictureDue ?? now : nil
             guard SlotReadiness.isEnoughToPrime(snapshot) else { return }
             finish(PrimedStart(time: snapshot.time, bytes: snapshot.bytes))
@@ -115,18 +143,27 @@ final class AssetPrimer {
     }
 
     private func startWatch() {
-        let began = now
-        lastProgress = began
+        lastProgress = now
         watch = Task { [weak self] in
+            // Time in which the film waited for bytes does not count: it is late then, and not broken
+            var counted = 0.0, last = ProcessInfo.processInfo.systemUptime
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
                 guard let self, !self.isStopped else { return }
                 guard self.isWanted() else { return self.stop() }
                 // Not every kind of progress is announced
                 self.observer.report()
+                let step = self.now - last
+                last = self.now
+                if self.isStarved {
+                    self.lastProgress = self.now
+                    self.pictureDue = nil
+                    continue
+                }
+                counted += step
                 let quiet = self.isOpened ? self.patience.stall : PlaybackQueue.openingTime(self.duration, patience: self.patience.stall)
                 let isPictureLate = self.pictureDue.map { self.now - $0 > self.patience.picture } ?? false
-                guard isPictureLate || self.now - self.lastProgress > quiet || self.now - began > max(self.patience.longest, quiet) else { continue }
+                guard isPictureLate || self.now - self.lastProgress > quiet || counted > max(self.patience.longest, quiet) else { continue }
                 self.gaveUp = true
                 return self.finish(nil)
             }
