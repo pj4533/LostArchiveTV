@@ -18,6 +18,13 @@ struct LostArchiveTVApp: App {
         // The unit tests run inside this app: stay idle so they are not disturbed
         guard !AppRuntime.isRunningTests else { return }
         
+        #if DEBUG
+        MemoryMap.startLoggingIfAsked()
+        #if arch(arm64)
+        MainThreadSampler.startIfAsked()
+        #endif
+        #endif
+
         Task.detached(priority: .utility) {
             TrimmedVideoFile.removeLeftovers()
         }
