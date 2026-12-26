@@ -29,6 +29,8 @@ struct ResolvedVideo {
     var stillFrames: [URL] = []
     /// The video's asset holds its first seconds already.
     var primed: PrimedStart?
+    /// Its first seconds are on their way, for the row that was tapped.
+    var rowLoad: RowLoad?
     /// The sources come from the item's list of files, and not only from an address that was stored long ago.
     var isListed = true
 }

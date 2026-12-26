@@ -35,6 +35,7 @@ class ListFeedViewModel: QueueFeedViewModel {
         rows.conditions = { [weak queue = feedQueue] in queue?.network ?? NetworkConditions(isSatisfied: false) }
         feedQueue.prepared = { [weak rows] in rows?.take($0) }
         rows.place = { [weak source] in source?.index(of: $0) }
+        rows.following = { [weak source] in source?.entries(after: $0, count: $1) ?? [] }
         feedQueue.$health
             .filter { $0 == .offline }
             .sink { [weak rows] _ in rows?.clear() }
@@ -43,7 +44,7 @@ class ListFeedViewModel: QueueFeedViewModel {
 
     func play(at index: Int) {
         guard let position = source.position(at: index) else { return }
-        rows.isSuspended = true
+        rows.open(position.identifier)
         feedQueue.setPaused(false, reason: .hidden)
         feedQueue.start(at: position)
     }

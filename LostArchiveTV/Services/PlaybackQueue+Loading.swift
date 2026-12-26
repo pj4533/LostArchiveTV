@@ -115,6 +115,7 @@ extension PlaybackQueue {
             // The same video somewhere else in the feed, or earlier
             if let verdict = endedVideos[slot.identifier]?[resolved.video.mp4File.name] { return end(slot, verdict) }
             if !resolved.stillFrames.isEmpty { slot.stillFrames = resolved.stillFrames }
+            slot.rowLoad = resolved.rowLoad
             if let primed = resolved.primed {
                 slot.holdsData = true
                 slot.heldBytes = primed.bytes
@@ -211,6 +212,11 @@ extension PlaybackQueue {
 
     private func createPlayer(_ slot: QueueSlot) {
         guard let video = slot.video else { return }
+        if let load = slot.rowLoad {
+            slot.rowLoad = nil
+            slot.releasePlayer()
+            if takeOver(load, for: slot) { return }
+        }
         slot.releasePlayer()
         slot.state = .buffering
         slot.loadStarted = now

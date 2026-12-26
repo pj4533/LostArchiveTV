@@ -30,7 +30,19 @@ extension PlaybackQueue {
             guard slot === current, elapsed > configuration.stallDeadline else { return }
         }
         slot.hadRival = true
-        let rival = RivalLoad(source: source, start: slot.startTime) { [weak self, weak slot] rival, failure in
+        let rival = RivalLoad(source: source, start: slot.startTime, onChange: rivalHandler(for: slot, source))
+        // One that has started has found its keyframe, so the rival goes to the same place
+        rival.seek(toleranceBefore: slot.isPositioned ? .zero : Self.firstTolerance.before,
+                   toleranceAfter: slot.isPositioned ? .zero : Self.firstTolerance.after)
+        slot.rival = rival
+        SwipeMetrics.event("rival_start", ["feed": configuration.feedName, "id": slot.identifier, "ms": "\(Int(elapsed * 1000))",
+                                           "first": first.playURL.host ?? "", "second": source.playURL.host ?? "",
+                                           "servers": configuration.servers.summary])
+    }
+
+    /// What follows when the rival can play, or cannot.
+    func rivalHandler(for slot: QueueSlot, _ source: PlaybackSource) -> @MainActor (RivalLoad, PlaybackFailure?) -> Void {
+        { [weak self, weak slot] rival, failure in
             guard let self, let slot, slot.rival === rival else { return }
             if let failure {
                 if failure != .noResources { slot.failures[source.playURL] = failure }
@@ -41,13 +53,6 @@ extension PlaybackQueue {
                 self.use(rival, for: slot)
             }
         }
-        // One that has started has found its keyframe, so the rival goes to the same place
-        rival.seek(toleranceBefore: slot.isPositioned ? .zero : Self.firstTolerance.before,
-                   toleranceAfter: slot.isPositioned ? .zero : Self.firstTolerance.after)
-        slot.rival = rival
-        SwipeMetrics.event("rival_start", ["feed": configuration.feedName, "id": slot.identifier, "ms": "\(Int(elapsed * 1000))",
-                                           "first": first.playURL.host ?? "", "second": source.playURL.host ?? "",
-                                           "servers": configuration.servers.summary])
     }
 
     /// Much longer than usual for a video of this length.

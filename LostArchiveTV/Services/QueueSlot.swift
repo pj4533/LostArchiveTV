@@ -89,6 +89,8 @@ final class QueueSlot: ObservableObject, Identifiable {
 
     /// The same video, loading from another server at the same time.
     var rival: RivalLoad?
+    /// The list row that was tapped loads this video already. Until the slot takes its player.
+    var rowLoad: RowLoad?
     /// No picture at the place where it should start, so it starts at the beginning.
     var startsOver = false
     /// It has shown a picture, or was ready to.
@@ -230,6 +232,8 @@ final class QueueSlot: ObservableObject, Identifiable {
         loadNumber += 1
         resolveTask?.cancel()
         resolveTask = nil
+        rowLoad?.stop()
+        rowLoad = nil
         rival?.stop()
         rival = nil
         hadRival = false

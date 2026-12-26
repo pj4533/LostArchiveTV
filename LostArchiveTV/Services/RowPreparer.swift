@@ -22,10 +22,10 @@ final class RowPreparer {
         // What the result depends on
         let conditions: NetworkConditions
         let startsAtBeginning: Bool
-        /// Set once the file is open.
-        var opened: ResolvedVideo?
+        /// Set once it is looked up.
+        var found: ResolvedVideo?
         /// While its first seconds load.
-        var primer: AssetPrimer?
+        var load: RowLoad?
         /// Its first seconds do not come, so nobody tries again.
         var isHopeless = false
         var primed: PrimedStart?
@@ -36,18 +36,25 @@ final class RowPreparer {
         /// For the log.
         var stage: String {
             if primed != nil { return "primed" }
-            if primer != nil { return "loading" }
-            return isHopeless ? "hopeless" : opened == nil ? "lookup" : "opened"
+            if load != nil { return "loading" }
+            return isHopeless ? "hopeless" : found == nil ? "lookup" : "found"
         }
     }
 
-    /// Rows prepared at the same time. Most of the work is waiting for servers.
-    private static let places = 3
-    private static let limit = 12
+    /// Rows prepared at the same time: about a screen of them, because any of them can be tapped. The work is waiting for
+    /// servers, which give each connection a set speed, so that one after the other takes as many times longer.
+    private static let places = 6
+    /// The same after the Archive has asked for fewer requests.
+    private static let politePlaces = 2
+    /// Rows below the last one on screen that are looked up, which is one small request each.
+    private static let lookahead = 6
+    private static let limit = 24
     /// Rows that hold their first seconds. As many as fit on a screen. The others are only opened.
     private static let primedLimit = 8
-    /// Rows that load their first seconds, with the slow ones that no longer keep a place. Each has a player.
-    private static let mostPrimers = 6
+    /// Rows that load their first seconds, with the slow ones that no longer keep a place. Each has a player, or two while
+    /// a second server is asked.
+    private static let mostLoads = 6
+    private static let mostSeconds = 2
     /// Addresses can change, and servers close connections that are not used.
     private static let lifetime: TimeInterval = 10 * 60
     /// Rows that scroll past quickly are left alone.
@@ -65,11 +72,31 @@ final class RowPreparer {
     /// Where a row is in the list. The system announces rows in any order, and people start at the top.
     var place: (String) -> Int? = { _ in nil }
 
+    /// The rows that follow one in the list.
+    var following: (_ name: String, _ count: Int) -> [ArchiveIdentifier] = { _, _ in [] }
+    /// Whether the Archive has asked for fewer requests lately.
+    var isThrottled: @Sendable () async -> Bool = { await ArchiveThrottle.shared.state != .open }
+    /// When another server is asked for the video of a row, in seconds.
+    var secondAfter = RowLoad.usualPatience
+
+    /// The row whose video is opened now. The queue takes its players over as they are.
+    private var tapped: String?
+
+    /// Call before the queue starts with the video of a row. From then on the connection belongs to it.
+    func open(_ name: String) {
+        tapped = name
+        isSuspended = true
+    }
+
     /// While a video plays, the connection belongs to the queue.
     var isSuspended = false {
         didSet {
-            guard isSuspended else { return schedule() }
-            for entry in entries.values { entry.primer?.stop() }
+            guard isSuspended else {
+                tapped.map { entries[$0]?.load?.stop() }
+                tapped = nil
+                return schedule()
+            }
+            for (name, entry) in entries where name != tapped { entry.load?.stop() }
             let held = entries.values.compactMap(\.primed)
             SwipeMetrics.event("rows_rest", ["rows": "\(entries.count)", "primed": "\(held.count)",
                                              "held": "\(held.reduce(0) { $0 + $1.bytes } / 1_000_000)", "mem": "\(MemoryGauge.footprintMB)"])
@@ -78,6 +105,9 @@ final class RowPreparer {
 
     private let lookUp: PlaybackQueue.Resolver
     private var visible: [ArchiveIdentifier] = []
+    /// When a row came onto the screen.
+    private var since: [String: Double] = [:]
+    private var isPolite = false
     private var entries: [String: Entry] = [:]
     /// The entries being prepared right now.
     private var busy: Set<UUID> = []
@@ -100,19 +130,30 @@ final class RowPreparer {
         if let memoryWarning { NotificationCenter.default.removeObserver(memoryWarning) }
     }
 
-    private var heldBytes: Int64 { entries.values.reduce(0) { $0 + ($1.primed?.bytes ?? 0) } }
+    private var heldBytes: Int64 { entries.values.reduce(0) { $0 + ($1.primed?.bytes ?? $1.load?.bytes ?? 0) } }
+    private var now: Double { ProcessInfo.processInfo.systemUptime }
 
     // MARK: - Rows
 
     func rowAppeared(_ identifier: ArchiveIdentifier) {
         visible.append(identifier)
+        since[identifier.identifier] = now
         failed.remove(identifier.identifier)
         schedule()
     }
 
     func rowDisappeared(_ identifier: ArchiveIdentifier) {
         if let index = visible.firstIndex(where: { $0.identifier == identifier.identifier }) { visible.remove(at: index) }
+        guard !isVisible(identifier.identifier) else { return }
+        since[identifier.identifier] = nil
+        // The rows that came in its place need the connection now
+        if !isSuspended, let load = entries[identifier.identifier]?.load {
+            load.stop()
+            schedule()
+        }
     }
+
+    private func isVisible(_ name: String) -> Bool { visible.contains { $0.identifier == name } }
 
     /// Forgets everything prepared so far, because it may not be valid any more.
     func clear() {
@@ -126,14 +167,19 @@ final class RowPreparer {
 
     // MARK: - Use
 
-    /// The video of a row that is open already, without a wait. Everything between a tap and the picture counts.
+    /// The video of a row that is looked up already, without a wait. Everything between a tap and the picture counts.
     func take(_ descriptor: FeedDescriptor) -> ResolvedVideo? {
         let name = descriptor.identifier.identifier
-        guard !descriptor.isRetry, let entry = entries[name], isValid(entry), var prepared = entry.opened,
+        guard !descriptor.isRetry, let entry = entries[name], isValid(entry), var prepared = entry.found,
               fits(prepared, descriptor) else { return nil }
         logTaken(name, entry)
         entries[name] = nil
-        entry.primer?.stop()
+        if name == tapped, entry.primed == nil {
+            prepared.rowLoad = entry.load
+            tapped = nil
+        } else {
+            entry.load?.stop()
+        }
         prepared.primed = entry.primed
         prepared.primed?.picture = entry.picture
         return prepared
@@ -149,8 +195,7 @@ final class RowPreparer {
         // Taken out for good: an asset serves one slot
         let entry = entries.removeValue(forKey: descriptor.identifier.identifier)
         logTaken(descriptor.identifier.identifier, entry)
-        // The player of the slot goes on with whatever has arrived
-        entry?.primer?.stop()
+        entry?.load?.stop()
         if let entry, !descriptor.isRetry, isValid(entry), var prepared = try? await entry.lookup.value {
             prepared.primed = entry.primed
             prepared.primed?.picture = entry.picture
@@ -167,28 +212,50 @@ final class RowPreparer {
 
     // MARK: - Preparing
 
+    /// Soon, and not later because more rows come: a list that is scrolled slowly would never begin.
     private func schedule() {
-        scheduled?.cancel()
-        scheduled = Task { [weak self, delay] in
+        guard scheduled == nil else { return }
+        scheduled = Task { [weak self, delay, isThrottled] in
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
-            self?.prepareNext()
+            let isPolite = await isThrottled()
+            guard let self else { return }
+            self.isPolite = isPolite
+            self.scheduled = nil
+            self.prepareNext()
+            if !self.isSuspended, self.visible.contains(where: { !self.isSettled($0.identifier) }) { self.schedule() }
         }
     }
+
+    /// It does not just scroll past.
+    private func isSettled(_ name: String) -> Bool { since[name].map { now - $0 >= delay * 0.9 } ?? false }
 
     private func prepareNext() {
         let conditions = conditions()
         guard !isSuspended, conditions.isGenerous, conditions.isSatisfied else { return }
         for (name, entry) in entries where !isValid(entry) { drop(name, entry.id) }
-        for (index, row) in nearestRows.enumerated() where busy.count < Self.places && !failed.contains(row.identifier) {
+        let places = isPolite ? Self.politePlaces : Self.places
+        // One that has left the screen waits for its answer, and keeps nobody from beginning
+        var used: Int { entries.filter { busy.contains($0.value.id) && isVisible($0.key) }.count }
+        for (index, row) in nearestRows.enumerated() where used < places && !failed.contains(row.identifier) && isSettled(row.identifier) {
             guard let entry = entries[row.identifier] else {
                 prepare(row, conditions)
                 continue
             }
-            // Loading was cut short, for example by a video that was played, or the row was further down
-            if index < Self.primedLimit, let opened = entry.opened, entry.primed == nil, entry.primer == nil, !entry.isHopeless,
-               primingRows.count < Self.mostPrimers, !busy.contains(entry.id) {
-                work(on: row.identifier, entry.id) { await $0.prime(opened, row.identifier, entry.id) }
+            // Only looked up so far, cut short, for example by a video that was played, or the row was further down
+            if index < Self.primedLimit, let found = entry.found, entry.primed == nil, entry.load == nil, !entry.isHopeless,
+               loadingRows.count < Self.mostLoads, !busy.contains(entry.id) {
+                work(on: row.identifier, entry.id) { await $0.prime(found, row.identifier, entry.id) }
             }
+        }
+        if !isPolite { lookAhead(conditions) }
+    }
+
+    /// The next rows are only looked up, once all on screen are. When they appear, their videos load at once.
+    private func lookAhead(_ conditions: NetworkConditions) {
+        guard let last = nearestRows.last(where: { place($0.identifier) != nil })?.identifier,
+              nearestRows.allSatisfy({ entries[$0.identifier]?.found != nil || failed.contains($0.identifier) }) else { return }
+        for row in following(last, Self.lookahead) where entries[row.identifier] == nil && !failed.contains(row.identifier) {
+            prepare(row, conditions)
         }
     }
 
@@ -205,9 +272,7 @@ final class RowPreparer {
         entries[name] = entry
         log("row_begun", name, entry.id)
         work(on: name, entry.id) {
-            if let resolved = try? await lookup.value, (try? await resolved.video.asset.load(.tracks, .duration)) != nil {
-                await $0.prime(resolved, name, entry.id)
-            }
+            if let resolved = try? await lookup.value { await $0.prime(resolved, name, entry.id) }
         }
     }
 
@@ -225,38 +290,44 @@ final class RowPreparer {
     }
 
     /// The nearest rows get their first seconds too.
-    private func prime(_ resolved: ResolvedVideo, _ name: String, _ id: UUID) async {
+    private func prime(_ found: ResolvedVideo, _ name: String, _ id: UUID) async {
         guard entries[name]?.id == id else { return }
-        entries[name]?.opened = resolved
-        log("row_opened", name, id)
+        entries[name]?.found = found
+        log("row_found", name, id)
+        StillFrameLoader.shared.prefetch(Array(found.stillFrames.prefix(1)))
         guard !isSuspended, nearestRows.prefix(Self.primedLimit).contains(where: { $0.identifier == name }),
-              entries.values.filter({ $0.primer != nil }).count < Self.mostPrimers else { return }
-        let primer = AssetPrimer(resolved.video, patience: primerPatience)
-        primer.isWanted = { [weak self] in self?.isStillWanted(name) ?? false }
-        entries[name]?.primer = primer
-        let primed = await primer.run { [weak self] picture in
+              loadingRows.count < Self.mostLoads else { return }
+        let load = RowLoad(found, patience: primerPatience, secondAfter: secondAfter) { [weak self] picture in
             guard let self, self.entries[name]?.id == id else { return }
             self.entries[name]?.picture = picture
         }
+        load.isWanted = { [weak self] in self?.isStillWanted(name) ?? false }
+        load.mayAskSecond = { [weak self] in
+            guard let self, !self.isPolite else { return false }
+            return self.entries.values.filter { $0.load?.second != nil }.count < Self.mostSeconds
+        }
+        entries[name]?.load = load
+        let primed = await load.run()
         guard entries[name]?.id == id else { return }
-        entries[name]?.primer = nil
+        entries[name]?.load = nil
+        entries[name]?.found = load.video
         entries[name]?.primed = primed
-        entries[name]?.isHopeless = primer.gaveUp
+        entries[name]?.isHopeless = primed == nil && load.gaveUp
         log("row_primed", name, id)
         // The queue deals with the reason, with a new asset
-        guard primer.hasFailed else { return }
+        guard load.hasFailed else { return }
         failed.insert(name)
         drop(name, id)
     }
 
     /// The network can become a metered one, and the row can leave the screen, also with its whole list.
     private func isStillWanted(_ name: String) -> Bool {
-        conditions().isGenerous && conditions().isSatisfied && visible.contains { $0.identifier == name }
+        conditions().isGenerous && conditions().isSatisfied && isVisible(name)
     }
 
-    /// Done, or out of time. A row that is open may go on, but the next one no longer waits for it.
+    /// Done, or out of time. A row that was looked up may go on, but the next one no longer waits for it.
     private func finish(_ name: String, _ id: UUID) {
-        if busy.remove(id) != nil, entries[name]?.id == id, entries[name]?.opened == nil {
+        if busy.remove(id) != nil, entries[name]?.id == id, entries[name]?.found == nil {
             failed.insert(name)
             drop(name, id)
         }
@@ -266,7 +337,7 @@ final class RowPreparer {
     private func drop(_ name: String, _ id: UUID) {
         guard let entry = entries[name], entry.id == id else { return }
         entry.lookup.cancel()
-        entry.primer?.stop()
+        entry.load?.stop()
         entries[name] = nil
         busy.remove(id)
     }
@@ -280,6 +351,9 @@ final class RowPreparer {
         }
     }
 
+    /// Rows with a player.
+    private var loadingRows: Set<String> { Set(entries.filter { $0.value.load != nil }.keys) }
+
     // MARK: - Log
 
     /// How far a row was, and for how long somebody had been at it. Says why the opening of a video was slow.
@@ -291,7 +365,7 @@ final class RowPreparer {
 
     private func logTaken(_ name: String, _ entry: Entry?) {
         SwipeMetrics.event("row_taken", ["id": name, "stage": entry?.stage ?? "none", "ms": entry.map { "\($0.age)" } ?? "",
-                                         "shown": "\(visible.contains { $0.identifier == name })"])
+                                         "shown": "\(isVisible(name))"])
     }
 
     // MARK: - For tests
@@ -299,8 +373,8 @@ final class RowPreparer {
     var isIdle: Bool { busy.isEmpty }
     /// Rows whose video is open.
     var preparedRows: Set<String> { Set(entries.filter { !busy.contains($0.value.id) }.keys) }
-    /// Rows with a player.
-    var primingRows: Set<String> { Set(entries.filter { $0.value.primer != nil }.keys) }
+    var primingRows: Set<String> { loadingRows }
+    func player(of name: String) -> AVPlayer? { entries[name]?.load?.first.player }
     /// Rows whose first seconds are loaded.
     var primedRows: Set<String> { Set(entries.filter { $0.value.primed != nil }.keys) }
 }

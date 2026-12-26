@@ -31,7 +31,8 @@ The rules it follows:
 | `MemoryBudget`, `MemoryLedger` | How much the videos may hold, and who else needs memory |
 | `ServerRecord` | Which servers were faster lately |
 | `PlaybackQueue+Race`, `RivalLoad` | A second source for a load that is late |
-| `RowPreparer`, `AssetPrimer` | Look up and prime the videos of the list rows on screen, before one is tapped |
+| `RowPreparer`, `RowLoad`, `AssetPrimer` | Look up and prime the videos of the list rows on screen, before one is tapped |
+| `PlaybackQueue+RowLoad` | Goes on with what the tapped row was loading |
 | `VideoPicture` | The first picture of a video as a small JPEG, shown while it has no player |
 | `ConnectivityMonitor` | Network conditions as a stream, so tests can supply their own |
 | `QueueFeedViewModel` | Connects a queue to the app. Subclasses: `VideoPlayerViewModel`, `ListFeedViewModel` |
@@ -85,7 +86,7 @@ need special care.
 | Primed up to this place, direction of travel / other side | 12 (4 more while flicking, and 4 more with memory to spare) / 8 | 4 / 4 | none |
 | Loads at a time | 5 | 2 | 1 |
 | Next and previous give their players up | with little memory: 10 seconds after the last swipe or touch, when they hold more than 16 MB. With memory to spare: never | 2 seconds after the last swipe or touch | once they are ready |
-| List rows primed | 8, 3 at a time | none | none |
+| List rows primed | 8, 6 at a time | none | none |
 
 - A load takes 2 to 6 seconds and a quick swipe half a second, so quick flicks live on the primed stock. Priming begins when
   the first video plays.
@@ -217,6 +218,19 @@ and the only one that is ever stored (favorites).
 List rows are primed with limits of their own (`AssetPrimer.Patience`): loading ends after 8 seconds without data, after 3
 seconds with everything but a picture, when the row leaves the screen, and when the network becomes a metered one. A slow row
 goes on without keeping others waiting. One that was cut short, for example by a player that opened, is finished later.
+
+A row can be tapped at any moment, so (`RowPreparer`, `RowLoad`):
+
+- All rows of a screen load at the same time. The servers give each connection a set speed, and three at a time meant that the row in the
+  middle of the screen waited for the ones above it. It begins 0.2 seconds after a row has appeared, also while the list still moves.
+- Rows that leave the screen stop loading at once and keep nobody waiting. The next 6 rows below it are looked up, which is one small
+  request each.
+- When a row has not opened its file after 1 second or loaded its first seconds after 2, or its server fails, the other server that holds
+  the file is asked too.
+  At most two rows do that at a time.
+- **After a tap the queue takes the players of the row as they are** (`takeOver`, `EVT row_taken`), also both when two servers were asked, and
+  the other rows stop. Until then it let go of the player and began again, with a new connection, seek and first picture.
+- After a 429 or a block (`ArchiveThrottle`) only two rows load at a time, no other server is asked, and nothing is looked up ahead.
 
 A server that hangs is left for the other one at once. In other cases the queue first looks the item up again. When every
 source has failed, it waits and starts another round, from the beginning of the video if it never showed a picture. Position

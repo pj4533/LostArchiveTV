@@ -15,7 +15,7 @@ final class RivalLoad {
     let asset: AVURLAsset
     let player: AVPlayer
     let observer: PlayerItemObserver
-    let began = ProcessInfo.processInfo.systemUptime
+    let began: Double
     /// Where it was told to start. The keyframe that it takes can be another place.
     let start: Double
     private(set) var isPositioned: Bool
@@ -27,12 +27,32 @@ final class RivalLoad {
     init(source: PlaybackSource, start: Double, onChange: @escaping @MainActor (RivalLoad, PlaybackFailure?) -> Void) {
         self.source = source
         self.start = start
+        began = ProcessInfo.processInfo.systemUptime
         asset = ArchiveAddress.asset(url: source.playURL)
         let item = AVPlayerItem(asset: asset)
         player = AVPlayer(playerItem: item)
         player.isMuted = true
         isPositioned = start == 0
         observer = PlayerItemObserver(item: item, start: start) { _ in }
+        listen(onChange)
+    }
+
+    /// Goes on with what a list row has begun.
+    init(_ primer: AssetPrimer, source: PlaybackSource, onChange: @escaping @MainActor (RivalLoad, PlaybackFailure?) -> Void) {
+        self.source = source
+        start = primer.start
+        began = primer.began
+        asset = primer.asset
+        player = primer.player
+        isPositioned = primer.isPositioned
+        observer = primer.observer
+        bytes = primer.bytes
+        listen(onChange)
+        primer.handOver { [weak self] finished in self?.seekEnded(finished) }
+        observer.report()
+    }
+
+    private func listen(_ onChange: @escaping @MainActor (RivalLoad, PlaybackFailure?) -> Void) {
         observer.handler = { [weak self] event in
             guard let self, !self.isStopped else { return }
             switch event {
@@ -48,11 +68,13 @@ final class RivalLoad {
 
     func seek(toleranceBefore: CMTime, toleranceAfter: CMTime) {
         guard start > 0 else { return }
-        observer.seek(to: start, toleranceBefore: toleranceBefore, toleranceAfter: toleranceAfter) { [weak self] finished in
-            guard let self, finished, !self.isStopped else { return }
-            self.isPositioned = true
-            self.observer.playheadMoved(start: self.start)
-        }
+        observer.seek(to: start, toleranceBefore: toleranceBefore, toleranceAfter: toleranceAfter) { [weak self] in self?.seekEnded($0) }
+    }
+
+    private func seekEnded(_ finished: Bool) {
+        guard finished, !isStopped else { return }
+        isPositioned = true
+        observer.playheadMoved(start: start)
     }
 
     /// - Parameter keepsPlayer: when a slot takes the player over.

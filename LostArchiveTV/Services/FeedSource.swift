@@ -198,6 +198,13 @@ final class ListFeedSource: FeedSource {
 
     func index(of identifier: String) -> Int? { items().firstIndex { $0.identifier == identifier } }
 
+    /// The next entries of the list, without beginning again at its end.
+    func entries(after identifier: String, count: Int) -> [ArchiveIdentifier] {
+        let items = items()
+        guard let index = items.firstIndex(where: { $0.identifier == identifier }) else { return [] }
+        return Array(items[(index + 1)...].prefix(count))
+    }
+
     func position(at index: Int) -> FeedPosition? {
         let items = items()
         return items.indices.contains(index) ? FeedPosition(index: index, identifier: items[index].identifier) : nil
