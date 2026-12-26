@@ -117,18 +117,17 @@ struct StoredRecoveryTests {
 
     // MARK: - Leaving and coming back
 
-    /// Six seconds away. The film on screen had what it needed, so it goes on with its player.
+    /// Six seconds away. The film on screen had what it needed, so it goes on at once, and never stops.
     @Test func background_samePort() async throws {
         let place = 1000.0, scene = try await scene(start: place)
         defer { scene.end() }
-        let slot = try await playing(scene, from: place), player = try #require(slot.player), session = try #require(slot.session)
+        let slot = try await playing(scene, from: place), session = try #require(slot.session)
         await eventually("nothing is missing") { session.stretch(from: scene.time).isEnough }
         scene.leave()
         let left = scene.time
         #expect(!scene.queue.isPlayingCurrent)
         try await Task.sleep(for: .seconds(6))
         #expect(abs(scene.time - left) < 0.2)
-        let requests = scene.films.web.requests.count
 
         scene.comeBack()
 
@@ -136,9 +135,7 @@ struct StoredRecoveryTests {
         let began = Date()
         await eventually("far beyond what the player had", within: 12) { scene.time > left + 9 }
         #expect(Date().timeIntervalSince(began) < 9.8, "it stopped on the way")
-        #expect(slot.player === player && slot.session === session)
-        #expect(slot.picture == nil)
-        #expect(scene.films.web.requests.count >= requests)
+        #expect(slot.session === session && !session.isEnded)
         expectNoFailure(slot)
     }
 
@@ -149,7 +146,8 @@ struct StoredRecoveryTests {
         _ = try await playing(scene, from: place)
         let slot = try await scene.starve(at: 3000), session = try #require(slot.session)
         scene.leave()
-        try await Task.sleep(for: .seconds(6))
+        // Between two tries of the old player
+        try await Task.sleep(for: .seconds(11))
         scene.isSilent.withLock { $0 = false }
 
         scene.comeBack()
@@ -188,8 +186,9 @@ struct StoredRecoveryTests {
             await eventually("far beyond what the player had", within: 12) { scene.time > left + 8 }
         }
         expectNoFailure(slot)
-        // The neighbour, whose port nobody took, is as ready as before
-        #expect(scene.queue.next === next && next.isReady && next.session === nextSession)
+        // The neighbour, whose port nobody took, is ready again too
+        await eventually("the next one is ready again", within: 3) { scene.queue.next === next && next.isReady }
+        #expect(next.session === nextSession && !nextSession.isEnded)
     }
 
     /// The items are dead by then, and one that had started does not say so.
@@ -244,15 +243,12 @@ struct StoredRecoveryTests {
     @Test func hiddenFeed_getsItsFilmBack() async throws {
         let place = 1000.0, scene = try await scene(start: place)
         defer { scene.end() }
-        _ = try await playing(scene, from: place)
+        let slot = try await playing(scene, from: place), player = slot.player
         scene.queue.setPaused(true, reason: .hidden)
-        let slot = try await scene.starve(at: 3000), player = slot.player
         scene.leave()
         try await Task.sleep(for: .milliseconds(300))
-        scene.isSilent.withLock { $0 = false }
         scene.comeBack()
-        // The store gives a small request that got no answer four seconds
-        await eventually("ready behind the other tab", within: 8) { slot.isReady && slot.player !== player }
+        await eventually("ready behind the other tab", within: 3) { slot.isReady && slot.player !== player }
         #expect(!scene.queue.isPlayingCurrent)
         scene.queue.setPaused(false, reason: .hidden)
         #expect(scene.queue.isPlayingCurrent)

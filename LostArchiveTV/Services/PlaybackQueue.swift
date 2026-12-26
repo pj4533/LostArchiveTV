@@ -559,15 +559,15 @@ final class PlaybackQueue: ObservableObject {
         let since = backgroundSince
         // The system closes the connections of an app that it suspends, without telling
         if let since, now - since > configuration.suspendedAfter { reconnect(idleFor: 0) }
-        let isCutOff = since != nil && parkFilmsThatWereCutOff()
+        let hasLostPlayer = since != nil && parkFilmsAfterTheBackground()
         backgroundSince = nil
         setPaused(false, reason: .background)
         revalidate()
         // Behind another tab nothing loads, and the video would have to when the user goes there
-        if isCutOff, !isResting { prepareReturn() }
+        if hasLostPlayer, !isResting { prepareReturn() }
     }
 
-    /// The film on screen may get another player when the user comes back. Until that one shows something, this is what was
+    /// The film on screen gets another player when the user comes back. Until that one shows something, this is what was
     /// there. Taken now, because the old player may have nothing to show any more by then.
     private func keepPictureOfFilm() {
         guard let slot = current, slot.isStored, slot.isReady, slot.isPositioned, let observer = slot.observer else { return }
@@ -582,26 +582,21 @@ final class PlaybackQueue: ObservableObject {
         observer.takePicture()
     }
 
-    /// Takes the players away that will not go on: those of films whose port has moved, or that were away for too long, which
-    /// the player of a film that had started never says. Also those that were waiting for a piece when the user left. They would
-    /// ask for it again only after a pause that grows with every try.
+    /// Takes the players of all films away after the ports were closed. One that asked for a piece meanwhile asks again only after a
+    /// pause that grows with every try, and nobody can tell which ones did. After half a minute, or with another port, it never goes
+    /// on, and does not say so.
     ///
-    /// The films keep what they have, so the next players need no server.
+    /// The films keep what they have, so the next players are ready after about a tenth of a second.
     /// - Returns: whether the film on screen has lost its player.
-    private func parkFilmsThatWereCutOff() -> Bool {
+    private func parkFilmsAfterTheBackground() -> Bool {
         let picture = current?.picture
         var isCurrent = false
         for slot in allSlots where slot.isStored && (slot.player != nil || slot.opening != nil) {
-            guard let session = slot.session else { continue }
-            let isOutdated = slot.player?.currentItem.map { session.needsNewAsset($0.asset) } ?? true
-            guard isOutdated || slot.state == .buffering || isStarved(slot) else { continue }
             park(slot)
             guard slot === current else { continue }
             isCurrent = true
             slot.picture = picture
         }
-        // Otherwise it goes on playing, and the picture gets old
-        if !isCurrent, let current, current.isStored, current.isReady { current.picture = nil }
         return isCurrent
     }
 
