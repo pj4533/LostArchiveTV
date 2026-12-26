@@ -1,0 +1,10 @@
+module Packager {
+    header "Packager.h"
+    link "z"
+    link framework "AudioToolbox"
+    link framework "CoreFoundation"
+    link framework "CoreMedia"
+    link framework "CoreVideo"
+    link framework "VideoToolbox"
+    export *
+}

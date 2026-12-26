@@ -17,6 +17,11 @@ enum PlayableFileSelector {
     static let hugeByteCount: Int64 = 2_000_000_000
     /// A copy shorter than this share of its original is treated as cut short.
     static let minimumLengthShare = 0.85
+    /// Formats of copies that old uploads brought along, with all pictures first and all sound after them. The
+    /// player shows nothing of such a file until it has both, so any other copy of the video is better.
+    static let soundApartFormats: Set<String> = ["64Kb MPEG4", "256Kb MPEG4", "HiRes MPEG4"]
+    /// The name endings of those copies. Unlike `.ia` and `_512kb`, uploaders use them for other things too.
+    private static let uploadMarkers = ["_64kb", "_256kb", "_edit"]
 
     /// One file per distinct video, in a stable, natural name order (`Part 2` before `Part 10`).
     static func selectFiles(from files: [ArchiveFile]) -> [ArchiveFile] {
@@ -31,16 +36,18 @@ enum PlayableFileSelector {
 
     /// The copies of a video whose file is no longer there. The Archive replaces and renames the copies it makes.
     static func copies(ofMissing name: String, in files: [ArchiveFile]) -> [ArchiveFile] {
-        let key = videoKey(for: name)
-        return videos(in: files).first { $0.contains { videoKey(for: $0.name) == key } } ?? []
+        let names = baseNames(in: files)
+        let key = videoKey(for: name, among: names)
+        return videos(in: files).first { $0.contains { videoKey(for: $0.name, among: names) == key } } ?? []
     }
 
     /// The distinct videos of an item in name order, each with its copies, best first.
     static func videos(in files: [ArchiveFile]) -> [[ArchiveFile]] {
         let byName = Dictionary(files.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        let names = baseNames(in: files)
         var groups: [String: [ArchiveFile]] = [:]
         for file in files where isPlayable(file) {
-            groups[videoKey(for: rootOriginal(of: file, in: byName)), default: []].append(file)
+            groups[videoKey(for: rootOriginal(of: file, in: byName), among: names), default: []].append(file)
         }
         return groups
             .sorted { orderedBefore($0.key, $1.key) }
@@ -80,6 +87,21 @@ enum PlayableFileSelector {
         return key
     }
 
+    /// As `videoKey(for:)`, and without the ending of an uploaded copy when the item holds a file of the name without
+    /// it. `names` are the base names of all files of the item, playable or not.
+    static func videoKey(for name: String, among names: Set<String>) -> String {
+        let key = videoKey(for: name)
+        for marker in uploadMarkers where key.lowercased().hasSuffix(marker) {
+            let base = String(key.dropLast(marker.count))
+            if names.contains(base) { return base }
+        }
+        return key
+    }
+
+    private static func baseNames(in files: [ArchiveFile]) -> Set<String> {
+        Set(files.map { videoKey(for: $0.name) })
+    }
+
     private static func orderedBefore(_ lhs: String, _ rhs: String) -> Bool {
         switch lhs.compare(rhs, options: [.numeric, .caseInsensitive]) {
         case .orderedAscending: return true
@@ -96,7 +118,9 @@ enum PlayableFileSelector {
     }
 
     private static func rank(_ file: ArchiveFile, in byName: [String: ArchiveFile]) -> Int {
-        if isCutShort(file, in: byName) || isBrokenOff(file, in: byName) { return 6 }
+        if isCutShort(file, in: byName) || isBrokenOff(file, in: byName) { return 7 }
+        // Behind a huge upload too: that one is slow to start, while these may not start at all.
+        if soundApartFormats.contains(file.format ?? "") { return 6 }
         if file.original == nil, isHuge(file) { return 5 }
         switch file.format ?? "" {
         case "h.264 IA": return 0

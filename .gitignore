@@ -87,3 +87,6 @@ LostArchiveTV/Secrets.swift
 
 # Python
 __pycache__/
+
+# Built by scripts/packager/build.sh
+LostArchiveTV/Packager.xcframework/
