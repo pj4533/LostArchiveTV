@@ -48,7 +48,7 @@ struct PackagedDamageTests {
         // Arrange
         let clip = try await DamagedFilmTests.Unindexed(), film = try await clip.restored()
         for start in [0.0, 20] {
-            let session = PackagerSession(PackagerSource(film))
+            let session = PackagerSession(PackagerSource(film, priority: .current))
 
             // Act
             let (description, header) = try await session.open(start: start, statedSeconds: film.seconds, copiesAV1: false)

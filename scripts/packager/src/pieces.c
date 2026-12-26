@@ -105,19 +105,18 @@ static size_t box_at(const packager_session *s, uint32_t kind) {
 // ---- The header -----------------------------------------------------------------------------------------
 
 packager_result pieces_make_header(packager_session *s) {
+    bool needs_packet = s->sound.index >= 0 && (s->sound_filter || s->sound.output->codec_id == AV_CODEC_ID_AC3
+                                                || s->sound.output->codec_id == AV_CODEC_ID_EAC3);
     packager_result result = PACKAGER_OK;
-    while (result == PACKAGER_OK && (!s->pictures.count || (s->sound.index >= 0 && !s->sounds.count))) {
+    while (result == PACKAGER_OK && (!s->pictures.count || (needs_packet && !s->sounds.count))) {
         struct entry *last = queue_at(&s->pictures, s->pictures.count - 1);
         struct entry *first = queue_at(&s->pictures, 0);
-        // A track that is only announced. Those that need no packet for their header stay.
-        if (last && seconds_of(last->place - first->place, s->picture.out) > 5 * PATIENCE_SECONDS) break;
+        if (last && seconds_of(last->place - first->place, s->picture.out) > 2 * PATIENCE_SECONDS) break;
         result = run_read(s);
     }
     if (result < 0) return result;
     if (!s->pictures.count) return fail(s, PACKAGER_BROKEN, "no picture in the film");
-    bool needs_packet = s->sound.index >= 0 && (s->sound_filter || s->sound.output->codec_id == AV_CODEC_ID_AC3
-                                                || s->sound.output->codec_id == AV_CODEC_ID_EAC3);
-    if (needs_packet && !s->sounds.count) s->sound.index = -1;
+    if (needs_packet && !s->sounds.count && (result = late_find_packet(s)) != PACKAGER_OK) return result;
 
     AVFormatContext *writer;
     result = open_writer(s, &writer, s->sound.index >= 0, 1);

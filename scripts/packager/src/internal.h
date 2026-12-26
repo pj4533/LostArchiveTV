@@ -129,6 +129,11 @@ struct packager_session {
     bool looks_long;                // a little was not enough to describe the tracks
     struct track picture, sound;
     int sound_tracks;
+    AVPacket *late_sound;           // the first one of a track that nothing was known about at the beginning, see late.c
+    AVCodecParameters *late_track;  // what it is like
+    int late_tries;                 // packets of such tracks that were looked at
+    bool has_late_sound;
+    bool lacks_sound;               // there is a sound track, and nothing was found in it
     enum AVCodecID sound_codec;     // before it is converted
     AVRational rate;                // pictures per second
     double frame;                   // seconds
@@ -163,10 +168,24 @@ packager_result fail_av(packager_session *s, int error, packager_result otherwis
 // tracks.c
 packager_result tracks_open(packager_session *s);
 packager_result tracks_reopen(packager_session *s);
+/// Takes a sound track for the film.
+packager_result tracks_use_sound(packager_session *s, int index);
 void tracks_close(packager_session *s);
+
+// late.c
+/// Whether nothing is known about this sound track yet, not even how many samples it has in a second.
+bool late_is_unknown(const AVStream *stream);
+/// Looks at a packet that belongs to neither the picture nor the sound of the film.
+void late_note(packager_session *s, const AVPacket *packet);
+/// Takes the track that was noted, or looks for one further on in the film. Needs the length of the film.
+packager_result late_find(packager_session *s);
+/// Goes on until there is a packet of the sound, for headers that are made from one.
+packager_result late_find_packet(packager_session *s);
 
 // places.c
 packager_result places_find(packager_session *s);
+/// Goes to any keyframe near a time.
+packager_result places_go_near(packager_session *s, double time);
 /// Begins a run at a keyframe from which the pictures of a piece can be decoded.
 packager_result places_go(packager_session *s, int piece);
 /// How far a keyframe may lie behind the beginning of its piece. An index can hold times of decoding.

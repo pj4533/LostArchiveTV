@@ -322,6 +322,38 @@ extension QueueSuites {
             await session.end()
         }
 
+        /// The server says nothing any more, and what was in memory is gone. Nobody may take such a film for ready, or for broken.
+        @Test func droppedFragments_areMissing_untilTheyAreMadeAgain() async throws {
+            let film = try await RepeatedFilm(times: 20, ballast: 500_000), isSilent = OSAllocatedUnfairLock(initialState: false)
+            let web = try await RangeServer(film.data) { _ in isSilent.withLock { $0 } ? .silence : .content }
+            let store = RangeStore(throttle: ArchiveThrottle(), disk: nil, cookie: { nil })
+            let session = IndexedSession(StoreFile(identifier: "item", name: "film.mp4", mirrors: [try web.url()]), store: store)
+            let playback = StoredFilmPlayback(session, server: MediaServer())
+            defer { playback.end() }
+            try await session.build(from: 0)
+            isSilent.withLock { $0 = true }
+            await session.dropMemory()
+            await store.dropMemory()
+            #expect(session.ledger.stretch(from: 0).isEnough, "A player can still have it")
+
+            let asking = Task { try await #require(await session.answer(for: FragmentPlaylist.pieceName(0))).next() }
+
+            await eventually("late, not broken") { playback.isStarved(at: 0) }
+            #expect(!session.ledger.stretch(from: 0).isEnough)
+            isSilent.withLock { $0 = false }
+            await store.suspend()
+            await store.resume()
+            _ = try await asking.value
+            // Without a player it is made as well
+            await session.dropMemory()
+            await store.dropMemory()
+            let sent = web.sentBytes
+            try await session.build(from: 0)
+            #expect(web.sentBytes > sent)
+            #expect(session.ledger.stretch(from: 0).isEnough)
+            await session.end()
+        }
+
         @Test func sessionThatIsOver_loadsNothingMore() async throws {
             let film = try await RepeatedFilm.long()
             let (session, web) = try await IndexedSession.serving(film.data, pace: 20_000)

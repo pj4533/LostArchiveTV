@@ -130,7 +130,7 @@ static packager_result open_filter(packager_session *s, const AVStream *stream) 
     return error < 0 ? fail_av(s, error, PACKAGER_NOT_THIS_WAY, "sound filter") : PACKAGER_OK;
 }
 
-static packager_result use_sound(packager_session *s, int index) {
+packager_result tracks_use_sound(packager_session *s, int index) {
     AVStream *stream = s->reader->streams[index];
     packager_result result = PACKAGER_OK;
     s->converts_sound = !copies_sound(stream->codecpar);
@@ -164,8 +164,13 @@ static packager_result choose_sound(packager_session *s) {
         const AVStream *stream = s->reader->streams[index];
         if (stream->codecpar->codec_type != AVMEDIA_TYPE_AUDIO) continue;
         s->sound_tracks++;
-        if (s->sound.index >= 0 || !has_content(stream, picture)) continue;
-        packager_result result = use_sound(s, index);
+        if (s->sound.index >= 0) continue;
+        if (!has_content(stream, picture)) {
+            // Those that are unknown are looked for later
+            s->lacks_sound = s->lacks_sound || !late_is_unknown(stream);
+            continue;
+        }
+        packager_result result = tracks_use_sound(s, index);
         if (result == PACKAGER_NO_MEMORY) return result;
         if (result != PACKAGER_OK) refused = index;
     }
@@ -223,7 +228,8 @@ static packager_result use_picture(packager_session *s) {
 
 static void leave_out_others(packager_session *s) {
     for (int i = 0; i < (int)s->reader->nb_streams; i++)
-        if (i != s->picture.index && i != s->sound.index) s->reader->streams[i]->discard = AVDISCARD_ALL;
+        if (i != s->picture.index && i != s->sound.index && !(s->sound.index < 0 && late_is_unknown(s->reader->streams[i])))
+            s->reader->streams[i]->discard = AVDISCARD_ALL;
 }
 
 /// The film begins with its first picture, unless sound comes clearly before it. The few milliseconds by which
@@ -259,7 +265,8 @@ packager_result tracks_reopen(packager_session *s) {
     packager_result result = open_reader(s);
     if (result != PACKAGER_OK) return result;
     if ((result = describe_tracks(s)) != PACKAGER_OK) return result;
-    int most = FFMAX(s->picture.index, s->sound.index);
+    // The reader meets a late track again when it gets there
+    int most = s->has_late_sound ? s->picture.index : FFMAX(s->picture.index, s->sound.index);
     if (most >= (int)s->reader->nb_streams
         || s->reader->streams[s->picture.index]->codecpar->codec_id != s->picture.output->codec_id)
         return fail(s, PACKAGER_BROKEN, "the film changed while it was read");
@@ -275,4 +282,6 @@ void tracks_close(packager_session *s) {
     if (s->order_parser) av_parser_close(s->order_parser);
     avcodec_free_context(&s->order_context);
     sound_close(&s->converter);
+    av_packet_free(&s->late_sound);
+    avcodec_parameters_free(&s->late_track);
 }

@@ -28,11 +28,12 @@ actor PackagedFilm: StoredFilm {
     private let wantedStart: Double
     private let statedSeconds: Double?
     private let copiesAV1: Bool
+    /// Read from outside too, by whoever loads the parts of a damaged film.
+    private let priority: OSAllocatedUnfairLock<StorePriority>
 
     private var opening: Task<Void, Error>?
     private var session: PackagerSession?
     private var source: PackagerSource?
-    private let priority = OSAllocatedUnfairLock(initialState: StorePriority.current)
     private var header = Data()
     private var isClosed = false
     private(set) var description: PackagerSession.Description?
@@ -54,18 +55,22 @@ actor PackagedFilm: StoredFilm {
     private var recent: [Key] = []
     private var work: Work?
     private var tickets = 0
+    /// The latest wish that waits for its turn. Without this, a piece that made room for it would begin again before it.
+    private var next: Int?
     private var brokenInARow = 0
     private var lastAsked = -1
 
     /// - Parameters:
     ///   - start: where playing is to begin. The film moves it to a keyframe near it: see `description`.
     ///   - statedSeconds: the length by the metadata, for films that do not know their own.
-    init(_ file: StoreFile, start: Double = 0, statedSeconds: Double? = nil, store: RangeStore = .shared,
+    ///   - priority: who waits for the film. `setPriority(_:)` changes it at any time.
+    init(_ file: StoreFile, start: Double = 0, statedSeconds: Double? = nil, store: RangeStore = .shared, priority: StorePriority = .stock,
          copiesAV1: Bool = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)) {
         self.file = file
         self.store = store
         self.statedSeconds = statedSeconds
         self.copiesAV1 = copiesAV1
+        self.priority = OSAllocatedUnfairLock(initialState: priority)
         wantedStart = start
     }
 
@@ -91,6 +96,8 @@ actor PackagedFilm: StoredFilm {
         try await open()
         entry = seconds
         let first = ledger.piece(at: seconds) ?? 0
+        // What was dropped from memory is not there for the player that comes
+        for piece in first..<first + ledger.stretch(from: seconds).pieces where !isHeld(piece) { ledger.dropped(piece) }
         while !ledger.stretch(from: seconds).isEnough {
             try Task.checkCancellation()
             let next = first + ledger.stretch(from: seconds).pieces
@@ -104,11 +111,13 @@ actor PackagedFilm: StoredFilm {
         if name == FragmentPlaylist.headerName { return MediaAnswer(header, type: MediaAnswer.fragmentType) }
         guard let piece = FragmentPlaylist.piece(named: name), piece < description.pieces else { return nil }
 
-        ledger.ask(piece)
         // The player also begins anew when it asks for the same piece twice
         let key = Key(piece: piece, alone: piece != lastAsked + 1)
         lastAsked = piece
         if let data = stored(key) { return MediaAnswer(data, type: MediaAnswer.fragmentType) }
+        // The player has not got it either, or it would not ask
+        ledger.dropped(piece)
+        ledger.ask(piece)
         let ticket = takeTicket(), once = OSAllocatedUnfairLock(initialState: false)
         // The length is unknown until the piece is made. AVPlayer accepts that
         return MediaAnswer(type: MediaAnswer.fragmentType, length: nil) {
@@ -136,6 +145,7 @@ actor PackagedFilm: StoredFilm {
         isClosed = true
         opening?.cancel()
         work?.task.cancel()
+        source?.stopLoadingAhead()
         dropMemory()
     }
 
@@ -148,14 +158,17 @@ actor PackagedFilm: StoredFilm {
     // MARK: - Opening
 
     private func openSession() async throws {
-        let size = try await store.size(of: file, priority: .current)
-        let restored = try await restored(size)
-        let source = restored.map(PackagerSource.init) ?? PackagerSource(file, size: size, store: store), session = PackagerSession(source)
+        let size = try await store.size(of: file, priority: priority.withLock { $0 })
+        guard !isClosed else { throw CancellationError() }
+        let restored = try await restored(size), now = priority.withLock { $0 }
+        guard !isClosed else { throw CancellationError() }
+        let source = restored.map { PackagerSource($0, priority: now) } ?? PackagerSource(file, size: size, store: store, priority: now)
+        let session = PackagerSession(source)
+        self.source = source        // so that `setPriority` and `close` reach it while the film opens
         // Of a damaged film the metadata state the length of the whole one
         let stated = restored == nil ? statedSeconds : restored?.seconds
         let (description, header) = try await session.open(start: wantedStart, statedSeconds: stated, copiesAV1: copiesAV1)
         guard !isClosed else { throw CancellationError() }
-        self.source = source
         self.session = session
         self.header = header
         self.description = description
@@ -167,6 +180,9 @@ actor PackagedFilm: StoredFilm {
             \(description.sound ?? "no sound", privacy: .public) \(description.copiesSound ? "copied" : "converted", privacy: .public), \
             \(description.pieces) pieces by \(description.places, privacy: .public)
             """)
+        if description.lacksSound {
+            Logger.network.warning("sound_missing: nothing was found in the sound track of a film in \(description.container, privacy: .public)")
+        }
     }
 
     /// The film as an intact file, if it is damaged in a way that can be mended. If it cannot, the library may still find a way.
@@ -207,18 +223,33 @@ actor PackagedFilm: StoredFilm {
         pieces[key]
     }
 
+    /// Whether a player gets this piece at once. Behind the end there is nothing to hold.
+    private func isHeld(_ piece: Int) -> Bool {
+        if let end, let start = description?.marks[piece], start >= end { return true }
+        return pieces[Key(piece: piece, alone: true)] != nil || pieces[Key(piece: piece, alone: false)] != nil
+    }
+
     /// - Parameter ticket: when the piece was asked for. Later wishes go first, because the player has jumped since.
     private func piece(_ key: Key, ticket: Int) async throws -> Data {
+        defer { if next == ticket { next = nil } }
         while true {
             try Task.checkCancellation()
             guard !isClosed else { throw CancellationError() }
             if let data = stored(key) { return data }
             if let work {
                 let isNear = (work.key.piece...work.key.piece + 2).contains(key.piece)
-                if work.ticket < ticket, !isNear { work.task.cancel() }
+                if work.ticket < ticket, !isNear {
+                    next = max(next ?? 0, ticket)
+                    work.task.cancel()
+                }
                 _ = await work.task.result
                 continue
             }
+            if let next, next > ticket {
+                try await Task.sleep(for: .milliseconds(10))
+                continue
+            }
+            if next == ticket { next = nil }
             do {
                 return try await make(key, ticket: ticket)
             } catch is CancellationError where !Task.isCancelled && !isClosed {

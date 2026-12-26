@@ -74,6 +74,16 @@ ff -f lavfi -i "testsrc=size=128x96:rate=5:duration=6" -f lavfi -i "$s6" -c:v pr
 ff "${mux[@]}" "${h264[@]}" "${aac[@]}" -fflags +bitexact mkv-h264.mkv
 # Not named .ts: Xcode takes that for TypeScript and leaves it out of the test bundle
 ff "${mux[@]}" -c:v libx265 -x265-params log-level=error:pools=1:frame-threads=1 -crf 36 -g 20 -flags:v +bitexact "${aac[@]}" -mpegts_flags +latm -f mpegts ts-hevc-latm.m2ts
+# Sound that begins long after the picture, for its last 10 s. At the beginning of these films nobody can tell what it is like.
+late() { local from="$1"; shift; ff -f lavfi -i "$(picture $((from + 10)))" -itsoffset "$from" -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=10" "${h264[@]}" -ac 1 -flags:a +bitexact "$@"; }
+late 20 -c:a aac -b:a 16k -mpegts_m2ts_mode 0 -f mpegts ts-late-aac.m2ts
+late 35 -c:a ac3 -b:a 64k -mpegts_m2ts_mode 0 -f mpegts ts-late-ac3.m2ts
+# As on Blu-ray discs, where the list of tracks calls it "private data"
+late 35 -c:a mp2 -b:a 64k -mpegts_m2ts_mode 1 -f mpegts ts-late-mp2.m2ts
+late 20 -c:a eac3 -b:a 64k -fflags +bitexact mkv-late-eac3.mkv
+late 35 -c:a ac3 -b:a 64k -fflags +bitexact mkv-late-ac3.mkv
+# The sound is announced and never comes
+ff -f lavfi -i "$p6" -itsoffset 20 -f lavfi -i "$s6" "${h264[@]}" "${aac[@]}" -t 6 -mpegts_m2ts_mode 0 -f mpegts ts-no-sound.m2ts
 ff -f lavfi -i "testsrc=size=128x96:rate=50:duration=6,tinterlace=interleave_top,format=yuv420p" -f lavfi -i "$s6" -c:v mpeg2video -b:v 150k -g 12 -bf 2 -flags:v +ildct+ilme+bitexact -c:a mp2 -ar 22050 -b:a 16k -flags:a +bitexact -f vob mpeg2-ps.mpg
 ff "${mux[@]}" -c:v libxvid -q:v 15 -g 20 -bf 2 -flags:v +bitexact -c:a libmp3lame -ar 22050 -b:a 16k -flags:a +bitexact avi-xvid.avi
 ff "${mux[@]}" -c:v flv1 -q:v 15 -g 20 -flags:v +bitexact -c:a libmp3lame -ar 22050 -b:a 16k -flags:a +bitexact flv-h263.flv
