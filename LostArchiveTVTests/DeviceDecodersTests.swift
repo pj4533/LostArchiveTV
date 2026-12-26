@@ -72,7 +72,7 @@ extension QueueSuites {
             let data = try MediaProbeTests.clip(name), kind = try await MediaProbeTests.examine(data), decoders = DeviceDecoders()
             let answer = await decoders.test(kind, in: CountingReader(data))
             let parts = name.split(separator: ".").map(String.init)
-            let watched = try WatchedPlayer(AVURLAsset(url: try QueueTestClips.file(parts[0], type: parts[1])), isHeard: false)
+            let watched = try WatchedPlayer(AVURLAsset(url: try QueueTestClips.file(parts[0], type: parts[1])))
             defer { watched.end() }
             watched.player.play()
             await eventually("moves", within: 20) { watched.time > 1.5 || watched.pictures > 0 || watched.isDead }
