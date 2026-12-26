@@ -5,11 +5,11 @@ import os
 import Testing
 @testable import LATV
 
-extension QueueSuites {
+extension QuietSuites {
     /// Films whose pictures no iPhone plays, after the packager has made H.264 of them.
     @Suite(.timeLimit(.minutes(2)))
     struct ConvertedFilmTests {
-        typealias Kind = PackagedFilmTests.Kind
+        typealias Kind = QueueSuites.PackagedFilmTests.Kind
 
         /// All of these last six seconds and show the same moving picture, with a loud tone.
         static let kinds = [
@@ -229,7 +229,7 @@ extension QueueSuites {
         /// A jump ends the piece that is being made. Its pictures are still in the encoder, and once came out with the next piece,
         /// which then could not be written.
         @Test func pieceThatWasInterrupted_leavesNothingToTheNextOne() async throws {
-            let content = try PackagedFilmTests.padded("ts-late-ac3-mpeg2", type: "m2ts"), held = content.count / 2..<content.count * 9 / 10
+            let content = try QueueSuites.PackagedFilmTests.padded("ts-late-ac3-mpeg2", type: "m2ts"), held = content.count / 2..<content.count * 9 / 10
             let isHeld = OSAllocatedUnfairLock(initialState: false)
             let clip = try await PackagedClip("", type: "", content: content, converts: true, script: { request in
                 let isMissing = request.range.overlaps(held) && isHeld.withLock { $0 }

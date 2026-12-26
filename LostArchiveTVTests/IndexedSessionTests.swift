@@ -9,7 +9,7 @@ import os
 import Testing
 @testable import LATV
 
-extension QueueSuites {
+extension QuietSuites {
     /// Films played from their index, all the way: a slow or failing web server, the byte store, the server in the app, and AVPlayer.
     @MainActor @Suite(.timeLimit(.minutes(3))) struct IndexedSessionTests {
         @MainActor private final class Scene {

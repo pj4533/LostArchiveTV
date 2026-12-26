@@ -10,9 +10,8 @@ import Foundation
 import Testing
 @testable import LATV
 
-extension QueueSuites {
+extension SideBySideSuites {
 @MainActor
-@Suite(.serialized)
 struct ClipTypeTests {
     /// A list whose second entry is the clip in question. The others are ordinary.
     private func queue(_ clip: String, from server: TestVideoServer, _ behaviour: String, start: Double, seconds: Double? = nil,
@@ -27,7 +26,7 @@ struct ClipTypeTests {
     }
 
     /// Whether the player has a picture for the place where it stands.
-    private func hasPicture(_ slot: QueueSlot, within seconds: Double) async -> Bool {
+    fileprivate static func hasPicture(_ slot: QueueSlot, within seconds: Double) async -> Bool {
         guard let item = slot.player?.currentItem else { return false }
         let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
         item.add(output)
@@ -66,33 +65,10 @@ struct ClipTypeTests {
         queue.start()
         await eventually("ready") { queue.next?.isReady == true }
         let odd = try #require(queue.next)
-        #expect(await hasPicture(odd, within: 0.2))
+        #expect(await Self.hasPicture(odd, within: 0.2))
         let time = odd.lastReading?.time ?? 99
         #expect(time < 1, "\(time), but the only keyframe is at the beginning")
         #expect(odd.attempts == 0)
-        queue.endSession()
-    }
-
-    /// The primed data begins at the keyframe. A player that starts a fraction of a millisecond before it needs the ten
-    /// seconds from the keyframe before, which nobody has loaded. Real: `railroadin_1929`.
-    @Test
-    func unevenKeyframes_primedVideoStartsFromWhatItHas() async throws {
-        let server = try await TestVideoServer.start(serving: try QueueTestClips.file("uneven-keyframes"))
-        defer { server.stop() }
-        let library = Library(good: try QueueTestClips.file("ordinary"), ["odd": .plays([try server.url("paced-8000", "odd.mp4")])], startPosition: 22)
-        var configuration = PlaybackQueue.Configuration.quick
-        configuration.lookahead = 1
-        configuration.slowAfter = 20
-        configuration.stallDeadline = 10
-        let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "b", "c", "e", "f", "odd"] + (0..<30).map { "d\($0)" }) }), library, configuration)
-        queue.start()
-        let odd = try #require(queue.ahead.first { $0.identifier == "odd" })
-        await eventually("primed") { odd.isPrimed && odd.player == nil }
-        let place = try #require(odd.primedTime)
-        #expect(abs(place - 20.802493) < 0.001, "\(place)")
-        for _ in 0..<4 { queue.advance() }
-        await eventually("ready from what it has", within: 0.6) { odd.isReady }
-        #expect((odd.lastReading?.time ?? 0) >= place)
         queue.endSession()
     }
 
@@ -118,7 +94,7 @@ struct ClipTypeTests {
         queue.start()
         await eventually("ready") { queue.next?.isReady == true }
         let odd = try #require(queue.next)
-        #expect(await hasPicture(odd, within: 0.2))
+        #expect(await Self.hasPicture(odd, within: 0.2))
         #expect((odd.lastReading?.time ?? 99) < 1)
         queue.endSession()
     }
@@ -151,7 +127,7 @@ struct ClipTypeTests {
         await eventually("ready", within: 5) { queue.next?.isReady == true }
         let odd = try #require(queue.next)
         #expect(odd.attempts == 0)
-        #expect(await hasPicture(odd, within: 0.2))
+        #expect(await Self.hasPicture(odd, within: 0.2))
         queue.endSession()
     }
 
@@ -165,25 +141,6 @@ struct ClipTypeTests {
         queue.start()
         await eventually("noticed") { queue.next?.isUnavailable == true }
         #expect(queue.next?.isSetAside == true, "no proof: another way may play them")
-        queue.endSession()
-    }
-
-    /// The same for a video that is primed: what is released has to have shown a picture.
-    @Test(arguments: ["cut-off", "one-keyframe"])
-    func primedVideo_hasShownAPicture(clip: String) async throws {
-        let server = try await TestVideoServer.start(serving: try QueueTestClips.file(clip))
-        defer { server.stop() }
-        let library = Library(good: try QueueTestClips.file("ordinary"), ["odd": .plays([try server.url("ok")])], startPosition: 30)
-        let source = ListFeedSource(items: { identifiers((0..<6).map { "a\($0)" } + ["odd"] + (0..<20).map { "b\($0)" }) })
-        let queue = makeQueue(source, library)
-        queue.start()
-        await eventually("primed") { queue.ahead.count > 5 && queue.ahead[5].isPrimed && queue.ahead[5].player == nil }
-        let odd = queue.ahead[5]
-        #expect(odd.identifier == "odd" && (odd.primedTime ?? 99) < 1, "\(odd.primedTime ?? 99)")
-        for _ in 0..<6 { queue.advance() }
-        #expect(queue.current === odd)
-        await eventually("ready at once", within: 0.5) { odd.isReady }
-        #expect(await hasPicture(odd, within: 0.2))
         queue.endSession()
     }
 
@@ -214,6 +171,55 @@ struct ClipTypeTests {
             player.replaceCurrentItem(with: nil)
         }
         #expect(finished == 30)
+    }
+}
+}
+
+extension QueueSuites {
+/// Kinds of clips that have to be ready at once after a swipe.
+@MainActor
+@Suite(.serialized)
+struct PrimedClipTypeTests {
+    /// The primed data begins at the keyframe. A player that starts a fraction of a millisecond before it needs the ten
+    /// seconds from the keyframe before, which nobody has loaded. Real: `railroadin_1929`.
+    @Test
+    func unevenKeyframes_primedVideoStartsFromWhatItHas() async throws {
+        let server = try await TestVideoServer.start(serving: try QueueTestClips.file("uneven-keyframes"))
+        defer { server.stop() }
+        let library = Library(good: try QueueTestClips.file("ordinary"), ["odd": .plays([try server.url("paced-8000", "odd.mp4")])], startPosition: 22)
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.lookahead = 1
+        configuration.slowAfter = 20
+        configuration.stallDeadline = 10
+        let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "b", "c", "e", "f", "odd"] + (0..<30).map { "d\($0)" }) }), library, configuration)
+        queue.start()
+        let odd = try #require(queue.ahead.first { $0.identifier == "odd" })
+        await eventually("primed") { odd.isPrimed && odd.player == nil }
+        let place = try #require(odd.primedTime)
+        #expect(abs(place - 20.802493) < 0.001, "\(place)")
+        for _ in 0..<4 { queue.advance() }
+        await eventually("ready from what it has", within: 0.6) { odd.isReady }
+        #expect((odd.lastReading?.time ?? 0) >= place)
+        queue.endSession()
+    }
+
+    /// The same for a video that is primed: what is released has to have shown a picture.
+    @Test(arguments: ["cut-off", "one-keyframe"])
+    func primedVideo_hasShownAPicture(clip: String) async throws {
+        let server = try await TestVideoServer.start(serving: try QueueTestClips.file(clip))
+        defer { server.stop() }
+        let library = Library(good: try QueueTestClips.file("ordinary"), ["odd": .plays([try server.url("ok")])], startPosition: 30)
+        let source = ListFeedSource(items: { identifiers((0..<6).map { "a\($0)" } + ["odd"] + (0..<20).map { "b\($0)" }) })
+        let queue = makeQueue(source, library)
+        queue.start()
+        await eventually("primed") { queue.ahead.count > 5 && queue.ahead[5].isPrimed && queue.ahead[5].player == nil }
+        let odd = queue.ahead[5]
+        #expect(odd.identifier == "odd" && (odd.primedTime ?? 99) < 1, "\(odd.primedTime ?? 99)")
+        for _ in 0..<6 { queue.advance() }
+        #expect(queue.current === odd)
+        await eventually("ready at once", within: 0.5) { odd.isReady }
+        #expect(await SideBySideSuites.ClipTypeTests.hasPicture(odd, within: 0.2))
+        queue.endSession()
     }
 }
 }

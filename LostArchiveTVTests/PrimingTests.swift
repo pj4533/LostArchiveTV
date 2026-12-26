@@ -54,16 +54,16 @@ struct PrimingTests {
     // MARK: - In the queue
 
     /// Videos p0, p1 ... from a server with the given behaviour, each at its own address.
-    private func library(_ server: TestVideoServer, _ behaviour: String, count: Int = 80, start: Double = 0,
+    fileprivate func library(_ server: TestVideoServer, _ behaviour: String, count: Int = 80, start: Double = 0,
                          _ others: [String: Library.Entry] = [:]) async throws -> Library {
         var entries: [String: Library.Entry] = [:]
         for index in 0..<count { entries["p\(index)"] = .plays([try server.url(behaviour, "p\(index).mp4")]) }
         return Library(good: try await QueueTestClips.shared.clip(seconds: 30), entries.merging(others) { $1 }, startPosition: start)
     }
 
-    private func list(_ count: Int = 80) -> ListFeedSource { ListFeedSource(items: { identifiers((0..<count).map { "p\($0)" }) }) }
+    fileprivate func list(_ count: Int = 80) -> ListFeedSource { ListFeedSource(items: { identifiers((0..<count).map { "p\($0)" }) }) }
 
-    private var patient: PlaybackQueue.Configuration {
+    fileprivate var patient: PlaybackQueue.Configuration {
         var configuration = PlaybackQueue.Configuration.quick
         configuration.slowAfter = 10
         configuration.stallDeadline = 5
@@ -108,25 +108,6 @@ struct PrimingTests {
         queue.endSession()
     }
 
-    /// A paused player goes on downloading. One that is gone must not.
-    @Test
-    func primedVideoStopsDownloading() async throws {
-        let clip = try await QueueTestClips.shared.clip(seconds: 120)
-        let size = try Data(contentsOf: clip).count
-        let server = try await TestVideoServer.start(serving: clip)
-        defer { server.stop() }
-        let queue = makeQueue(list(), try await library(server, "paced-400000"), patient)
-        queue.start()
-        await eventually("primed", within: 30) { queue.ahead.count > 5 && queue.ahead[4].isPrimed && queue.ahead[4].player == nil }
-        let path = "/paced-400000/\(queue.ahead[4].identifier).mp4"
-        // The connection closes about a second after the player is gone
-        try await Task.sleep(for: .seconds(2))
-        let sent = server.sentBytes(path: path)
-        #expect(sent > 0 && sent < size / 2, "\(sent) of \(size)")
-        await always("quiet", for: 2) { server.sentBytes(path: path) == sent }
-        queue.endSession()
-    }
-
     /// The stock is only the beginning. The rest has to follow, from a server that has closed the connection since.
     @Test
     func primedVideo_loadsOnOnceItHasAPlayer() async throws {
@@ -143,29 +124,6 @@ struct PrimingTests {
         let stock = slot.bufferedAhead
         await eventually("loads more", within: 5) { slot.bufferedAhead > stock + 5 }
         #expect(slot.attempts == 0)
-        queue.endSession()
-    }
-
-    /// What a video is counted with is what the server sent for it, also after it was primed, lost its player and got
-    /// another one. The memory limits rest on this figure.
-    @Test
-    func primedVideo_isCountedWithWhatTheServerSent_alsoWithItsSecondPlayer() async throws {
-        let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 120))
-        defer { server.stop() }
-        let queue = makeQueue(list(), try await library(server, "paced-400000"), patient)
-        queue.start()
-        await eventually("primed", within: 30) { queue.ahead.count > 5 && queue.ahead[3].isPrimed && queue.ahead[3].player == nil }
-        let slot = queue.ahead[3], primed = slot.heldBytes, path = "/paced-400000/\(slot.identifier).mp4"
-        try #require(primed > 100_000)
-        // The connection closes about a second after the player is gone
-        try await Task.sleep(for: .seconds(2))
-        let first = Int64(server.sentBytes(path: path))
-        for _ in 0..<4 { queue.advance() }
-        await eventually("loads as much again", within: 20) { Int64(server.sentBytes(path: path)) > first * 2 + 400_000 }
-        // What is on its way counts for the server and not yet for the player
-        try await Task.sleep(for: .milliseconds(300))
-        let sent = Int64(server.sentBytes(path: path)), held = slot.heldBytes, second = slot.lastReading?.bytes ?? 0
-        #expect(abs(held - sent) < max(sent / 6, 300_000), "counted \(held), sent \(sent): \(first) for priming, where \(primed) were counted, and the second player says \(second)")
         queue.endSession()
     }
 
@@ -224,35 +182,6 @@ struct PrimingTests {
         }
         await eventually("settled") { queue.readyBehind(2) && queue.behind.allSatisfy { $0.isSwipeReady && $0.holdsData } }
         #expect(queue.behind.count == 20)
-        queue.endSession()
-    }
-
-    /// Videos take up to six times as much memory as others, so their number says little.
-    @Test
-    func stock_isLimitedByItsSize_nearestFirst_andNothingLoadsInVain() async throws {
-        let clip = try await QueueTestClips.shared.clip(seconds: 30)
-        let size = Int64(try Data(contentsOf: clip).count)
-        let server = try await TestVideoServer.start(serving: clip)
-        defer { server.stop() }
-        var configuration = patient
-        configuration.mostBytes = size * 12
-        let queue = makeQueue(list(), try await library(server, "ok"), configuration)
-        queue.typicalBytes = size
-        queue.start()
-        func held(_ slots: [QueueSlot]) -> Int64 { slots.reduce(0) { $0 + $1.heldBytes } }
-        /// Without a player and with data, besides the neighbours.
-        func stock() -> [QueueSlot] { (queue.behind + queue.ahead).filter { $0.holdsData && !queue.liveIDs.contains($0.id) } }
-        await eventually("stocked") { queue.readyAhead(3) && stock().filter(\.isPrimed).count >= 5 }
-        for _ in 0..<8 {
-            queue.advance()
-            await eventually("stocked") { queue.readyAhead(3) && queue.readyBehind(1) && stock().filter(\.isPrimed).count >= 5 }
-        }
-        #expect(held(queue.allSlots) <= size * 12 / 4 * 5, "\(held(queue.allSlots) / size) clips")
-        #expect(queue.ahead.prefix(5).allSatisfy(\.isSwipeReady) && queue.behind.suffix(4).allSatisfy(\.isSwipeReady), "both sides")
-        #expect(!queue.ahead[10].holdsData)
-        let requests = server.requestCount("ok")
-        for _ in 0..<20 { queue.update() }
-        await always("quiet", for: 1) { server.requestCount("ok") == requests }
         queue.endSession()
     }
 
@@ -483,6 +412,85 @@ struct PrimingTests {
         }
         #expect(next.isSetAside)
         await eventually("the other one is fine") { second.isReady }
+        queue.endSession()
+    }
+}
+}
+
+extension SideBySideSuites {
+/// The ones of these tests that mostly wait.
+@MainActor
+struct PrimingWaitTests {
+    private let base = QueueSuites.PrimingTests()
+
+    /// A paused player goes on downloading. One that is gone must not.
+    @Test
+    func primedVideoStopsDownloading() async throws {
+        let clip = try await QueueTestClips.shared.clip(seconds: 120)
+        let size = try Data(contentsOf: clip).count
+        let server = try await TestVideoServer.start(serving: clip)
+        defer { server.stop() }
+        let queue = makeQueue(base.list(), try await base.library(server, "paced-400000"), base.patient)
+        queue.start()
+        await eventually("primed", within: 30) { queue.ahead.count > 5 && queue.ahead[4].isPrimed && queue.ahead[4].player == nil }
+        let path = "/paced-400000/\(queue.ahead[4].identifier).mp4"
+        // The connection closes about a second after the player is gone
+        try await Task.sleep(for: .seconds(2))
+        let sent = server.sentBytes(path: path)
+        #expect(sent > 0 && sent < size / 2, "\(sent) of \(size)")
+        await always("quiet", for: 2) { server.sentBytes(path: path) == sent }
+        queue.endSession()
+    }
+
+    /// What a video is counted with is what the server sent for it, also after it was primed, lost its player and got
+    /// another one. The memory limits rest on this figure.
+    @Test
+    func primedVideo_isCountedWithWhatTheServerSent_alsoWithItsSecondPlayer() async throws {
+        let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 120))
+        defer { server.stop() }
+        let queue = makeQueue(base.list(), try await base.library(server, "paced-400000"), base.patient)
+        queue.start()
+        await eventually("primed", within: 30) { queue.ahead.count > 5 && queue.ahead[3].isPrimed && queue.ahead[3].player == nil }
+        let slot = queue.ahead[3], primed = slot.heldBytes, path = "/paced-400000/\(slot.identifier).mp4"
+        try #require(primed > 100_000)
+        // The connection closes about a second after the player is gone
+        try await Task.sleep(for: .seconds(2))
+        let first = Int64(server.sentBytes(path: path))
+        for _ in 0..<4 { queue.advance() }
+        await eventually("loads as much again", within: 20) { Int64(server.sentBytes(path: path)) > first * 2 + 400_000 }
+        // What is on its way counts for the server and not yet for the player
+        try await Task.sleep(for: .milliseconds(300))
+        let sent = Int64(server.sentBytes(path: path)), held = slot.heldBytes, second = slot.lastReading?.bytes ?? 0
+        #expect(abs(held - sent) < max(sent / 6, 300_000), "counted \(held), sent \(sent): \(first) for priming, where \(primed) were counted, and the second player says \(second)")
+        queue.endSession()
+    }
+
+    /// Videos take up to six times as much memory as others, so their number says little.
+    @Test
+    func stock_isLimitedByItsSize_nearestFirst_andNothingLoadsInVain() async throws {
+        let clip = try await QueueTestClips.shared.clip(seconds: 30)
+        let size = Int64(try Data(contentsOf: clip).count)
+        let server = try await TestVideoServer.start(serving: clip)
+        defer { server.stop() }
+        var configuration = base.patient
+        configuration.mostBytes = size * 12
+        let queue = makeQueue(base.list(), try await base.library(server, "ok"), configuration)
+        queue.typicalBytes = size
+        queue.start()
+        func held(_ slots: [QueueSlot]) -> Int64 { slots.reduce(0) { $0 + $1.heldBytes } }
+        /// Without a player and with data, besides the neighbours.
+        func stock() -> [QueueSlot] { (queue.behind + queue.ahead).filter { $0.holdsData && !queue.liveIDs.contains($0.id) } }
+        await eventually("stocked") { queue.readyAhead(3) && stock().filter(\.isPrimed).count >= 5 }
+        for _ in 0..<8 {
+            queue.advance()
+            await eventually("stocked") { queue.readyAhead(3) && queue.readyBehind(1) && stock().filter(\.isPrimed).count >= 5 }
+        }
+        #expect(held(queue.allSlots) <= size * 12 / 4 * 5, "\(held(queue.allSlots) / size) clips")
+        #expect(queue.ahead.prefix(5).allSatisfy(\.isSwipeReady) && queue.behind.suffix(4).allSatisfy(\.isSwipeReady), "both sides")
+        #expect(!queue.ahead[10].holdsData)
+        let requests = server.requestCount("ok")
+        for _ in 0..<20 { queue.update() }
+        await always("quiet", for: 1) { server.requestCount("ok") == requests }
         queue.endSession()
     }
 }

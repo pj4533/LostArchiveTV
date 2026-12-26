@@ -130,10 +130,9 @@ struct MemoryBudgetTests {
     }
 }
 
-extension QueueSuites {
-/// The queue with a budget that follows the memory.
+extension SideBySideSuites {
+/// The queue with a budget that follows the memory. Every test has a ledger of its own.
 @MainActor
-@Suite(.serialized)
 struct MemoryLedgerTests {
     private func library(_ server: TestVideoServer, seconds: Double = 30) async throws -> Library {
         var entries: [String: Library.Entry] = [:]

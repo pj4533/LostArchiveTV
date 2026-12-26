@@ -3,6 +3,7 @@
 //  LostArchiveTVTests
 //
 
+import Accelerate
 import AVKit
 import OSLog
 import SwiftUI
@@ -11,11 +12,10 @@ import UIKit
 import os
 @testable import LATV
 
-extension QueueSuites {
+extension SideBySideSuites {
 /// On one launch in ten, the home page slid to its place over and over. The coloured edge had begun its endless animation
 /// with `withAnimation` at the moment in which the page got its size, so that change was repeated for ever too.
 @MainActor
-@Suite(.serialized)
 struct EndlessAnimationTests {
     /// When the screen gets its real size.
     enum Moment: CaseIterable {
@@ -24,10 +24,10 @@ struct EndlessAnimationTests {
         case afterBusyMoment
     }
 
-    private static let sizes: [CGFloat] = [0, 200]
+    fileprivate static let sizes: [CGFloat] = [0, 200]
 
     /// A window in which `view` first has a size of `first`, and then the whole screen.
-    private func open(_ view: some View, first: CGFloat, moment: Moment) async throws -> UIWindow {
+    fileprivate func open(_ view: some View, first: CGFloat, moment: Moment) async throws -> UIWindow {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         let screen = window.frame
@@ -60,7 +60,7 @@ struct EndlessAnimationTests {
     }
 
     /// A hidden window goes on with its animations, so its views have to go too.
-    private func close(_ window: UIWindow) {
+    fileprivate func close(_ window: UIWindow) {
         window.isHidden = true
         window.rootViewController = nil
     }
@@ -115,27 +115,76 @@ struct EndlessAnimationTests {
         #expect(abs(try #require(bounds.first).midX - window.bounds.midX) <= 2)
     }
 
-    @Test(arguments: Moment.allCases, sizes)
-    func edge_pulsesRoundTheWholeScreen(moment: Moment, first: CGFloat) async throws {
-        let window = try await open(RetroEdgePreloadIndicator(state: .preloading), first: first, moment: moment)
-        defer { close(window) }
+    fileprivate struct Picture {
+        let pixels: [UInt8]
+        /// The part in which anything is visible.
+        let lit: CGRect
+        /// The mean of all pixels.
+        let brightness: Float
+    }
+
+    /// What is on screen, 30 times within about two seconds.
+    fileprivate func film(_ window: UIWindow) async throws -> [Picture] {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let size = window.bounds.size, width = Int(size.width), height = Int(size.height)
+        var pictures: [Picture] = []
+        for _ in 0..<30 {
+            let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+            }
+            var pixels = [UInt8](repeating: 0, count: width * height)
+            let context = try #require(CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                                 space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            context.draw(try #require(image.cgImage), in: window.bounds)
+            // Going through the pixels in Swift took longer than the pause between two pictures
+            let levels = vDSP.integerToFloatingPoint(pixels, floatingPointType: Float.self)
+            func isLit(from first: Int, step: Int, count: Int) -> Bool {
+                var most: Float = 0
+                levels.withUnsafeBufferPointer { if let base = $0.baseAddress { vDSP_maxv(base + first, step, &most, vDSP_Length(count)) } }
+                return most > 24
+            }
+            let columns = (0..<width).filter { isLit(from: $0, step: width, count: height) }
+            let rows = (0..<height).filter { isLit(from: $0 * width, step: 1, count: width) }
+            let left = try #require(columns.first, "nothing on screen"), right = try #require(columns.last)
+            let top = try #require(rows.first), bottom = try #require(rows.last)
+            pictures.append(Picture(pixels: pixels, lit: CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1),
+                                    brightness: vDSP.mean(levels)))
+            try await Task.sleep(for: .milliseconds(60))
+        }
+        return pictures
+    }
+}
+}
+
+extension SideBySideSuites {
+/// The coloured edge. One after the other, because all borders of the app report where they are drawn to the same place.
+@MainActor
+@Suite(.serialized)
+struct EndlessEdgeTests {
+    private let base = EndlessAnimationTests()
+
+    @Test(arguments: EndlessAnimationTests.Moment.allCases, EndlessAnimationTests.sizes)
+    func edge_pulsesRoundTheWholeScreen(moment: EndlessAnimationTests.Moment, first: CGFloat) async throws {
+        let window = try await base.open(RetroEdgePreloadIndicator(state: .preloading), first: first, moment: moment)
+        defer { base.close(window) }
         let (pictures, drawn) = try await filmBorders(window)
-        let brightness = pictures.map { picture in picture.pixels.reduce(0) { $0 + Int($1) } }
-        #expect(Double(try #require(brightness.max())) > Double(try #require(brightness.min())) * 1.3, "pulses")
+        let brightness = pictures.map(\.brightness)
+        #expect(try #require(brightness.max()) > (try #require(brightness.min())) * 1.3, "pulses")
         expectOnScreenEdge(pictures, in: window)
         #expect(drawn == [window.bounds.size], "a border of an earlier size goes on")
     }
 
     /// The pictures, and the size of each border that was drawn meanwhile, seen or not.
-    private func filmBorders(_ window: UIWindow) async throws -> ([Picture], drawn: Set<CGSize>) {
+    private func filmBorders(_ window: UIWindow) async throws -> ([EndlessAnimationTests.Picture], drawn: Set<CGSize>) {
         let drawn = OSAllocatedUnfairLock(initialState: Set<CGSize>())
         EdgeBorder.onDraw.withLock { $0 = { size in drawn.withLock { _ = $0.insert(size) } } }
         defer { EdgeBorder.onDraw.withLock { $0 = nil } }
-        let pictures = try await film(window)
+        let pictures = try await base.film(window)
         return (pictures, drawn.withLock { $0 })
     }
 
-    private func expectOnScreenEdge(_ pictures: [Picture], in window: UIWindow) {
+    private func expectOnScreenEdge(_ pictures: [EndlessAnimationTests.Picture], in window: UIWindow) {
         for picture in pictures {
             #expect(picture.lit.minX <= 3 && picture.lit.minY <= 3)
             #expect(picture.lit.maxX >= window.bounds.width - 3 && picture.lit.maxY >= window.bounds.height - 3)
@@ -146,8 +195,8 @@ struct EndlessAnimationTests {
     @Test(arguments: [false, true])
     func edge_followsANewSize(animated: Bool) async throws {
         // Arrange
-        let window = try await open(RetroEdgePreloadIndicator(state: .preloading), first: 200, moment: .afterAppear)
-        defer { close(window) }
+        let window = try await base.open(RetroEdgePreloadIndicator(state: .preloading), first: 200, moment: .afterAppear)
+        defer { base.close(window) }
         let turned = CGRect(x: 0, y: 0, width: window.frame.height, height: window.frame.width)
 
         // Act
@@ -176,8 +225,8 @@ struct EndlessAnimationTests {
         // Arrange
         let model = EdgeModel()
         let view = Edge(model: model).onAppear { if atOnce { model.state = .preloaded } }
-        let window = try await open(view, first: 200, moment: .afterAppear)
-        defer { close(window) }
+        let window = try await base.open(view, first: 200, moment: .afterAppear)
+        defer { base.close(window) }
 
         // Act
         if !atOnce {
@@ -193,15 +242,17 @@ struct EndlessAnimationTests {
     }
 
     /// CoreGraphics reports each invalid number. The border drew itself without a size, for ever.
-    @Test(arguments: Moment.allCases)
-    func edge_withoutASizeDrawsNothing(moment: Moment) async throws {
+    @Test(arguments: EndlessAnimationTests.Moment.allCases)
+    func edge_withoutASizeDrawsNothing(moment: EndlessAnimationTests.Moment) async throws {
         let start = Date.now
-        let window = try await open(RetroEdgePreloadIndicator(state: .preloading), first: 0, moment: moment)
-        defer { close(window) }
-        let store = try OSLogStore(scope: .currentProcessIdentifier)
-        let messages = try store.getEntries(at: store.position(date: start)).filter {
-            $0.date >= start && $0.composedMessage.contains("invalid numeric value")
-        }
+        let window = try await base.open(RetroEdgePreloadIndicator(state: .preloading), first: 0, moment: moment)
+        defer { base.close(window) }
+        // Away from the main thread, and only the lines in question: this process has written very many by now
+        let messages = try await Task.detached {
+            let store = try OSLogStore(scope: .currentProcessIdentifier)
+            return try store.getEntries(at: store.position(date: start), matching: NSPredicate(format: "composedMessage CONTAINS 'invalid numeric value'"))
+                .filter { $0.date >= start }.map(\.composedMessage)
+        }.value
         #expect(messages.isEmpty)
     }
 
@@ -218,36 +269,6 @@ struct EndlessAnimationTests {
             }
             #expect(points.allSatisfy { $0.x.isFinite && $0.y.isFinite })
         }
-    }
-
-    private struct Picture {
-        let pixels: [UInt8]
-        /// The part in which anything is visible.
-        let lit: CGRect
-    }
-
-    /// What is on screen, 30 times within about two seconds.
-    private func film(_ window: UIWindow) async throws -> [Picture] {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        let size = window.bounds.size, width = Int(size.width), height = Int(size.height)
-        var pictures: [Picture] = []
-        for _ in 0..<30 {
-            let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
-                window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
-            }
-            var pixels = [UInt8](repeating: 0, count: width * height)
-            let context = try #require(CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
-                                                 space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
-            context.draw(try #require(image.cgImage), in: window.bounds)
-            let lit = pixels.indices.filter { pixels[$0] > 24 }
-            let columns = lit.map { $0 % width }
-            let left = try #require(columns.min(), "nothing on screen"), right = try #require(columns.max())
-            let top = try #require(lit.first) / width, bottom = try #require(lit.last) / width
-            pictures.append(Picture(pixels: pixels, lit: CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1)))
-            try await Task.sleep(for: .milliseconds(60))
-        }
-        return pictures
     }
 }
 }

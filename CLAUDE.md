@@ -31,7 +31,7 @@ xcodebuild -scheme LostArchiveTV -destination 'platform=iOS Simulator,name=iPhon
 ```
 
 - Always pass `-destination`. If that simulator does not exist, pick one from `xcrun simctl list devices available`, and use `id=<UDID>` when two have the same name.
-- A full test run takes several minutes, because many tests play real videos.
+- A full test run takes about eight minutes, because many tests play real videos. The times it reports for tests in `QuietSuites` and `SideBySideSuites` include the wait for their turn; lines with `TOOK` have the real ones.
 
 ### Build Process Guidelines
 1. **Use an agent for builds**: it runs the build command and reports back only errors and warnings
@@ -128,7 +128,11 @@ Never start an endless animation with `withAnimation`: every layout change of th
 - Follow `[ServiceName]Tests.swift` naming convention
 - Structure tests with clear Arrange/Act/Assert pattern
 - Never use `UserDefaults.standard` in a test. `TestDefaults` gives each test an empty domain of its own
-- Suites that play videos go into `extension QueueSuites`, which runs them one at a time
+- Suites that play videos go into one of three groups (`Helpers/TestGroups.swift`). A test alone takes the time of the whole run, so choose the first group that fits:
+  - `extension QuietSuites`: a film without a queue, in a player of its own or without one. Two at a time, beside everything else
+  - `extension SideBySideSuites`: tests that mostly wait, for a deadline, a slow server or a film. Four at a time. They must not use what the whole app shares (`.shared` objects, `NotificationCenter.default`, the app's memory) or check that something takes less than about a second
+  - `extension QueueSuites`: everything else, one at a time. For checks of speed or memory, and for tests that send a notification to the whole app
+- Do not put `.serialized` on a suite in the first two groups, unless its tests share something. Wait with `eventually`, not with a fixed sleep. Only a check that something does not happen needs a fixed time, with `always`
 - Test media is generated, and `TestVideoServer` and `LocalServer` stand in for slow or failing servers. Tests must not need the internet
 
 ## Code Style Rules

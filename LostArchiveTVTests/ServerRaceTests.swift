@@ -83,9 +83,8 @@ struct ServerRecordTests {
     }
 }
 
-extension QueueSuites {
+extension SideBySideSuites {
 @MainActor
-@Suite(.serialized)
 struct ServerRaceTests {
     /// The first part of the path stands for the group of servers.
     private func configuration(_ change: (inout PlaybackQueue.Configuration) -> Void = { _ in }) -> PlaybackQueue.Configuration {

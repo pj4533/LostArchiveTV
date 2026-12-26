@@ -187,7 +187,8 @@ struct RangeStoreTests {
         let first = try await RangeServer(content) { _ in .silence }
         let second = try await RangeServer(content)
         var configuration = Self.quick
-        configuration.silence = 1
+        // The good server has to answer sooner than this, also on a busy Mac
+        configuration.silence = 3
         let store = Self.store(configuration), file = Self.file([try first.url(), try second.url()], size: content.count)
         for start in stride(from: 0, to: 2_800_000, by: 400_000) {
             _ = try await store.exactBytes(Int64(start)..<Int64(start + 700), of: file, priority: .stock)

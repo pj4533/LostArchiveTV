@@ -8,7 +8,7 @@ import Foundation
 import Testing
 @testable import LATV
 
-extension QueueSuites {
+extension SideBySideSuites {
     /// What AVPlayer plays when the app hands it over in fragments. `CarriedFormats` holds exactly what is seen and heard here.
     @MainActor @Suite(.timeLimit(.minutes(3))) struct CarriedFormatTests {
         /// Clips whose picture turns white after 1 and 3 s, with a tone at the same moments. See scripts/testclips/make.sh.

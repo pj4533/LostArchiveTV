@@ -4,7 +4,7 @@ import os
 import Testing
 @testable import LATV
 
-extension QueueSuites {
+extension QuietSuites {
     /// Films in pieces, all the way: a web server that misbehaves, the byte store, the server in the app, and AVPlayer.
     @MainActor @Suite(.timeLimit(.minutes(3))) struct StoredFilmTests {
         /// One film in one player.

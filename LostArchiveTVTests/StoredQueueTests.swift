@@ -8,10 +8,10 @@ import Foundation
 import Testing
 @testable import LATV
 
-extension QueueSuites {
+extension SideBySideSuites {
 /// Videos in a queue that can be played from the byte store.
 @MainActor
-@Suite(.serialized, .timeLimit(.minutes(2)))
+@Suite(.timeLimit(.minutes(2)))
 struct StoredQueueTests {
     /// A list in which `odd` can be played directly, from two servers and the permanent address, and then in pieces.
     @MainActor private struct Scene {

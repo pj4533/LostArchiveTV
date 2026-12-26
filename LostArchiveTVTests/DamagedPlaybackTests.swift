@@ -9,7 +9,7 @@ import os
 import Testing
 @testable import LATV
 
-extension QueueSuites {
+extension QuietSuites {
     /// Damaged films in a real AVPlayer, from their first picture to their end, through a web server, the byte store and the server in the app.
     @MainActor @Suite(.timeLimit(.minutes(3))) struct DamagedPlaybackTests {
         enum Damage: String, CaseIterable, Sendable {

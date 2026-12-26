@@ -11,9 +11,8 @@ import Foundation
 import Testing
 @testable import LATV
 
-extension QueueSuites {
+extension SideBySideSuites {
 @MainActor
-@Suite(.serialized)
 struct EndStateTests {
     private func list(_ names: [String]) -> ListFeedSource { ListFeedSource(items: { identifiers(names) }) }
 
