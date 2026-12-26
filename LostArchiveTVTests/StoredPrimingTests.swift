@@ -273,6 +273,36 @@ struct StoredPrimingTests {
         #expect(odd.attempts == 1 && odd.source?.method == .indexed)
     }
 
+    /// A film in the stock needs no player, and one that takes long makes room for the next. With servers that say nothing, more and more
+    /// of them shared the few connections, and the film that the user came to was behind all others.
+    @Test func filmsThatTakeLong_areNotPreparedWithoutEnd() async throws {
+        let web = try await RangeServer(Data(count: 10)) { _ in .silence }, films = try await FilmScene("ordinary.mp4")
+        let good = try await QueueTestClips.shared.clip(seconds: 30), url = try web.url()
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.films = films.films
+        configuration.probe = FilmProbe(kinds: Self.kinds(), store: films.store)
+        configuration.methods = [.direct, .indexed]
+        configuration.makesRoomAfter = 0.1
+        configuration.slowAfter = 0.3
+        let library = Library(good: good)
+        let queue = PlaybackQueue(source: ListFeedSource(items: { identifiers(["good"] + (1...60).map { "film\($0)" }) }), configuration: configuration,
+                                  connectivity: AsyncStream { $0.yield(NetworkConditions()) }) { descriptor in
+            let name = descriptor.identifier.identifier
+            guard name != "good" else { return try await library.resolve(descriptor) }
+            let file = ArchiveFile(name: "\(name).mp4", format: "h.264", size: nil, length: nil)
+            let source = PlaybackSource.stored(file: file, method: .indexed, mirrors: [url], download: url)
+            return ResolvedVideo(video: Self.video(file, url, [source], start: 0), sources: [source])
+        }
+        defer { queue.endSession() }
+        queue.start()
+        var most = 0
+        await always("a few at a time", for: 4) {
+            most = max(most, queue.allSlots.filter(\.isPreparing).count)
+            return most <= configuration.mostPreparing
+        }
+        #expect(most >= configuration.parallelLoads, "\(most) at a time")
+    }
+
     // MARK: - A look into the file
 
     /// What a lookup gives for `odd`, with what is known about the file by then: the real table, from the real cache.

@@ -108,6 +108,9 @@ final class PlaybackQueue: ObservableObject {
         /// The most players at the same time, with the one on screen and its neighbours. New loads wait for a place. Each may
         /// take a decoder, and a phone has only so many.
         var mostPlayers = 10
+        /// Films from the byte store that are prepared without a player at the same time. They share its few connections in turn, so with
+        /// more of them each one takes longer, also the one that the user comes to next.
+        var mostPreparing = 8
         /// Lookups for videos to prime at the same time.
         var parallelLookups = 5
         /// Slow videos per side that keep a player.

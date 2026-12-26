@@ -460,7 +460,7 @@ extension PlaybackQueue {
         // One that takes long goes on, and others load next to it. But not without end, when every server is slow.
         var active = loading.filter { now - $0.loadStarted < configuration.makesRoomAfter }.count, total = loading.count
         let most = limit < configuration.parallelLoads ? limit + configuration.slowPlayers : .max
-        var players = playerCount
+        var players = playerCount, preparing = allSlots.filter(\.isPreparing).count
         var lookups = allSlots.filter { $0.state == .resolving }.count
         var nearer = (current.map { [$0] } ?? []) + neighbours
         for slot in stock where !slot.isPrimed {
@@ -468,12 +468,14 @@ extension PlaybackQueue {
             if slot.state == .idle, slot.video != nil {
                 // A film can load without a player. It takes its part of the connection like any other.
                 guard active < limit, total < most,
-                      primesWithoutPlayer(slot) || players < configuration.mostPlayers || (total > active && freePlace()),
+                      primesWithoutPlayer(slot) ? preparing < configuration.mostPreparing
+                          : players < configuration.mostPlayers || (total > active && freePlace()),
                       slot.holdsData || !nearer.contains(where: { $0.isSameVideo(as: slot) }) else { continue }
                 startLoading(slot)
                 active += 1
                 total += 1
                 players = playerCount
+                if slot.isPreparing { preparing += 1 }
             } else if slot.state == .idle || slot.state == .waiting, lookups < configuration.parallelLookups {
                 startLoading(slot, mayCreatePlayer: false)
                 lookups += slot.state == .resolving ? 1 : 0
