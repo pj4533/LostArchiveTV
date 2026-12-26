@@ -6,7 +6,8 @@ order. Nothing else creates a player for a feed, and everything on screen about 
 The rules it follows:
 
 - A swipe is never refused, in either direction, except at the end of a list.
-- A slow video keeps its place and keeps loading. Only a video that is proven unplayable is passed over.
+- A slow video keeps its place and keeps loading. Only a video that is proven unplayable, or one that
+  this build has no way to play yet, is passed over. See "When the queue stops trying".
 - "Ready" has one meaning everywhere: the swipe, the coloured edge, the buffer display and the log. The edge and the
   display also count a primed video, see below, and the log marks it with `primed=true`.
 
@@ -17,6 +18,9 @@ The rules it follows:
 | `PlaybackQueue` | What views see, moving, pausing, recovery, the clock |
 | `PlaybackQueue+Planning` | Which videos come next, and which of them load |
 | `PlaybackQueue+Loading` | Lookup, player, retries, deadlines |
+| `PlaybackQueue+Verdicts`, `Proof`, `Need` | When the queue stops trying to play a video, and what that takes |
+| `PlaybackQueue+PuttingBack` | Home: a video with lasting trouble goes back to the feed and comes again later |
+| `ItemInspector`, `ControlRecord` | Ask the servers whether a video is gone, and remember whether they served others |
 | `QueueSlot` | One place in the feed: its video, player, state and playing position |
 | `FeedSource` | Where entries come from. `RandomFeedSource` for Home, `ListFeedSource` for the lists |
 | `VideoResolver` | From identifier to playable video: file choice, addresses, start position |
@@ -44,7 +48,8 @@ A primed slot also keeps the picture it will start with (`picture`), or the one 
 instead of the small blurred still, so nobody sees whether a page has a player.
 
 - `waiting`: every source failed, and another round follows.
-- `unavailable`: proven unplayable, for example removed from the Archive. Home drops it. A list shows a message.
+- `unavailable(Proof)`: proven unplayable, for example removed from the Archive. Home drops it. A list shows a message.
+- `setAside(Need)`: the file is there, but this build has no way to play it. Not a proof. Home and lists treat it the same.
 
 A slot is ready when its item can play, it is at its start position, at least 3 seconds are loaded (or AVPlayer says
 it will keep up), and a picture was decoded at that position. The same holds for a slot that gets primed. Loaded data alone
@@ -164,6 +169,38 @@ source has failed, it waits and starts another round, from the beginning of the 
 and place are kept otherwise. Long videos get more time to open, because their index is large, and arriving bytes count as
 progress even when nothing can be played yet.
 
+### When the queue stops trying
+
+Never because of a number of attempts, a time limit, an error of the player or trouble with a server. A failed video waits 1, 2, 4,
+8, 15, 30, then 60 seconds, for as long as it is in the queue; at most 4 seconds on screen when the network or a server is the reason.
+`PlaybackFailure.subject` says what a failure is about, and so what comes next.
+
+A `Proof` can only be made by the functions in `Proof.swift`, from evidence:
+
+| Proof | Evidence |
+| --- | --- |
+| `takenDown` | `is_dark` in the metadata. Or two answers without a list of files, 30 seconds apart, while the service answered properly about another item in between. When no other lookup shows that, the queue asks about a random item. |
+| `noVideoInItem`, `everyVideoPrivate` | One complete list of files. Whatever could be a video leaves the question open. |
+| `goneEverywhere` | Every address of every copy answers 404 or 410 to a request for one byte, twice, 30 seconds apart, with fresh metadata in between. For 401 and 403 the same server must also have served another item in between. |
+
+A client that is blocked is refused everything. After refusals for more than three items within a minute
+(`ArchiveThrottle.isBlocked`), nothing of the second kind counts.
+
+A video is set aside when every copy arrived and none showed a picture (4:4:4 colours, for example), or when an item holds only
+kinds of video that are not offered yet. It is not loaded again before the app restarts, because that would cost megabytes and end
+the same; "Try Again" on the error screen does examine it again. A file that the player does not recognise is first checked with the
+byte store, because a page about some trouble in its place looks the same. A video that has once shown its picture is never set aside.
+
+Proofs from servers are forgotten when the app returns or the network does. Those from metadata and set-aside videos stay for the
+session. Home does not offer what is in `unplayable`, not even when nothing else is left. While a video has trouble, other places in the
+queue with the same video wait for it.
+
+The player reports status 403 as a file of no known kind too (iOS 27), so the servers are asked in that case as well. Before the next
+source, the old asset is told to stop (`cancelLoading()`): its requests otherwise went on for a minute without a player, and after 31 of
+them in a row the main thread stood still for almost four minutes.
+
+When five videos in a row are passed over, Home waits up to 4 seconds before it plans more, also with nothing left to swipe to.
+
 The login cookie goes only to archive.org hosts over HTTPS, see `ArchiveAddress`.
 
 ## Recovery
@@ -188,7 +225,7 @@ The login cookie goes only to archive.org hosts over HTTPS, see `ArchiveAddress`
 ## Checking it
 
 `SwipeMetrics` logs lines that start with `EVT` in the `metrics` category: `landed`, `playing`, `watched`, `ready`, `slot_slow`,
-`slot_retry`, `slot_failed`, `slot_slimmed`, `slot_nudged`, `queue_rest`, `rows_rest`, `rival_start`, `rival_end` and
+`slot_retry`, `slot_failed` (proven), `set_aside`, `slot_inspected`, `deferred`, `redrawn`, `slot_slimmed`, `slot_nudged`, `queue_rest`, `rows_rest`, `rival_start`, `rival_end` and
 others. `scripts/swipetest.py` drives the app in the simulator and summarises them:
 
 ```bash
