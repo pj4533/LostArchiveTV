@@ -65,6 +65,7 @@ struct LostArchiveTVApp: App {
             }
         }
         .onChange(of: scenePhase) { _, newPhase in
+            Self.tell(.shared, about: newPhase)
             switch newPhase {
             case .active:
                 Logger.network.info("App became active")
@@ -80,6 +81,17 @@ struct LostArchiveTVApp: App {
         }
     }
     
+    /// The system takes the ports from an app that it suspends, without telling it. So the films close theirs when the user leaves,
+    /// and open them again on return. Not while the app is only inactive: behind Control Centre the video plays on.
+    static func tell(_ films: FilmSessions, about phase: ScenePhase) {
+        switch phase {
+        case .active: Task { await films.resume() }
+        case .background: films.suspend()
+        case .inactive: break
+        @unknown default: break
+        }
+    }
+
     // Helper function to cancel all network tasks
     private func cancelAllNetworkTasks() {
         // Cancel all tasks in the shared session
