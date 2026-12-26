@@ -53,7 +53,8 @@ kept. The slot is `idle` again with `isPrimed` set. The next player on that asse
 less than about 5 seconds, it has to wait for the server again.
 
 A film from the byte store first loads without a player, until it is open. It is ready by what the store holds, not by what the
-player says.
+player says. An indexed film is primed without a player at all, see [playback_methods.md](playback_methods.md).
+
 A random start is usually seconds after a keyframe, and the player goes back to that. It then leaves out what lies between the first 64 kB
 behind the keyframe and the random place, and loads the rest of the file, up to 33 MB. The observer notices bytes that do not count as loaded
 and seeks to the same place once more, which closes the gap (`loadGap()`, `EVT gap_loaded`). Only while the video loads off screen.
@@ -173,7 +174,8 @@ A landing has about one frame. Whatever is not needed for it waits, because it f
 
 `PlaybackQueue.Configuration` holds these numbers and all deadlines.
 
-The budget and the limits above count the data of direct videos. Of a film they count the pieces that its session holds in memory.
+The budget and the limits above count the data of direct videos. Of a film they count the pieces that its session holds in memory, once
+for all slots that show it. The byte store counts for itself, with at most a quarter of the budget.
 
 ### How much the videos may hold
 
@@ -348,6 +350,19 @@ One run is 240 swipes both ways, one every 0.6 seconds, and takes about four min
 the finger to the moving video is at most 10% and the 95th percentile at most 20% above the old one's, and
 when at most 2% more videos did not move before the next swipe. Do nothing else on the Mac
 meanwhile.
+
+### Films from the byte store (gate G1)
+
+`--kinds` plays another fixed list, of films that direct playback is slow with, in quick runs. `g1` judges the landings on films that
+were prepared: a median of at most 200 ms and a 95th percentile of at most 430 ms, for at least 200 landings.
+
+```bash
+scripts/swipetest.py run --fixed --kinds soundApart,largeIndex,heavy,ordinary --methods direct,indexed --indexed soundApart,largeIndex,heavy --out a
+scripts/swipetest.py g1 a,b
+```
+
+`slot_primed` says `why=stored` for a film that was primed without a player. `slot_starved` tells how long a film waited for bytes before it
+got a new item, `slot_rerouted` that a look into the file changed the way, and `rival_start` has the `method` of the second load.
 
 `--network cellular` and `--network low` make a Debug build believe that it is on such a network.
 

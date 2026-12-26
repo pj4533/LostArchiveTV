@@ -46,7 +46,7 @@ asset fails at once. The stored address of a favorite is always the permanent on
 `MediaServer`. `FilmSessions` hands the same session to everybody who asks for that file and method, so a list that has a video
 twice loads it once.
 
-- An owner calls `retain()` once and `release()` once. Owners are slots and the trim screen. The last release closes the port, ends
+- An owner calls `retain()` once and `release()` once. Owners are slots, rivals, list rows and the trim screen. The last release closes the port, ends
   the film and then its file in the store. What is on disk stays.
 - Every `AVPlayerItem` gets an asset of its own. The data is in the session, not in the asset.
 - `PlaybackQueue.setSource` is the only place that gives a slot a source, besides `QueueSlot.share`. A stored source gets its
@@ -66,6 +66,23 @@ What a stored slot does differently is in `PlaybackQueue+Films`.
   any other, so ready videos can go ahead of it.
 - **Stuck with everything there** is a failure of the method: nothing comes for a piece with nonsense in it.
 - No server rival and no small copy: the store changes servers for each range, and holds the data itself.
+- **Primed without a player.** An indexed film further away gets its first pieces and its first picture from `FilmSession.prepare`. It
+  takes no decoder and no player's place. A swipe then finds the exact picture that the player starts with. When only a player can
+  decode the picture, the film is primed through one, like a file.
+- **Whatever piece the player is in, the queue asks for what a start there needs** (`buildWhereItIs`). A player with one piece wants
+  no more, and a piece that nobody asked for is not late.
+- **A method beside the first** (`startMethodRivalIfStarved`): when a direct load is open and has received 5 seconds' worth of bytes with
+  nothing loaded, as with sound far from the picture, the indexed film starts beside it. The first that can play is used.
+- **A look into the file** (`FilmProbe`, `PlaybackQueue+Probe`): about 64 kB, one file at a time, only while everything near the screen has
+  what it needs, and only with a stored method switched on. A video that has shown nothing yet changes to the best way at once.
+- **List rows** open and prepare the film and hand their place among its owners to the slot. Rows of files hand over their players.
+- **The background.** `LostArchiveTVApp` suspends and resumes `FilmSessions`. After every absence each film gets a new player at the same
+  place, because nobody can tell which player had asked a closed port. The last picture stays until the new one shows something.
+- **Another network and a media services reset** leave the film alone. The store starts over piece by piece.
+- **Memory.** A session counts once, however many slots show it. The store is a holder of its own at `MemoryLedger`, with at most a
+  quarter of the budget and 48 MB. At most two films of 4 Mbit/s and more wait in the stock. After a memory warning films without a
+  player give up their pieces and load again, mostly from disk.
+- **Double speed** loads 16 s ahead instead of 8, and 6 s in the player instead of 3.
 
 `FilmFailure` translates what a film or the store throws:
 
@@ -86,10 +103,8 @@ No error of a film, the store or the server in the app is proof against a video.
 - **AirPlay.** An Apple TV cannot reach a server inside the app, so a stored film keeps its picture on the phone
   (`allowsExternalPlayback = false`) and sends the sound to the route. While AirPlay is in use, the router puts direct first where
   it can (`ExternalRoute`), for videos looked up from then on.
-- **Now Playing.** Here the two differ today. In the simulator (iOS 27.2, 26 December 2026) the system had no title for a direct
-  MP4, also when the file carries one of its own. A stored item gets the video's title as `externalMetadata`, and the system has
-  that. Read from the log of `mediaremoted`; `MPNowPlayingInfoCenter.default()` stays empty for both, and the simulator's lock
-  screen showed no player for either. Not checked on a phone.
+- **Now Playing** is the same: every item gets the video's title as `externalMetadata` (`setTitle`). Without it the system had none for
+  most files and for no list of pieces. Read from the log of `mediaremoted` in the simulator, not checked on a phone.
 - **VoiceOver** says the same for both: Loading, Playing, Paused, Not available. `PlayerAccessibilityTests` compares them.
 
 ## The switches
@@ -110,19 +125,15 @@ those that need to know more than the metadata say, then packaged copies, conver
 
 ## Not connected yet
 
-As of 26 December 2026, on the branch where the parts are joined:
+As of 26 December 2026:
 
-- `FilmSessions.suspend()` and `resume()` are not called, so the app does nothing for films when it leaves the screen, and
-  `reconnect` and a media services reset treat a stored slot like a direct one.
-- `FilmSessions.setBudget` and `memoryIsTight` are not called, and two slots on one film count its pieces twice.
-- A stored video is primed through a player, not without one. A starved item is opened anew rather than renewed.
-- No method starts beside a slow one, `MediaProbe` is never called (so only the metadata say what a file is, and the causes that
-  need more never apply), and list rows do not prepare stored films.
-- `FilmSessions` opens no film for `packagedConvert`.
-- Double speed does not make a film load further ahead.
+- `FilmSessions` opens no film for `packagedConvert`. It also has to reserve `PackagedFilm.converterBytes` in the `MemoryLedger`.
+- `PackagedFilm` gives no first picture, so packaged films are primed through a player.
+- `transport` is not built.
+- Nothing of this has run on a phone.
 
 ## Tests
 
 `StoredQueueTests`, `FilmSessionTests`, `FilmSessionsTests`, `MethodRoutingTests`, `MethodRouterTests`, `PlaybackSwitchesTests`,
-`StoredTrimTests`, and for the parts below them `IndexedSessionTests`, `StoredFilmTests`, `MediaServerTests`, `RangeStoreTests`
+`StoredTrimTests`, `StoredPrimingTests`, `StoredMemoryTests`, `StoredRecoveryTests`, and for the parts below them `IndexedSessionTests`, `StoredFilmTests`, `MediaServerTests`, `RangeStoreTests`
 and the packaged and damaged suites.
