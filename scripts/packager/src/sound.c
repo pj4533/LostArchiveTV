@@ -19,7 +19,41 @@
 #define MOST_SILENCE_SECONDS 20
 
 int64_t sound_heard_at(const packager_session *s, int64_t time) {
-    return s->sound.output->codec_id == AV_CODEC_ID_AAC ? time - AAC_IS_EARLY_BY : time;
+    return time - s->sound_is_early_by;
+}
+
+static const int aac_rates[] = {96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350};
+
+/// Up to 24 bits of a header, from this bit on. Zeros behind its end.
+static uint32_t bits_of(const AVCodecParameters *sound, int from, int count) {
+    uint32_t bits = 0;
+    for (int i = from; i < from + count; i++) {
+        int bit = i / 8 < sound->extradata_size ? sound->extradata[i / 8] >> (7 - i % 8) & 1 : 0;
+        bits = bits << 1 | (uint32_t)bit;
+    }
+    return bits;
+}
+
+/// HE-AAC is slow AAC with a description of the upper half of the sound. Its header may say so, in front or behind. When it
+/// does not, players find out from the packets, and count the silence of the encoder at the slow rate.
+void sound_look_at(packager_session *s, const AVPacket *packet) {
+    const AVCodecParameters *sound = s->sound.output;
+    s->sound_is_early_by = 0;
+    if (sound->codec_id != AV_CODEC_ID_AAC) return;
+    s->sound_is_early_by = AAC_IS_EARLY_BY;
+    if (s->converts_sound) return;
+    uint32_t index = 15;
+    if (sound->extradata_size >= 2) {
+        enum { LOW = 2, SBR = 5, PS = 29, EXTENSION = 0x2B7 };
+        uint32_t type = bits_of(sound, 0, 5);
+        index = bits_of(sound, 5, 4);
+        bool is_said = type == SBR || type == PS
+            || (type == LOW && index < 13 && bits_of(sound, 16, 11) == EXTENSION && bits_of(sound, 27, 5) == SBR && bits_of(sound, 32, 1));
+        if (is_said) { s->sound_is_early_by = HE_AAC_IS_EARLY_BY; return; }
+    } else if (packet && packet->size > 2 && packet->data[0] == 0xFF && (packet->data[1] & 0xF0) == 0xF0) {
+        index = packet->data[2] >> 2 & 15;
+    }
+    if (index < sizeof aac_rates / sizeof *aac_rates && aac_rates[index] * 2 == sound->sample_rate) s->sound_is_early_by *= 2;
 }
 
 static int output_rate(int rate) {

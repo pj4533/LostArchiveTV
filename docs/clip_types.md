@@ -89,6 +89,8 @@ For the playback methods that are being built. Most have no test of their own ye
 | `mpeg4-turned.mp4` | MPEG-4 with dots 4/3 as wide as high, to be turned by a quarter |
 | `flash-and-beep.wmv` | A white picture and a beep at each full second, Windows Media 8. For checking that both stay together |
 | `flash-and-beep.mkv` | The same as H.264 and AAC, which are only copied |
+| `mkv-he-aac.mkv` | The same with HE-AAC, and a header that says so |
+| `ts-he-aac.m2ts` | The same HE-AAC in a transport stream, where it looks like slow AAC until it is decoded |
 | `rm-rv10.rm` | RealMedia with RealVideo 1.0 and RealAudio 14.4 |
 | `end-only.mov` | Only the last two thirds of a QuickTime file: noise at the start, index at the end with positions of the whole file |
 | `start-overwritten.mov` | A web page over the first 325 bytes, index at the end and whole |

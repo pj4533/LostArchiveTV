@@ -156,9 +156,10 @@ extension QueueSuites {
             }
         }
 
-        /// The same for sound that is only copied. AVPlayer plays AAC earlier than its times say.
-        @Test func flashAndBeep_comeTogether_whereNothingIsConverted() async throws {
-            let clip = try await PackagedClip("flash-and-beep", type: "mkv")
+        /// The same for sound that is only copied. AVPlayer plays AAC earlier than its times say, and HE-AAC still earlier.
+        @Test(arguments: [("flash-and-beep", "mkv"), ("mkv-he-aac", "mkv"), ("ts-he-aac", "m2ts")])
+        func flashAndBeep_comeTogether_whereNothingIsConverted(name: String, type: String) async throws {
+            let clip = try await PackagedClip(name, type: type)
 
             let decoded = try await whole(clip)
 

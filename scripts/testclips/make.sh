@@ -1,7 +1,7 @@
 #!/bin/bash
 # Makes the test clips again. Every picture and sound is generated, nothing comes from a real video.
 # Needs ffmpeg with libx264, libx265, libvorbis, libvpx, libopus, libtheora, libxvid, libmp3lame and libsvtav1, python3,
-# and hdiutil (macOS) for the disc image. Usage: make.sh [folder]
+# and hdiutil and afconvert (macOS) for the disc image and HE-AAC. Usage: make.sh [folder]
 # The clips are described in docs/clip_types.md.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; out="${1:-$here/../../LostArchiveTVTests/Clips}"; mkdir -p "$out"; cd "$out"
@@ -109,6 +109,13 @@ ff -display_rotation:v 90 -i "$tmp/wide.mp4" -c copy "${index[@]}" mpeg4-turned.
 ff -f lavfi -i "color=black:size=128x96:rate=25:duration=12,drawbox=color=white:thickness=fill:enable='lt(mod(t,1),0.039)',format=yuv420p" -f lavfi -i "aevalsrc='if(lt(mod(t,1),0.04),0.8*sin(2*PI*1000*t),0)':s=22050:d=12" -c:v wmv2 -b:v 100k -g 50 -flags:v +bitexact -c:a wmav2 -b:a 32k -flags:a +bitexact flash-and-beep.wmv
 # The same, with nothing to convert
 ff -i flash-and-beep.wmv -f lavfi -i "aevalsrc='if(lt(mod(t,1),0.04),0.8*sin(2*PI*1000*t),0)':s=22050:d=12" -map 0:v -map 1:a -vf "setpts=PTS-STARTPTS" -c:v libx264 -preset veryslow -crf 30 -g 50 -flags:v +bitexact -threads 1 -c:a aac -b:a 24k -flags:a +bitexact -fflags +bitexact flash-and-beep.mkv
+# The same with HE-AAC, which FFmpeg cannot make. In Matroska the header says what it is, in a transport stream nothing does
+ff -f lavfi -i "aevalsrc='if(lt(mod(t,1),0.04),0.8*sin(2*PI*1000*t),0)|if(lt(mod(t,1),0.04),0.8*sin(2*PI*1000*t),0)':s=48000:d=12" "$tmp/beep.wav"
+afconvert -f mp4f -d aach -b 64000 "$tmp/beep.wav" "$tmp/beep.m4a"
+ff -i flash-and-beep.wmv -an -vf "setpts=PTS-STARTPTS" "${x264[@]}" -g 50 "$tmp/flash.mp4"
+he=(-i "$tmp/flash.mp4" -i "$tmp/beep.m4a" -map 0:v -map 1:a -map_metadata -1 -c copy -fflags +bitexact)
+ff "${he[@]}" mkv-he-aac.mkv
+ff "${he[@]}" -mpegts_m2ts_mode 0 -f mpegts ts-he-aac.m2ts
 # A DVD image. hdiutil writes the date into it, so this one file differs from run to run.
 mkdir -p "$tmp/dvd/VIDEO_TS"
 ff "${mux[@]}" -c:v mpeg2video -b:v 100k -g 12 -bf 2 -flags:v +bitexact -c:a mp2 -ar 48000 -b:a 32k -flags:a +bitexact -f vob "$tmp/dvd/VIDEO_TS/VTS_01_1.VOB"

@@ -83,8 +83,10 @@ packets -> decoder (FFmpeg, dav1d) -> whole pictures (bwdif) -> size, shape, tur
 - **After a jump** the decoder is a new one, because some old decoders stay at their end when they are only flushed. It gets
   the colour table again, which readers tell only once.
 - **AAC, copied or converted, is stated 2112 samples later than it belongs** (`AAC_IS_EARLY_BY`). AVPlayer takes that many
-  samples for the silence of an encoder in every fragmented film, also after a jump, whatever an edit list says. Measured with
-  AAC-LC of 22 to 48 kHz and HE-AAC: without this, sound was 44 to 96 ms early. FFmpeg's own tools do not do that, so for
+  samples for the silence of an encoder in every fragmented film, also after a jump, whatever an edit list says. For HE-AAC
+  it is more (`sound_look_at`): 2112 of the slow rate, which are 4224, when nothing says that it is HE-AAC, and 5186 when
+  the header does. Measured in AVPlayer on a Mac with AAC-LC of 22 to 48 kHz and HE-AAC (v1, v2, each way to say it) of 32
+  to 48 kHz: without this, sound was 44 to 132 ms early, with it the beeps are on the flashes, as in the plain MP4 file. FFmpeg's own tools do not do that, so for
   them the pieces seem to have late sound. AC-3 needs nothing.
 - **Sound** is laid exactly at its time after a jump. A distance that stays (more than 30 ms, four times in a row) is
   corrected, for example after the first packet of WMA.

@@ -177,6 +177,7 @@ packager_result tracks_use_sound(packager_session *s, int index) {
     s->sound_codec = stream->codecpar->codec_id;
     s->sound.in = stream->time_base;
     s->sound.out = (AVRational){1, s->sound.output->sample_rate};
+    sound_look_at(s, NULL);
     return PACKAGER_OK;
 }
 

@@ -122,6 +122,8 @@ struct converter {                  // sound.c
 /// Apple's players take the first 2112 samples of every AAC sound for the silence of an encoder, when nothing is said about
 /// it, and in fragments nothing that is said helps. So they play each packet earlier than it is stated by this.
 #define AAC_IS_EARLY_BY 2112
+/// The same for HE-AAC, when its header says that it is that: twice as much, and what the decoder needs for the upper half.
+#define HE_AAC_IS_EARLY_BY 5186
     AVCodecContext *decoder, *encoder;
     SwrContext *resampler;
     AVAudioFifo *waiting;
@@ -194,6 +196,7 @@ struct packager_session {
     int late_tries;                 // packets of such tracks that were looked at
     bool has_late_sound;
     bool lacks_sound;               // there is a sound track, and nothing was found in it
+    int64_t sound_is_early_by;      // AAC only, see AAC_IS_EARLY_BY
     AVPacket *header_sound;         // the first one, for the header of a converted film
     int busiest_picture, busiest_sound;     // the tracks with the most packets, where these were counted, else -1
     enum AVCodecID picture_codec, sound_codec;      // before they are converted
@@ -266,6 +269,8 @@ int64_t units_of(double seconds, AVRational unit);
 // sound.c
 /// The time at which the player plays what is stated for this time, in units of the sound.
 int64_t sound_heard_at(const packager_session *s, int64_t time);
+/// Finds out how much too early the player will play this sound. Packets of ADTS say it themselves, before there is a header.
+void sound_look_at(packager_session *s, const AVPacket *packet);
 packager_result sound_open(packager_session *s, const AVStream *stream);
 void sound_begin(packager_session *s, double from);
 packager_result sound_add(packager_session *s, const AVPacket *packet, int64_t time);
