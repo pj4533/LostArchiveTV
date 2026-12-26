@@ -3,6 +3,9 @@
 Every feed (Home, Search, Favorites, Similar) has one `PlaybackQueue`. It owns the videos, their players and their
 order. Nothing else creates a player for a feed, and everything on screen about loading is read from it.
 
+This is about videos that AVPlayer loads from their address, which is all of them while the other methods are switched off. What is
+different for a video that is played from the byte store is in [playback_methods.md](playback_methods.md).
+
 The rules it follows:
 
 - A swipe is never refused, in either direction, except at the end of a list.
@@ -20,6 +23,8 @@ The rules it follows:
 | `PlaybackQueue+Loading` | Lookup, player, retries, deadlines |
 | `PlaybackQueue+Verdicts`, `Proof`, `Need` | When the queue stops trying to play a video, and what that takes |
 | `PlaybackQueue+Damage` | Damage in a film that plays, and a device that decodes nothing for a while |
+| `PlaybackQueue+Films` | What a slot does differently when its video comes from the byte store |
+| `FilmSession`, `FilmSessions` | One film for everybody who shows it, see [playback_methods.md](playback_methods.md) |
 | `PlaybackQueue+PuttingBack` | Home: a video with lasting trouble goes back to the feed and comes again later |
 | `ItemInspector`, `ControlRecord` | Ask the servers whether a video is gone, and remember whether they served others |
 | `QueueSlot` | One place in the feed: its video, player, state and playing position |
@@ -45,6 +50,9 @@ A slot further away is **primed** instead: a player loads about 5 seconds of vid
 kept. The slot is `idle` again with `isPrimed` set. The next player on that asset starts at exactly the same place
 (`primedTime`) and is ready in a few tenths of a second without the server. Starting at another keyframe nearby, or with
 less than about 5 seconds, it has to wait for the server again.
+
+A film from the byte store first loads without a player, until it is open. It is ready by what the store holds, not by what the
+player says.
 
 A primed slot also keeps the picture it will start with (`picture`), or the one where the user left it. Its page shows that
 instead of the small blurred still, so nobody sees whether a page has a player.
@@ -160,6 +168,8 @@ A landing has about one frame. Whatever is not needed for it waits, because it f
   happens again with that much room.
 
 `PlaybackQueue.Configuration` holds these numbers and all deadlines.
+
+The budget and the limits above count the data of direct videos. Of a film they count the pieces that its session holds in memory.
 
 ### How much the videos may hold
 

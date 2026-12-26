@@ -92,5 +92,105 @@ struct PlayerAccessibilityTests {
             await eventually("says so") { title()?.accessibilityValue == "Paused" }
         }
     }
+
+    // MARK: - Videos from the byte store
+
+    /// Nothing new is said or shown for them. Each state is read from the direct video and from the stored one.
+    private struct Heard: Equatable {
+        /// What the title says after its name.
+        var state: String?
+        /// The buttons, and whether each can be used.
+        var buttons: [String]
+        var explanations: [String]
+    }
+
+    private enum Case: CaseIterable { case ready, paused, loading, cannotBePlayed }
+
+    @Test(arguments: [Case.ready, .paused, .loading, .cannotBePlayed])
+    private func storedVideo_readsLikeADirectOne(_ wanted: Case) async throws {
+        try await withAccessibility {
+            let direct = try await hear(wanted, method: .direct), stored = try await hear(wanted, method: .indexed)
+
+            #expect(stored == direct)
+            #expect(stored.state == [.ready: "Playing", .paused: "Paused", .loading: "Loading", .cannotBePlayed: "Not available"][wanted])
+            #expect(stored.explanations == (wanted == .cannotBePlayed ? ["This video cannot be played"] : []))
+            #expect(stored.buttons.count == 7)
+        }
+    }
+
+    /// Plays one video in a list, which keeps its place whatever happens to it, and reads the screen once it is in the wanted state.
+    private func hear(_ wanted: Case, method: PlaybackMethod) async throws -> Heard {
+        // A kind that this way cannot play, a film that gets the start of its file and no more, or one that is all there
+        let isRefused = wanted == .cannotBePlayed, isLate = wanted == .loading
+        let films = try await FilmScene(isRefused ? "carried-flac.mp4" : "ordinary.mp4", script: { _ in isLate ? .stop(Self.head) : .content })
+        let good = try await QueueTestClips.shared.clip(seconds: 30)
+        let server = try await TestVideoServer.start(serving: isRefused ? try QueueTestClips.file("hevc-hev1", type: "mp4") : good)
+        defer { server.stop() }
+        let address = try server.url(isLate ? "silent" : "ok", "film.mp4")
+        let file = ArchiveFile(name: "film.mp4", format: "h.264", size: nil, length: nil)
+        let source: PlaybackSource = method == .direct ? .direct(file: file, url: address, download: address)
+            : .stored(file: file, method: method, mirrors: [try films.web.url()], download: address)
+
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.films = films.films
+        configuration.methods = [method]
+        // A silent server must still be loading when the screen is read
+        if isLate { configuration.stallDeadline = 60; configuration.directStallDeadline = 60 }
+        let queue = PlaybackQueue(source: ListFeedSource(items: { identifiers(["odd"]) }), configuration: configuration,
+                                  connectivity: AsyncStream { $0.yield(NetworkConditions()) }) { descriptor in
+            let video = CachedVideo(identifier: "odd", collection: "test", metadata: ArchiveMetadata(files: [], metadata: nil),
+                                    mp4File: file, videoURL: address, asset: source.asset, startPosition: 0,
+                                    addedToFavoritesAt: nil, totalFiles: 1)
+            return ResolvedVideo(video: video, sources: [source])
+        }
+        let model = VideoPlayerViewModel(favoritesManager: try .isolated(), queue: queue)
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: SwipeablePlayerView(viewModel: model))
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            queue.endSession()
+        }
+        queue.start()
+
+        switch wanted {
+        case .ready, .paused:
+            await eventually("playing") { queue.current?.isReady == true && queue.isPlayingCurrent }
+            if wanted == .paused { await model.pausePlayback() }
+        case .loading:
+            // A film that waits for bytes, with its player, and a file that nothing comes of
+            await eventually("late") {
+                guard let slot = queue.current, slot.player != nil, slot.state == .buffering else { return false }
+                return method == .direct || queue.isStarved(slot)
+            }
+        case .cannotBePlayed:
+            await eventually("set aside") { queue.current?.isSetAside == true }
+        }
+        @MainActor func read() -> Heard {
+            let all = elements(in: window)
+            let buttons = ["Settings", "Add to Favorites", "Save to Preset", "Play from Beginning", "Similar Videos",
+                           "Trim and Save Clip", "Open on Archive.org"]
+            return Heard(state: all.first { $0.accessibilityLabel == "odd" }?.accessibilityValue,
+                         buttons: all.compactMap { element in
+                             guard let label = element.accessibilityLabel, buttons.contains(label) else { return nil }
+                             return element.accessibilityTraits.contains(.notEnabled) ? "\(label), dimmed" : label
+                         },
+                         explanations: all.compactMap(\.accessibilityLabel).filter { $0.hasPrefix("This video") })
+        }
+        // The screen follows the queue a moment later
+        var heard = read(), since = Date()
+        await eventually("described") {
+            let now = read()
+            if now != heard { (heard, since) = (now, Date()) }
+            return heard.state != nil && Date().timeIntervalSince(since) > 1
+        }
+        if wanted == .loading { #expect(queue.current?.state == .buffering && queue.current?.attempts == 0) }
+        return heard
+    }
+
+    /// Enough of `ordinary.mp4` for its index, and too little to start.
+    private nonisolated static let head = 12_000
 }
 }
