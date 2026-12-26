@@ -59,6 +59,22 @@ struct MemoryBudgetTests {
         #expect(budget.bytes == MemoryBudget.Rules().least)
     }
 
+    /// The whole app with its videos at their most, which is a quarter over the plan. Measured in the simulator, it takes 200 to
+    /// 290 MB without them. iOS allows an app about half of the device's memory.
+    @Test(arguments: [4.0, 6, 8], [200, 250, 290] as [Int64])
+    func wholeApp_staysFarBelowWhatTheSystemAllows(gigabytes: Double, other: Int64) {
+        let limit = Int64(gigabytes * 500)
+        // It fills up step by step, as in the app
+        var held: Int64 = 0, budget = MemoryBudget(reading(gigabytes: gigabytes, footprint: other, available: limit - other))
+        for _ in 0..<20 {
+            held = budget.bytes / megabyte * 5 / 4
+            budget = MemoryBudget(reading(gigabytes: gigabytes, footprint: other + held, available: limit - other - held, held: held))
+        }
+        #expect(!budget.isAlarming)
+        #expect(other + held <= limit * 35 / 100, "\(other + held) of \(limit) MB")
+        #expect(other + held <= 700)
+    }
+
     /// The system's own limit counts where it is lower than the share of the device.
     @Test
     func aLowLimitOfTheSystem_counts() {
@@ -238,6 +254,48 @@ struct MemoryLedgerTests {
         reservation.release()
         await eventually("stocked again", within: 30) { queue.ahead.prefix(10).allSatisfy(\.isSwipeReady) }
         queue.endSession()
+    }
+
+    /// What the queue counts is all there is: whatever it has let go of is really gone, after many swipes both ways.
+    @Test
+    func manySwipes_leaveNoPlayersItemsOrFilmsBehind() async throws {
+        final class Weak { weak var object: AnyObject?; init(_ object: AnyObject) { self.object = object } }
+        let clip = try await QueueTestClips.shared.clip(seconds: 30)
+        let size = Int64(try Data(contentsOf: clip).count)
+        let server = try await TestVideoServer.start(serving: clip)
+        defer { server.stop() }
+        let queue = makeQueue(list(), try await library(server), settings(makeLedger(bytes: size * 12)))
+        queue.typicalBytes = size
+        queue.start()
+        var players: [ObjectIdentifier: Weak] = [:], items = players, assets = players
+        func note() {
+            for slot in queue.allSlots {
+                if let player = slot.player {
+                    players[ObjectIdentifier(player)] = Weak(player)
+                    if let item = player.currentItem { items[ObjectIdentifier(item)] = Weak(item) }
+                }
+                if slot.holdsData, let asset = slot.video?.asset { assets[ObjectIdentifier(asset)] = Weak(asset) }
+            }
+        }
+        for step in 0..<70 {
+            let isBack = step % 7 > 4
+            await eventually("ready", within: 15) { note(); return (isBack ? queue.previous : queue.next)?.isSwipeReady == true }
+            if isBack { queue.goBack() } else { queue.advance() }
+            note()
+        }
+        // Many more came by than can be held. An address can be used again, so this counts too few, never too many.
+        #expect(assets.count > 20 && items.count > 20)
+        await eventually("only what is counted is left", within: 10) {
+            note()
+            let alive = { (seen: [ObjectIdentifier: Weak]) in seen.values.filter { $0.object != nil }.count }
+            // Each planned video has an asset. Only the ones that hold data were noted, and those may be let go by now.
+            return alive(players) <= queue.playerCount && alive(items) <= queue.playerCount && alive(assets) <= queue.allSlots.count
+        }
+        let ends = (players.count, items.count, assets.count)
+        queue.endSession()
+        await eventually("and nothing after the end, of \(ends)", within: 10) {
+            [players, items, assets].allSatisfy { $0.values.allSatisfy { $0.object == nil } }
+        }
     }
 
     /// A paused player goes on downloading, so with little memory the next and previous videos give theirs up after a
