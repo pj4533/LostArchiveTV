@@ -27,6 +27,8 @@ final class PackagerSession: @unchecked Sendable {
         let sound: String?
         let copiesSound: Bool
         let soundTracks: Int
+        /// There is a sound track, and nothing was found in it. The film plays without sound.
+        let lacksSound: Bool
         let width: Int
         let height: Int
         /// How places in the film are found.
@@ -146,7 +148,7 @@ final class PackagerSession: @unchecked Sendable {
         let film = packager_describe(session)
         let sound = String(cString: film.sound)
         return Description(container: String(cString: film.container), picture: String(cString: film.picture),
-                           sound: sound.isEmpty ? nil : sound, copiesSound: film.copies_sound, soundTracks: Int(film.sound_tracks),
+                           sound: sound.isEmpty ? nil : sound, copiesSound: film.copies_sound, soundTracks: Int(film.sound_tracks), lacksSound: film.lacks_sound,
                            width: Int(film.width), height: Int(film.height), places: String(cString: film.places),
                            start: film.start, firstPiece: Int(film.first_piece),
                            marks: (0...max(0, film.pieces)).map { packager_piece_start(session, $0) }, hasExactEnd: film.has_exact_end)

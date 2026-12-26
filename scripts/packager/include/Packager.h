@@ -65,6 +65,8 @@ typedef struct packager_description {
     double pictures_per_second; // 0 when unknown
     int sound_tracks;           // all of them; one is used
     bool copies_sound;
+    /// There is a sound track, and nothing was found in it wherever the film was looked at. It plays without sound.
+    bool lacks_sound;
     /// Length of the film. Becomes exact when the end is reached.
     double seconds;
     bool has_exact_end;
