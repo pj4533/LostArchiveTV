@@ -28,7 +28,8 @@ extension QueueSuites {
             var error: String?
 
             var hasPicture: Bool { error == nil && flashes.first.map { abs($0 - 1) < 0.25 } ?? false }
-            var hasSound: Bool { error == nil && level ?? -99 > -40 && tones?.first.map { abs($0 - 1) < 0.06 } ?? false }
+            /// MP3 at the low rate blurs the start of a tone by up to three of its frames of 26 ms.
+            var hasSound: Bool { error == nil && level ?? -99 > -40 && tones?.first.map { abs($0 - 1) < 0.08 } ?? false }
         }
 
         /// All clips, several at a time: one after the other they would take two minutes. Every test looks at the same run.

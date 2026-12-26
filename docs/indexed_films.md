@@ -39,5 +39,6 @@ An upload that broke off is as long as what there is of it.
 ## Listening to a player in tests
 
 `WatchedPlayer` looks at the pictures of a player and listens to its sound, which `AVPlayerItemSampleBufferOutput` gives from iOS 27
-on. Before that, nothing can be heard of a film in fragments, and the tests there check the pictures only. A tap on the whole mix heard
+on. Before that, nothing can be heard of a film in fragments, and the tests there check the pictures, and that the item has no
+error. With sound that it cannot decode (FLAC), AVPlayer reports an error on iOS 26, and plays on in silence on iOS 27. A tap on the whole mix heard
 the same on a Mac, but nothing in a simulator.
