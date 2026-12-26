@@ -73,6 +73,13 @@ For the playback methods that are being built. Most have no test of their own ye
 | `vp9-webm.webm` | WebM with VP9 and Opus |
 | `theora-ogv.ogv` | Ogg with Theora and Vorbis |
 | `wmv2.wmv` | Windows Media 8 with WMA. No cover picture: ffmpeg cannot write one into this container |
+| `avi-msmpeg4.avi` | AVI with Microsoft MPEG-4 v3 (DivX 3) and MP3 |
+| `wmv1.wmv` | Windows Media 7 with WMA 1 |
+| `mov-svq1.mov` | QuickTime with Sorenson Video 1 and mu-law sound |
+| `vp8-webm.webm` | WebM with VP8 and Vorbis |
+| `mpeg1-ps.mpg` | MPEG-1 and MP2 in a system stream |
+| `mpeg4-turned.mp4` | MPEG-4 with dots 4/3 as wide as high, to be turned by a quarter |
+| `flash-and-beep.wmv` | A white picture and a beep at each full second, Windows Media 8. For checking that both stay together |
 | `rm-rv10.rm` | RealMedia with RealVideo 1.0 and RealAudio 14.4 |
 | `end-only.mov` | Only the last two thirds of a QuickTime file: noise at the start, index at the end with positions of the whole file |
 | `start-overwritten.mov` | A web page over the first 325 bytes, index at the end and whole |

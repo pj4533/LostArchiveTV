@@ -10,6 +10,7 @@ import Testing
 struct PackagedFilmTests {
     struct Kind: CustomTestStringConvertible, Sendable {
         let name: String, type: String, picture: String, sound: String, copiesSound: Bool, places: String
+        var converts = false, rate = 10.0
         var testDescription: String { "\(name).\(type)" }
     }
 

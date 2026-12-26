@@ -22,7 +22,7 @@ It needs Xcode and the Internet, nothing else: meson and ninja go into a Python 
 | `tools/` | For the Mac: `film` packages a file and describes every piece, `fuzz` gives damaged films to the C code |
 | `requirements.txt`, `ThirdParty/sources.lock` | Build tools and source code, with checksums |
 
-After a change in `src/`, let damaged films try to break it (every line must say `opened`, with no seed before it):
+After a change in `src/`, let damaged films try to break it (every line must say `opened`, with no seed before it that says more than "slow"):
 
 ```bash
 scripts/packager/build.sh --mac && scripts/packager/tools/make.sh fuzz

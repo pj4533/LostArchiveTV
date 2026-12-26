@@ -10,7 +10,8 @@ import Packager
 import VideoToolbox
 
 /// A film in a container that iOS does not read, or with sound that it does not play there. FFmpeg reads it from
-/// `RangeStore`, and the player gets it as fragments of MP4. Pictures stay as they are.
+/// `RangeStore`, and the player gets it as fragments of MP4. Pictures that iOS plays stay as they are. All others become
+/// H.264 if the film `converts`, one film at a time: see `ConverterTurn`.
 ///
 /// Pieces are made one after the other, in the order in which they are needed. A piece that the player asks for after a jump
 /// goes before everything else. See `scripts/packager/include/Packager.h` for what a piece is.
@@ -21,6 +22,7 @@ actor PackagedFilm: StoredFilm {
     private static let keptBytes = 16_000_000
     /// So many pieces without content in a row are not a hole but a film that cannot be played like this.
     private static let mostBroken = 3
+    private static let mostWithoutEncoder = 20
 
     nonisolated let ledger = PieceLedger()
     private let file: StoreFile
@@ -28,6 +30,10 @@ actor PackagedFilm: StoredFilm {
     private let wantedStart: Double
     private let statedSeconds: Double?
     private let copiesAV1: Bool
+    private let converts: Bool
+    private let turns: ConverterTurn
+    private var converter: ConverterTurn.Film?
+    private var priority = StorePriority.current
 
     private var opening: Task<Void, Error>?
     private var session: PackagerSession?
@@ -59,12 +65,15 @@ actor PackagedFilm: StoredFilm {
     /// - Parameters:
     ///   - start: where playing is to begin. The film moves it to a keyframe near it: see `description`.
     ///   - statedSeconds: the length by the metadata, for films that do not know their own.
+    ///   - converts: whether pictures that iOS does not play are converted. Else such a film throws `notThisWay`.
     init(_ file: StoreFile, start: Double = 0, statedSeconds: Double? = nil, store: RangeStore = .shared,
-         copiesAV1: Bool = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)) {
+         copiesAV1: Bool = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1), converts: Bool = false, turns: ConverterTurn = .shared) {
         self.file = file
         self.store = store
         self.statedSeconds = statedSeconds
         self.copiesAV1 = copiesAV1
+        self.converts = converts
+        self.turns = turns
         wantedStart = start
     }
 
@@ -95,6 +104,8 @@ actor PackagedFilm: StoredFilm {
             let next = first + ledger.stretch(from: seconds).pieces
             _ = try await piece(Key(piece: next, alone: next == first), ticket: takeTicket())
         }
+        // It has what it needs to start. Until then the memory is better used for others
+        if priority != .current { await rest() }
     }
 
     func answer(for name: String) -> MediaAnswer? {
@@ -119,7 +130,17 @@ actor PackagedFilm: StoredFilm {
     // MARK: - Around the player
 
     /// Whether the film is on screen, next to it or further away. Its bytes come before those of lower films.
-    func setPriority(_ priority: StorePriority) { source?.setPriority(priority) }
+    func setPriority(_ priority: StorePriority) async {
+        self.priority = priority
+        source?.setPriority(priority)
+        if let converter { await turns.setPriority(priority, of: converter) }
+    }
+
+    /// Bytes that converting takes now, so that the queue can make room. 0 for a film that is copied, or rests.
+    var converterBytes: Int { session?.converterBytes ?? 0 }
+
+    /// Lets go of what converting needs, for a film that nobody watches for now. Pieces that are made stay.
+    func rest() async { await session?.rest() }
 
     /// Where a jump may go. AVPlayer waits for ever when it jumps to where it was already told that nothing is.
     func reachable(_ seconds: Double) -> Double {
@@ -133,6 +154,12 @@ actor PackagedFilm: StoredFilm {
         opening?.cancel()
         work?.task.cancel()
         dropMemory()
+        guard let converter else { return }
+        self.converter = nil
+        Task { [turns, session] in
+            await turns.forget(converter)
+            await session?.rest()
+        }
     }
 
     /// Pieces can be made again, mostly from bytes on disk.
@@ -146,7 +173,14 @@ actor PackagedFilm: StoredFilm {
     private func openSession() async throws {
         let size = try await store.size(of: file, priority: .current)
         let source = PackagerSource(file, size: size, store: store), session = PackagerSession(source)
-        let (description, header) = try await session.open(start: wantedStart, statedSeconds: statedSeconds, copiesAV1: copiesAV1)
+        source.setPriority(priority)
+        let description = try await session.open(start: wantedStart, statedSeconds: statedSeconds, copiesAV1: copiesAV1, converts: converts)
+        if description.convertsPicture {
+            let converter = ConverterTurn.Film { [weak session] in await session?.rest() }
+            self.converter = converter
+            await turns.setPriority(priority, of: converter)
+        }
+        let header = try await converting { try await session.header() }
         guard !isClosed else { throw CancellationError() }
         self.source = source
         self.session = session
@@ -156,7 +190,8 @@ actor PackagedFilm: StoredFilm {
         ledger.open(seconds: zip(description.marks.dropFirst(), description.marks).map { $0 - $1 })
         if description.hasExactEnd { end = description.seconds }
         Logger.network.info("""
-            Packaging \(description.container, privacy: .public): \(description.picture, privacy: .public), \
+            Packaging \(description.container, privacy: .public): \(description.picture, privacy: .public) \
+            \(description.convertsPicture ? "converted" : "copied", privacy: .public), \
             \(description.sound ?? "no sound", privacy: .public) \(description.copiesSound ? "copied" : "converted", privacy: .public), \
             \(description.pieces) pieces by \(description.places, privacy: .public)
             """)
@@ -208,10 +243,25 @@ actor PackagedFilm: StoredFilm {
         }
     }
 
+    /// Work for which a film that is converted needs its turn. Without an encoder it is tried again for a while: the system
+    /// gives one back soon after the app has come back on screen.
+    private func converting<Value: Sendable>(_ work: @escaping @Sendable () async throws -> Value) async throws -> Value {
+        guard let converter else { return try await work() }
+        for attempt in 1... {
+            do {
+                return try await turns.run(converter, work)
+            } catch PackagerError.noEncoder where attempt < Self.mostWithoutEncoder {
+                Logger.network.notice("The system gives no encoder")
+                try await Task.sleep(for: .milliseconds(500))
+            }
+        }
+        throw PackagerError.noEncoder
+    }
+
     private func make(_ key: Key, ticket: Int) async throws -> Data {
         guard let session else { throw PackagerError.broken("the film is not open") }
         ledger.ask(key.piece)
-        let task = Task { try await session.piece(key.piece, alone: key.alone) }
+        let task = Task { try await converting { try await session.piece(key.piece, alone: key.alone) } }
         work = Work(key: key, ticket: ticket, task: task)
         let result = await Self.result(of: task)
         work = nil

@@ -82,6 +82,18 @@ ff "${mux[@]}" -c:v libvpx-vp9 -deadline good -b:v 60k -g 20 -threads 1 -flags:v
 ff "${mux[@]}" -c:v libtheora -q:v 3 -g 20 -flags:v +bitexact -c:a libvorbis -ac 2 -b:a 48k -flags:a +bitexact -fflags +bitexact theora-ogv.ogv
 ff "${mux[@]}" -c:v wmv2 -b:v 100k -g 20 -flags:v +bitexact -c:a wmav2 -ar 22050 -b:a 32k -flags:a +bitexact wmv2.wmv
 ff "${mux[@]}" -c:v rv10 -b:v 100k -g 20 -flags:v +bitexact -c:a real_144 -ar 8000 -ac 1 rm-rv10.rm
+# More kinds whose pictures must be converted
+ff "${mux[@]}" -c:v msmpeg4 -q:v 15 -g 20 -flags:v +bitexact -c:a libmp3lame -ar 22050 -b:a 16k -flags:a +bitexact avi-msmpeg4.avi
+ff "${mux[@]}" -c:v wmv1 -b:v 100k -g 20 -flags:v +bitexact -c:a wmav1 -ar 22050 -b:a 32k -flags:a +bitexact wmv1.wmv
+ff "${mux[@]}" -c:v svq1 -q:v 15 -g 20 -flags:v +bitexact -c:a pcm_mulaw -ar 8000 -ac 1 "${index[@]}" mov-svq1.mov
+ff "${mux[@]}" -c:v libvpx -deadline good -b:v 60k -g 20 -threads 1 -flags:v +bitexact -c:a libvorbis -ac 2 -b:a 48k -flags:a +bitexact -fflags +bitexact vp8-webm.webm
+# MPEG-1 knows no 10 pictures per second
+ff -f lavfi -i "testsrc=size=128x96:rate=25:duration=6,format=yuv420p" -f lavfi -i "$s6" -c:v mpeg1video -b:v 150k -g 12 -bf 2 -flags:v +bitexact -c:a mp2 -ar 22050 -b:a 16k -flags:a +bitexact -f mpeg mpeg1-ps.mpg
+# Dots that are 4/3 as wide as high, in a film that is to be turned by a quarter
+ff "${mux[@]}" -c:v mpeg4 -q:v 20 -g 20 -aspect 16:9 -flags:v +bitexact "${aac[@]}" "$tmp/wide.mp4"
+ff -display_rotation:v 90 -i "$tmp/wide.mp4" -c copy "${index[@]}" mpeg4-turned.mp4
+# White for a moment and a beep at each full second, to see whether picture and sound stay together
+ff -f lavfi -i "color=black:size=128x96:rate=25:duration=12,drawbox=color=white:thickness=fill:enable='lt(mod(t,1),0.039)',format=yuv420p" -f lavfi -i "aevalsrc='if(lt(mod(t,1),0.04),0.8*sin(2*PI*1000*t),0)':s=22050:d=12" -c:v wmv2 -b:v 100k -g 50 -flags:v +bitexact -c:a wmav2 -b:a 32k -flags:a +bitexact flash-and-beep.wmv
 # A DVD image. hdiutil writes the date into it, so this one file differs from run to run.
 mkdir -p "$tmp/dvd/VIDEO_TS"
 ff "${mux[@]}" -c:v mpeg2video -b:v 100k -g 12 -bf 2 -flags:v +bitexact -c:a mp2 -ar 48000 -b:a 32k -flags:a +bitexact -f vob "$tmp/dvd/VIDEO_TS/VTS_01_1.VOB"
