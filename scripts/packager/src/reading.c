@@ -22,7 +22,7 @@ void run_begin(packager_session *s, double from) {
     queue_clear(&s->run.coded);
     struct queue early = s->run.early, coded = s->run.coded;
     s->run = (struct run){.is_open = true, .waits_for_keyframe = true, .early = early, .coded = coded, .last_decoding = NONE,
-                          .keyframe = NONE, .last_seen = {NONE, NONE}, .last_stated_sound = NONE, .real_time = NONE, .order_base = NONE, .anchor = NAN};
+                          .keyframe = NONE, .last_seen = {NONE, NONE}, .last_stated_sound = NONE, .sound_at = NONE, .real_time = NONE, .order_base = NONE, .anchor = NAN};
     s->run.from = s->sound.index >= 0 ? units_of(from, s->sound.out) : 0;
     if (s->converts_picture) painter_begin(s);
     if (s->sound_filter) av_bsf_flush(s->sound_filter);
@@ -257,9 +257,9 @@ static int64_t length_of(packager_session *s, const AVPacket *packet) {
 static packager_result copy_sound(packager_session *s, AVPacket *source, int64_t time) {
     struct run *run = &s->run;
     int64_t length = length_of(s, source);
-    // Containers round times to milliseconds. Packets that follow each other are laid end to end.
-    if (run->has_sound && llabs(time - run->next_sound) < FFMIN(length / 2, s->sound.out.den / 50)) time = run->next_sound;
-    if (run->has_sound && time < run->next_sound) return PACKAGER_OK;      // sound that is there twice
+    // Sound that is there twice. Smaller differences are seen to when the piece is filled, where it is known what comes next.
+    if (run->has_sound && time < run->next_sound - s->sound.out.den / 5) return PACKAGER_OK;
+    if (s->sound_phase == NONE) s->sound_phase = time - s->sound_is_early_by;
     run->has_sound = true;
     run->next_sound = time + length;
     // The one that began a moment earlier belongs to the piece before

@@ -35,8 +35,10 @@ extension MP4Suites {
 
         /// When the first sample of a track is shown, as the fragment says it. Apple's reader begins every track at 0.
         static func start(of track: MP4Track, in fragment: Data) throws -> Double {
-            let id = MP4Build.box("tfhd", MP4Build.number(0x20000, 4), MP4Build.number(track.id, 4))
-            let place = try #require(fragment.range(of: id)).upperBound, bytes = MP4Bytes(fragment.subdata(in: place..<fragment.count))
+            // A row for each sample, or one duration and one size for all
+            let ids = [(16, 0x20000), (24, 0x20018)].map { MP4Build.number($0, 4) + Data("tfhd".utf8) + MP4Build.number($1, 4) + MP4Build.number(track.id, 4) }
+            let place = try #require(fragment.range(of: ids[0])?.upperBound ?? fragment.range(of: ids[1]).map { $0.upperBound + 8 })
+            let bytes = MP4Bytes(fragment.subdata(in: place..<fragment.count))
             // tfdt: header, version, time. trun: header, flags, count, place, then the first row
             let time = try bytes.i64(12), offset = track.kind == .picture ? try bytes.i32(20 + 20 + 12) : 0
             return Double(time + Int64(offset)) / Double(track.timescale)

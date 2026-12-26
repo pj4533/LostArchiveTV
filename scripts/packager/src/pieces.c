@@ -297,7 +297,10 @@ static packager_result write_piece(packager_session *s, int piece, double shown_
         struct queue *queue = i < pictures ? &s->pictures : &s->sounds;
         AVPacket *packet = queue_take(queue);
         const struct entry *next = queue_at(queue, 0);
-        int64_t length = next ? next->packet->dts - packet->dts : packet->duration > 0 ? packet->duration : frame;
+        // The next sound may still be moved when its piece is filled. A length that does not say so makes AVPlayer cut the sound,
+        // and what follows comes early
+        bool goes_by_next = next && (i < pictures || packet->duration <= 0);
+        int64_t length = goes_by_next ? next->packet->dts - packet->dts : packet->duration > 0 ? packet->duration : frame;
         // The last one may have been moved to the beginning of the piece
         if (i < pictures && !next && s->run.has_ended) length = FFMAX(frame / 2, units_of(fmax(shown_to, only_sound_to), s->picture.out) - packet->pts);
         packet->duration = length > 0 ? length : 1;

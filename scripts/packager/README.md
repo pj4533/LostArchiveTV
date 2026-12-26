@@ -29,8 +29,8 @@ scripts/packager/build.sh --mac && scripts/packager/tools/make.sh fuzz
 .build/packager/tools/fuzz 1000 1 LostArchiveTVTests/Clips/*
 ```
 
-`tools/make.sh trouble` makes a second one: it lets memory run out at one moment after the other, lets the encoder hang, and
-expects that the next call works as if nothing had happened. Every film given to it must be one that is converted:
+`tools/make.sh trouble` makes a second one: it lets memory run out at one moment after the other, also on the threads
+of the encoder and the decoder, lets the encoder hang, and expects that the next call works as if nothing had happened. Every film given to it must be one that is converted:
 
 ```bash
 scripts/packager/tools/make.sh trouble && .build/packager/tools/trouble LostArchiveTVTests/Clips/wmv2.wmv

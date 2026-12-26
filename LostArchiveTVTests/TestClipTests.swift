@@ -10,7 +10,7 @@ import Testing
 struct TestClipTests {
     /// Xcode decides by the extension what to do with a file. One it does not copy would fail only where it is used.
     @Test(arguments: [
-        "av1-fragments.mp4", "avi-xvid.avi", "dvd-image.iso", "end-only.mov", "flv-h263.flv", "flv-h264.flv",
+        "av1-fragments.mp4", "avi-xvid.avi", "dvd-image.iso", "end-only.mov", "flv-h263.flv", "flv-h264.flv", "flv-vp6.flv",
         "h264-10bit.mp4", "h264-avc3.mp4", "h264-interlaced.mp4", "h264-lossless.mp4", "hevc-hev1-opus.mp4",
         "mkv-h264.mkv", "mkv-late-ac3.mkv", "mkv-late-ac3-mpeg4.mkv", "mkv-he-aac.mkv", "ts-he-aac.m2ts", "mkv-late-eac3.mkv", "mov-cinepak.mov", "mov-h264.mov", "mov-mjpeg-ulaw.mov", "mov-tiff.mov", "mp3-in-mp4.mp4",
         "mpeg2-ps.mpg", "mpeg4-asp.mp4", "no-index.mp4", "prores.mov", "rm-rv10.rm", "slow-pictures.mp4",

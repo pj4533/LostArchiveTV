@@ -55,6 +55,7 @@ static packager_result use_noted(packager_session *s) {
     s->has_late_sound = true;
     s->sound_tracks = FFMAX(1, s->sound_tracks);
     s->sound.origin = av_rescale_q(s->picture.origin, s->picture.out, s->sound.out);
+    tracks_note_phase(s);
     for (int i = 0; i < (int)s->reader->nb_streams; i++)
         if (i != s->picture.index && i != index) s->reader->streams[i]->discard = AVDISCARD_ALL;
     return PACKAGER_OK;

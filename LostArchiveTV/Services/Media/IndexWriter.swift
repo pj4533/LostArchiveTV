@@ -19,7 +19,7 @@ struct IndexWriter {
 
     private struct Track {
         let track: MP4Track
-        let samples: [MP4Sample]
+        let stretches: [MP4Stretch]
         /// What the film begins with, in the time of the track.
         let start: Int64
     }
@@ -37,11 +37,11 @@ struct IndexWriter {
         var tracks = [first]
         for sound in index.tracks where sound.kind == .sound && sound.sampleCount > 0 {
             let part = try await self.part(of: sound, from: begins)
-            if !part.samples.isEmpty { tracks.append(part) }
+            if !part.stretches.isEmpty { tracks.append(part) }
         }
 
-        let used = tracks.flatMap(\.samples)
-        guard let low = used.map(\.place).min(), let high = used.map({ $0.place + Int64($0.size) }).max() else { throw MP4Error.cut("everything") }
+        let used = tracks.flatMap(\.stretches)
+        guard let low = used.map(\.place).min(), let high = used.map(\.endPlace).max() else { throw MP4Error.cut("everything") }
         let front = MP4Build.box("ftyp", Data("isom".utf8), MP4Build.number(0x200, 4), Data("isomiso2mp41".utf8))
         // The positions do not change the length of the index, so it is written twice
         let length = try box(tracks, moving: 0).count
@@ -58,7 +58,7 @@ struct IndexWriter {
 
     /// The pictures from the first keyframe on that is there, and when the film begins, in seconds.
     private func first(_ track: MP4Track) async throws -> (Track, Double) {
-        let samples = try await self.samples(track)
+        let samples = try await reader(track).samples(0..<track.sampleCount)
         guard let first = samples.firstIndex(where: { $0.isKey && $0.size > 0 && isHere($0) }) else { throw MP4Error.cut("every keyframe") }
         let here = Array(samples[first...].prefix(while: isHere))
         try await check(here, of: track)
@@ -67,18 +67,17 @@ struct IndexWriter {
         // A film can be that short, but not what is left of a longer one
         guard seconds >= Self.fewSeconds || first == 0 else { throw MP4Error.cut("all pictures but the last \(here.count)") }
         let (delay, begin) = try shift(track)
-        return (Track(track: track, samples: here, start: start), Double(start - begin + delay) / Double(track.timescale))
+        return (Track(track: track, stretches: here.map { MP4Stretch(first: $0, count: 1) }, start: start), Double(start - begin + delay) / Double(track.timescale))
     }
 
     private func part(of track: MP4Track, from seconds: Double) async throws -> Track {
         let (delay, begin) = try shift(track), start = try Checked.whole(seconds * Double(track.timescale)) + begin - delay
         // Sound before the picture is not played: there would be nothing to see
-        let samples = try await self.samples(track).drop { $0.time + $0.duration <= start || !isHere($0) }
-        return Track(track: track, samples: Array(samples.prefix(while: isHere)), start: start)
+        return Track(track: track, stretches: MP4Stretch.rest(of: try await reader(track).stretches(), after: start, within: usable), start: start)
     }
 
-    private func samples(_ track: MP4Track) async throws -> [MP4Sample] {
-        try await index.reader(for: track, limits: MP4Limits(usesShortcuts: false)).samples(0..<track.sampleCount)
+    private func reader(_ track: MP4Track) async throws -> MP4SampleReader {
+        try await index.reader(for: track, limits: MP4Limits(usesShortcuts: false))
     }
 
     private func shift(_ track: MP4Track) throws -> (delay: Int64, start: Int64) {
@@ -122,18 +121,18 @@ struct IndexWriter {
     }
 
     private static func seconds(_ part: Track) -> Double {
-        let end = part.samples.reduce(part.start) { max($0, $1.time + $1.offset + $1.duration) }
+        let end = part.stretches.reduce(part.start) { max($0, $1.endTime) }
         return Double(end - part.start) / Double(part.track.timescale)
     }
 
     private static func box(_ part: Track, moving: Int64) throws -> Data {
         let track = part.track, isPicture = track.kind == .picture
         var head = [UInt8](track.header)
-        guard head.count >= 92, let zero = part.samples.first?.time else { throw MP4Error.damaged("tkhd is too short") }
+        guard head.count >= 92, let zero = part.stretches.first?.first.time else { throw MP4Error.damaged("tkhd is too short") }
         let isLong = head[8] == 1, length = Int(try Checked.whole(seconds(part) * 1000))
         for (index, byte) in zip(isLong ? 36..<44 : 28..<32, MP4Build.number(length, isLong ? 8 : 4)) { head[index] = byte }
 
-        let duration = part.samples.reduce(0) { $0 + $1.duration }
+        let duration = part.stretches.reduce(0) { $0 + Int64($1.count) * $1.first.duration }
         // The film begins inside the first packet of sound, or with the first picture that is shown
         let silence = Int(try Checked.whole(Double(zero - part.start) / Double(track.timescale) * 1000))
         let edits = MP4Build.box("edts", part.start < zero
@@ -152,36 +151,39 @@ struct IndexWriter {
     }
 
     private static func tables(_ part: Track, moving: Int64) -> Data {
-        let samples = part.samples, isPicture = part.track.kind == .picture
+        let stretches = part.stretches, isPicture = part.track.kind == .picture, count = stretches.reduce(0) { $0 + $1.count }
         var chunks: [(place: Int64, count: Int, description: Int)] = [], next: Int64 = -1
-        for sample in samples {
-            if let last = chunks.last, sample.place == next, last.count < mostInChunk, last.description == sample.description {
-                chunks[chunks.count - 1].count += 1
+        for stretch in stretches {
+            if let last = chunks.last, stretch.place == next, last.count + stretch.count <= mostInChunk, last.description == stretch.first.description {
+                chunks[chunks.count - 1].count += stretch.count
             } else {
-                chunks.append((sample.place, 1, sample.description))
+                chunks.append((stretch.place, stretch.count, stretch.first.description))
             }
-            next = sample.place + Int64(sample.size)
+            next = stretch.endPlace
         }
         var chunkRuns: [[Int64]] = []
         for (number, chunk) in chunks.enumerated() where chunkRuns.last.map({ $0[1] != Int64(chunk.count) || $0[2] != Int64(chunk.description) }) ?? true {
             chunkRuns.append([Int64(number + 1), Int64(chunk.count), Int64(chunk.description)])
         }
-        var tables = [part.track.descriptions, table("stts", runs(samples.map(\.duration))), table("stsc", chunkRuns),
-                      MP4Build.full("stsz", Data(count: 4), MP4Build.number(samples.count, 4), rows(samples.map { [Int64($0.size)] })),
+        let sizes: (one: Int, each: Data)
+        if case .fixed(let size) = part.track.sizes { sizes = (size, Data()) } else { sizes = (0, rows(stretches.map { [Int64($0.first.size)] })) }
+        var tables = [part.track.descriptions, table("stts", runs(stretches.map { ($0.count, $0.first.duration) })), table("stsc", chunkRuns),
+                      MP4Build.full("stsz", MP4Build.number(sizes.one, 4), MP4Build.number(count, 4), sizes.each),
                       table("co64", chunks.map { [($0.place + moving) >> 32, $0.place + moving] })]
+        // Each picture is a stretch of its own
         if isPicture {
-            if samples.contains(where: { $0.offset != 0 }) { tables.append(table("ctts", version: 1, runs(samples.map(\.offset)))) }
-            if samples.contains(where: { !$0.isKey }) {
-                tables.append(table("stss", samples.enumerated().filter(\.element.isKey).map { [Int64($0.offset + 1)] }))
+            if stretches.contains(where: { $0.first.offset != 0 }) { tables.append(table("ctts", version: 1, runs(stretches.map { (1, $0.first.offset) }))) }
+            if stretches.contains(where: { !$0.first.isKey }) {
+                tables.append(table("stss", stretches.enumerated().filter(\.element.first.isKey).map { [Int64($0.offset + 1)] }))
             }
         }
         return MP4Build.box("stbl", tables)
     }
 
-    private static func runs(_ values: [Int64]) -> [[Int64]] {
+    private static func runs(_ values: [(count: Int, value: Int64)]) -> [[Int64]] {
         var runs: [[Int64]] = []
-        for value in values {
-            if runs.last?[1] == value { runs[runs.count - 1][0] += 1 } else { runs.append([1, value]) }
+        for (count, value) in values {
+            if runs.last?[1] == value { runs[runs.count - 1][0] += Int64(count) } else { runs.append([Int64(count), value]) }
         }
         return runs
     }

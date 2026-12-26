@@ -13,7 +13,7 @@ extension QueueSuites {
     /// Damaged films in a real AVPlayer, from their first picture to their end, through a web server, the byte store and the server in the app.
     @MainActor @Suite(.timeLimit(.minutes(3))) struct DamagedPlaybackTests {
         enum Damage: String, CaseIterable, Sendable {
-            case onlyTheEnd, onlyTheEndWithLateSound, startOverwritten, indexOverwritten, noIndex
+            case onlyTheEnd, onlyTheEndWithLateSound, onlyTheEndUncompressed, startOverwritten, indexOverwritten, noIndex
 
             /// The film turns white after one second and then every two seconds, and a tone sounds at the same moment. The damage
             /// takes away the first two seconds, or nothing, so that this stays true.
@@ -25,10 +25,15 @@ extension QueueSuites {
 
             func film() async throws -> Film {
                 let isInFront = self == .indexOverwritten
+                if self == .onlyTheEndUncompressed {
+                    // The last ten seconds of a minute
+                    let whole = try await RepeatedFilm(times: 15, hasIndexAtEnd: true, isPlain: true)
+                    return Film(data: Data(whole.data.dropFirst(whole.keyframes[25])), seconds: 10)
+                }
                 let whole = try await RepeatedFilm(times: 3, hasIndexAtEnd: !isInFront, soundAhead: self == .onlyTheEndWithLateSound ? 10 : 0)
                 let page = DamagedFilmTests.page.prefix(325)
                 switch self {
-                case .onlyTheEnd, .onlyTheEndWithLateSound: return Film(data: Data(whole.data.dropFirst(whole.keyframes[1])), seconds: 10)
+                case .onlyTheEnd, .onlyTheEndWithLateSound, .onlyTheEndUncompressed: return Film(data: Data(whole.data.dropFirst(whole.keyframes[1])), seconds: 10)
                 case .startOverwritten: return Film(data: page + whole.data.dropFirst(page.count), seconds: 10)
                 case .indexOverwritten: return Film(data: page + whole.data.dropFirst(page.count), seconds: 12)
                 case .noIndex:
@@ -82,8 +87,16 @@ extension QueueSuites {
         @Test(arguments: Damage.allCases.filter { $0 != .noIndex })
         func film_playsFromItsIndex(_ damage: Damage) async throws {
             let film = try await damage.film(), (session, web) = try await IndexedSession.serving(film.data)
-            // The silence before late sound is made of whole packets, and the player closes the gap behind them. Here a packet lasts 64 ms
-            try await play(session, film, tolerance: damage == .onlyTheEndWithLateSound ? 0.12 : 0.05)
+            try await play(session, film, tolerance: 0.05)
+            await session.end()
+            withExtendedLifetime(web) {}
+        }
+
+        /// The same as `filmWithManyHolesInItsSound_playsPackaged`.
+        @Test func filmWithManyHolesInItsSound_playsFromItsIndex() async throws {
+            let film = Damage.Film(data: try await RepeatedFilm(times: 5, hasHoles: true).data, seconds: 20)
+            let (session, web) = try await IndexedSession.serving(film.data)
+            try await play(session, film, tolerance: 0.05)
             await session.end()
             withExtendedLifetime(web) {}
         }
@@ -93,8 +106,29 @@ extension QueueSuites {
         func film_playsPackaged(_ damage: Damage) async throws {
             // The metadata state the length of the whole film
             let film = try await damage.film(), clip = try await PackagedClip("", type: "", content: film.data, statedSeconds: 12, unindexed: .init(known: film.known))
-            // In every other part of the clip the tone is 32 ms early by itself, and the tap hears in steps. Without the shift for AAC it is 132 ms
-            try await play(clip.film, film, tolerance: damage == .noIndex ? nil : 0.1)
+            try await play(clip.film, film, tolerance: damage == .noIndex ? nil : 0.05)
+            await clip.film.close()
+        }
+
+        /// Five holes in every fourth second, none of them a whole number of packets. The player closes what is left of each, until
+        /// the next jump: without silence that makes up for it, the last tone comes a second early.
+        @Test func filmWithManyHolesInItsSound_playsPackaged() async throws {
+            let film = Damage.Film(data: try await RepeatedFilm(times: 5, hasHoles: true).data, seconds: 20)
+            let clip = try await PackagedClip("", type: "", content: film.data, statedSeconds: film.seconds)
+            try await play(clip.film, film, tolerance: 0.05)
+            await clip.film.close()
+        }
+
+        /// Old Flash with VP6 and MP3, whole and with its header written over. The app converts the picture.
+        @Test(arguments: [0, 40]) func flashWithVP6_playsConverted(damage: Int) async throws {
+            let whole = try DamagedFilmTests.clip("flv-vp6.flv")
+            let film = Damage.Film(data: DamagedFilmTests.noise.prefix(damage) + whole.dropFirst(damage), seconds: 12)
+            let clip = try await PackagedClip("", type: "", content: film.data, converts: true)
+            try await clip.film.open()
+            let description = try #require(await clip.film.description)
+            #expect(description.picture == "vp6f" && description.sound == "mp3" && description.convertsPicture)
+
+            try await play(clip.film, film, tolerance: 0.05)
             await clip.film.close()
         }
 

@@ -51,6 +51,7 @@ struct queue {
 packager_result queue_add(struct queue *queue, AVPacket *packet, int64_t place);
 /// Puts it before the entry at `index`.
 packager_result queue_put(struct queue *queue, int index, AVPacket *packet, int64_t place);
+void queue_remove(struct queue *queue, int index);
 struct entry *queue_at(const struct queue *queue, int index);
 /// The place of the last one in seconds, or minus infinity.
 double queue_last(const struct queue *queue, AVRational unit);
@@ -115,6 +116,7 @@ struct run {
     int order_first, order_step;
     // Sound
     int64_t next_sound;             // where the next packet belongs when sounds follow each other
+    int64_t sound_at;               // where the next one goes in the pieces, see fill.c. NONE after a jump
     bool has_sound;
 };
 
@@ -196,6 +198,7 @@ struct packager_session {
     int late_tries;                 // packets of such tracks that were looked at
     bool has_late_sound;
     bool lacks_sound;               // there is a sound track, and nothing was found in it
+    int64_t sound_phase;            // when a first packet of the sound belongs, see fill.c. NONE until that is known
     int64_t sound_is_early_by;      // AAC only, see AAC_IS_EARLY_BY
     AVPacket *header_sound;         // the first one, for the header of a converted film
     int busiest_picture, busiest_sound;     // the tracks with the most packets, where these were counted, else -1
@@ -235,6 +238,8 @@ packager_result fail_av(packager_session *s, int error, packager_result otherwis
 // tracks.c
 packager_result tracks_open(packager_session *s);
 packager_result tracks_reopen(packager_session *s);
+/// Notes when the first packet of the sound belongs, where the container says it.
+void tracks_note_phase(packager_session *s);
 /// Takes a sound track for the film.
 packager_result tracks_use_sound(packager_session *s, int index);
 void tracks_close(packager_session *s);

@@ -84,6 +84,7 @@ For the other [playback methods](playback_methods.md), which are switched off. T
 | `avi-xvid.avi` | AVI with Xvid and MP3 |
 | `flv-h263.flv` | Flash with H.263 (Sorenson) and MP3 |
 | `flv-h264.flv` | Flash with H.264 and AAC |
+| `flv-vp6.flv` | Flash with VP6 and MP3. White after 1 s and then every 2 s, with a tone. FFmpeg has no encoder for VP6: `vp6.py` is a small one. `DamagedPlaybackTests` plays it whole and with its header written over |
 | `vp9-webm.webm` | WebM with VP9 and Opus |
 | `theora-ogv.ogv` | Ogg with Theora and Vorbis |
 | `wmv2.wmv` | Windows Media 8 with WMA. No cover picture: ffmpeg cannot write one into this container |
@@ -108,7 +109,7 @@ For the other [playback methods](playback_methods.md), which are switched off. T
 `carried-*` are 4 s of a grey picture that turns white after 1 and 3 s, with a tone at the same moments. Each has another kind of
 picture or sound. `CarriedFormatTests` plays them through `IndexedSession`, looks for the white and listens for the tone.
 `CarriedFormats` holds exactly the kinds that pass. To allow one more, add a clip to `make.sh`, its name to the test, and the kind to
-the list. `carried-long-sound`, `carried-short-sound` and `carried-short-ac3` have sound that is longer or shorter than the picture.
+the list. `carried-he-aac` and `carried-he-aac-v2` are HE-AAC that the header names. `he-aac-holes` is twice as long and lacks packets between the tones. `carried-long-sound`, `carried-short-sound` and `carried-short-ac3` have sound that is longer or shorter than the picture.
 
 The disc image holds the date it was made, so it alone differs from one run of `make.sh` to the next.
 
