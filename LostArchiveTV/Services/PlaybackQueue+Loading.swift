@@ -213,7 +213,13 @@ extension PlaybackQueue {
 
     /// Every source has failed once.
     private func endRound(_ slot: QueueSlot) {
-        if !slot.sources.isEmpty, slot.sources.allSatisfy({ isOver($0, for: slot) }) { return everyWayFailed(slot) }
+        if !slot.sources.isEmpty, slot.sources.allSatisfy({ isOver($0, for: slot) }) {
+            // A file whose last way is missing in this build has failed in the ways that were tried
+            for source in slot.sources where slot.unfit[source.file.name] == nil {
+                if let failure = slot.failures[source.id], failure.subject == .method { slot.unfit[source.file.name] = failure }
+            }
+            return everyWayFailed(slot)
+        }
         let failures = Array(slot.failures.values.filter { !$0.isAboutTheWay })
         slot.round += 1
         // Unless the servers are in trouble, something is wrong at this place. The beginning is the part of a file that is
