@@ -22,7 +22,7 @@ struct TrimDownloadTests {
         var delivered: URL?
         
         // Act
-        viewModel.start(identifier: "id", videoURL: server.url.appendingPathComponent("a.mp4")) { delivered = $0 }
+        viewModel.start(identifier: "id", source: .file(server.url.appendingPathComponent("a.mp4"))) { delivered = $0.url }
         #expect(await eventually { delivered != nil })
         
         // Assert
@@ -38,7 +38,7 @@ struct TrimDownloadTests {
         let server = try await LocalServer { _ in LocalServer.Response(status: 404) }
         let viewModel = TrimDownloadViewModel()
         
-        viewModel.start(identifier: "id", videoURL: server.url.appendingPathComponent("a.mp4")) { _ in
+        viewModel.start(identifier: "id", source: .file(server.url.appendingPathComponent("a.mp4"))) { _ in
             Issue.record("There is nothing to trim")
         }
         
@@ -55,7 +55,7 @@ struct TrimDownloadTests {
         }
         let viewModel = TrimDownloadViewModel()
         var delivered: [URL] = []
-        viewModel.start(identifier: "id", videoURL: server.url.appendingPathComponent("a.mp4")) { delivered.append($0) }
+        viewModel.start(identifier: "id", source: .file(server.url.appendingPathComponent("a.mp4"))) { delivered.append($0.url) }
         #expect(await eventually { viewModel.errorMessage != nil })
         
         // Act
@@ -79,7 +79,7 @@ struct TrimDownloadTests {
         }
         let viewModel = TrimDownloadViewModel()
         var delivered: URL?
-        viewModel.start(identifier: "id", videoURL: server.url.appendingPathComponent("a.mp4")) { delivered = $0 }
+        viewModel.start(identifier: "id", source: .file(server.url.appendingPathComponent("a.mp4"))) { delivered = $0.url }
         try await Task.sleep(for: .milliseconds(200))
         
         for task in await URLSession.shared.allTasks where task.originalRequest?.url?.host() == server.url.host()
@@ -97,7 +97,7 @@ struct TrimDownloadTests {
         let server = try await LocalServer { _ in LocalServer.Response(body: Self.video, stopAfter: 600_000) }
         let before = downloadedFiles
         let viewModel = TrimDownloadViewModel()
-        viewModel.start(identifier: "id", videoURL: server.url.appendingPathComponent("a.mp4")) { _ in
+        viewModel.start(identifier: "id", source: .file(server.url.appendingPathComponent("a.mp4"))) { _ in
             Issue.record("Cancelled, so the trim screen must not open")
         }
         #expect(await eventually { viewModel.progress > 0 })
@@ -127,7 +127,7 @@ struct TrimDownloadTests {
         }
         let before = downloadedFiles
         let viewModel = TrimDownloadViewModel()
-        viewModel.start(identifier: "id", videoURL: server.url.appendingPathComponent("a.mp4")) { _ in
+        viewModel.start(identifier: "id", source: .file(server.url.appendingPathComponent("a.mp4"))) { _ in
             Issue.record("Cancelled, so the trim screen must not open")
         }
         try await Task.sleep(for: .milliseconds(200))
@@ -149,7 +149,7 @@ struct TrimDownloadTests {
         
         for _ in 0..<20 {
             let viewModel = TrimDownloadViewModel()
-            viewModel.start(identifier: "id", videoURL: server.url.appendingPathComponent("a.mp4")) { _ in
+            viewModel.start(identifier: "id", source: .file(server.url.appendingPathComponent("a.mp4"))) { _ in
                 Issue.record("Cancelled, so the trim screen must not open")
             }
             await Task.yield()

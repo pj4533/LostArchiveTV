@@ -6,7 +6,7 @@
 import Foundation
 import OSLog
 
-/// Downloads the video that is about to be trimmed.
+/// Loads the video that is about to be trimmed into a file.
 @MainActor
 final class TrimDownloadViewModel: ObservableObject {
     @Published private(set) var progress: Float = 0
@@ -19,11 +19,11 @@ final class TrimDownloadViewModel: ObservableObject {
     /// Starts the download, unless it was started before.
     /// - Parameters:
     ///   - identifier: the item that is playing
-    ///   - videoURL: the file that is playing. Without it, the first playable file of the item is used.
+    ///   - source: what is playing. Without it, the first playable file of the item is used.
     ///   - onComplete: called with the local file. Not called after an error or `cancel()`.
-    func start(identifier: String?, videoURL: URL?, onComplete: @escaping (URL) -> Void) {
+    func start(identifier: String?, source: ClipSource?, onComplete: @escaping (ClipFile) -> Void) {
         guard begin == nil else { return }
-        begin = { [weak self] in self?.run(identifier: identifier, videoURL: videoURL, onComplete: onComplete) }
+        begin = { [weak self] in self?.run(identifier: identifier, source: source, onComplete: onComplete) }
         begin?()
     }
     
@@ -35,21 +35,25 @@ final class TrimDownloadViewModel: ObservableObject {
         begin?()
     }
     
-    private func run(identifier: String?, videoURL: URL?, onComplete: @escaping (URL) -> Void) {
+    private func run(identifier: String?, source: ClipSource?, onComplete: @escaping (ClipFile) -> Void) {
         download = Task {
             do {
                 let file = try await BackgroundTime.extend("Trim download") {
-                    try await downloadFile(identifier: identifier, videoURL: videoURL)
+                    switch source {
+                    case .film(let clip): try await writeFile(clip)
+                    case .file(let url): ClipFile(url: try await downloadFile(identifier: identifier, videoURL: url), seconds: nil)
+                    case nil: ClipFile(url: try await downloadFile(identifier: identifier, videoURL: nil), seconds: nil)
+                    }
                 }
                 if Task.isCancelled {
                     // It finished just before it was cancelled
-                    try? FileManager.default.removeItem(at: file)
+                    try? FileManager.default.removeItem(at: file.url)
                 } else {
                     onComplete(file)
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                logger.error("Video download for trimming failed: \(error.localizedDescription)")
+                logger.error("Video download for trimming failed: \(String(describing: error))")
                 errorMessage = error.localizedDescription
             }
         }
@@ -58,6 +62,22 @@ final class TrimDownloadViewModel: ObservableObject {
     /// Stops the download and deletes what was downloaded so far.
     func cancel() {
         download?.cancel()
+    }
+    
+    private func writeFile(_ clip: FilmClip) async throws -> ClipFile {
+        let release = clip.hold()
+        defer { release() }
+        do {
+            return try await ClipFile.write(clip.film, around: clip.place) { [weak self] fraction in
+                Task { @MainActor in self?.progress = Float(fraction) }
+            }
+        } catch let error where error is CocoaError || error is CancellationError || (error as NSError).domain == NSPOSIXErrorDomain {
+            throw error
+        } catch {
+            // The rest are notes about formats and servers, not for the user
+            logger.error("A part of a film could not be written: \(String(describing: error))")
+            throw DownloadError.unreadable
+        }
     }
     
     private func downloadFile(identifier: String?, videoURL: URL?) async throws -> URL {
@@ -95,13 +115,14 @@ final class TrimDownloadViewModel: ObservableObject {
     }
     
     fileprivate enum DownloadError: LocalizedError {
-        case noVideo, noPlayableFile, emptyFile, serverError(Int)
+        case noVideo, noPlayableFile, emptyFile, unreadable, serverError(Int)
         
         var errorDescription: String? {
             switch self {
             case .noVideo: return "No video selected for trimming"
             case .noPlayableFile: return "Could not find playable file"
             case .emptyFile: return "Downloaded file is empty"
+            case .unreadable: return "The video could not be loaded"
             case .serverError(let status): return "Download failed with HTTP status: \(status)"
             }
         }

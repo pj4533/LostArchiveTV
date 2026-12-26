@@ -109,6 +109,14 @@ class QueueFeedViewModel: BaseVideoViewModel {
     struct TrimStart: Equatable {
         let time: CMTime
         let duration: CMTime
+
+        /// The same moment in a file that can hold only a part of the video.
+        func inside(_ file: ClipFile) -> TrimStart {
+            guard let part = file.seconds else { return self }
+            let length = part.upperBound - part.lowerBound
+            return TrimStart(time: CMTime(seconds: min(max(0, time.seconds - part.lowerBound), length), preferredTimescale: 60_000),
+                             duration: CMTime(seconds: length, preferredTimescale: 60_000))
+        }
     }
 
     /// Pauses the current video for trimming. Nil, without a pause, when it has not loaded: then nobody knows yet
