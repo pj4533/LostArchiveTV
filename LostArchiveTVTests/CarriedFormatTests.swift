@@ -50,7 +50,7 @@ extension QueueSuites {
                 seen.picture = try SampleEntry(film.picture.track.descriptions, kind: .picture).format
                 seen.sound = try film.sound.map { try SampleEntry($0.track.descriptions, kind: .sound).format }
                 let playback = StoredFilmPlayback(session, server: MediaServer())
-                let watched = try WatchedPlayer(try await playback.asset())
+                let watched = WatchedPlayer(try await playback.asset())
                 watched.player.play()
                 let deadline = Date().addingTimeInterval(12)
                 while !watched.isDead, watched.time < 2, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }

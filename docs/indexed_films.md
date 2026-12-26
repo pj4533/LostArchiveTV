@@ -38,6 +38,6 @@ An upload that broke off is as long as what there is of it.
 
 ## Listening to a player in tests
 
-`WatchedPlayer` looks at the pictures and listens to the sound of a player. From iOS 27 on a tap on the whole mix gives the level, and
-`AVPlayerItemSampleBufferOutput` the times. Before that, nothing can be heard of a film in fragments. A player with a tap does not
-move after a pause at double speed, whatever it plays, so that is tested without one.
+`WatchedPlayer` looks at the pictures of a player and listens to its sound, which `AVPlayerItemSampleBufferOutput` gives from iOS 27
+on. Before that, nothing can be heard of a film in fragments, and the tests there check the pictures only. A tap on the whole mix heard
+the same on a Mac, but nothing in a simulator.
