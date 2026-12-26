@@ -17,8 +17,8 @@ import VideoToolbox
 ///
 /// Whoever made the film must call `close()` in the end, or a film whose bytes never come waits for ever.
 actor PackagedFilm: StoredFilm {
-    /// Kept beside the first two pieces of the film's start, for a player that asks again or goes back a little.
-    private static let keptBytes = 16_000_000
+    /// Kept beside the pieces that are never given up, see `kept`, for a player that asks again or goes back a little.
+    static let keptBytes = 16_000_000
     /// So many pieces without content in a row are not a hole but a film that cannot be played like this.
     private static let mostBroken = 3
 
@@ -28,6 +28,7 @@ actor PackagedFilm: StoredFilm {
     private let wantedStart: Double
     private let statedSeconds: Double?
     private let copiesAV1: Bool
+    private let keptBytes: Int
 
     private var opening: Task<Void, Error>?
     private var session: PackagerSession?
@@ -55,16 +56,21 @@ actor PackagedFilm: StoredFilm {
     private var tickets = 0
     private var brokenInARow = 0
     private var lastAsked = -1
+    private var priority = StorePriority.current
+    private var aheadSeconds = 8.0
+    /// Pieces that need not be made ahead, because they were made before.
+    private var made: Set<Int> = []
 
     /// - Parameters:
     ///   - start: where playing is to begin. The film moves it to a keyframe near it: see `description`.
     ///   - statedSeconds: the length by the metadata, for films that do not know their own.
     init(_ file: StoreFile, start: Double = 0, statedSeconds: Double? = nil, store: RangeStore = .shared,
-         copiesAV1: Bool = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)) {
+         copiesAV1: Bool = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1), keptBytes: Int = PackagedFilm.keptBytes) {
         self.file = file
         self.store = store
         self.statedSeconds = statedSeconds
         self.copiesAV1 = copiesAV1
+        self.keptBytes = keptBytes
         wantedStart = start
     }
 
@@ -107,7 +113,10 @@ actor PackagedFilm: StoredFilm {
         // The player also begins anew when it asks for the same piece twice
         let key = Key(piece: piece, alone: piece != lastAsked + 1)
         lastAsked = piece
-        if let data = stored(key) { return MediaAnswer(data, type: MediaAnswer.fragmentType) }
+        if let data = stored(key) {
+            makeAhead()
+            return MediaAnswer(data, type: MediaAnswer.fragmentType)
+        }
         let ticket = takeTicket(), once = OSAllocatedUnfairLock(initialState: false)
         // The length is unknown until the piece is made. AVPlayer accepts that
         return MediaAnswer(type: MediaAnswer.fragmentType, length: nil) {
@@ -119,7 +128,19 @@ actor PackagedFilm: StoredFilm {
     // MARK: - Around the player
 
     /// Whether the film is on screen, next to it or further away. Its bytes come before those of lower films.
-    func setPriority(_ priority: StorePriority) { source?.setPriority(priority) }
+    func setPriority(_ priority: StorePriority) {
+        self.priority = priority
+        source?.setPriority(priority)
+    }
+
+    /// How much is made beyond what the player has asked for. More at double speed.
+    func keep(ahead seconds: Double) {
+        aheadSeconds = seconds
+        makeAhead()
+    }
+
+    /// Bytes of the pieces in memory.
+    func madeBytes() -> Int { Set(recent.map(\.piece)).reduce(0) { $0 + bytes(of: $1) } }
 
     /// Where a jump may go. AVPlayer waits for ever when it jumps to where it was already told that nothing is.
     func reachable(_ seconds: Double) -> Double {
@@ -139,6 +160,7 @@ actor PackagedFilm: StoredFilm {
     func dropMemory() {
         pieces = [:]
         recent = []
+        made = []
     }
 
     // MARK: - Opening
@@ -148,6 +170,7 @@ actor PackagedFilm: StoredFilm {
         let source = PackagerSource(file, size: size, store: store), session = PackagerSession(source)
         let (description, header) = try await session.open(start: wantedStart, statedSeconds: statedSeconds, copiesAV1: copiesAV1)
         guard !isClosed else { throw CancellationError() }
+        source.setPriority(priority)
         self.source = source
         self.session = session
         self.header = header
@@ -196,7 +219,7 @@ actor PackagedFilm: StoredFilm {
             if let data = stored(key) { return data }
             if let work {
                 let isNear = (work.key.piece...work.key.piece + 2).contains(key.piece)
-                if work.ticket < ticket, !isNear { work.task.cancel() }
+                if work.ticket < ticket, !isNear { work.task.cancel() } else { source?.setPriority(priority) }
                 _ = await work.task.result
                 continue
             }
@@ -229,7 +252,46 @@ actor PackagedFilm: StoredFilm {
         if let found = piece.end { learnEnd(found) }
         keep(piece, as: key)
         ledger.built(key.piece)
+        makeAhead()
         return piece.data
+    }
+
+    // MARK: - Ahead of the player
+
+    /// One piece after the other, and only while nothing is made that somebody waits for. When such a piece is wanted, this
+    /// gives way, and goes on after it.
+    private func makeAhead() {
+        guard lastAsked >= 0 else { return }
+        Task { [weak self] in await self?.makeNextAhead() }
+    }
+
+    private func makeNextAhead() async {
+        guard work == nil, !isClosed, let (key, isBeginning) = nextAhead() else { return }
+        // Nobody is known to go back to the beginning. Other films come first
+        if isBeginning { source?.setPriority(.stock) }
+        // On success this comes back here. After a failure the player has to ask
+        _ = try? await make(key, ticket: 0)
+        if isBeginning { source?.setPriority(priority) }
+    }
+
+    /// What follows the piece that the player asked for last, then the beginning of the film: from the middle of it, the way there
+    /// is a search that can take seconds.
+    private func nextAhead() -> (Key, isBeginning: Bool)? {
+        guard let description, lastAsked < description.pieces else { return nil }
+        let marks = description.marks, end = end ?? .infinity
+        let next = (lastAsked..<description.pieces).first { !made.contains($0) }
+        if let next, marks[next] <= marks[lastAsked] + aheadSeconds, marks[next] < end { return (Key(piece: next, alone: false), false) }
+        return (0..<min(2, description.pieces)).first { !made.contains($0) && marks[$0] < end }.map { (Key(piece: $0, alone: $0 == 0), true) }
+    }
+
+    /// Never given up: where the player starts, and where the film does.
+    private var kept: Set<Int> {
+        let first = description?.firstPiece ?? 0
+        return [0, 1, first, first + 1]
+    }
+
+    private func bytes(of piece: Int) -> Int {
+        max(pieces[Key(piece: piece, alone: true)]?.count ?? 0, pieces[Key(piece: piece, alone: false)]?.count ?? 0)
     }
 
     private func learnEnd(_ found: Double) {
@@ -239,7 +301,8 @@ actor PackagedFilm: StoredFilm {
     }
 
     private func keep(_ piece: PackagerSession.Piece, as key: Key) {
-        let first = description?.firstPiece ?? 0
+        made.insert(key.piece)
+        let kept = kept
         // Pieces that begin with a keyframe serve both ways. What lies behind the end is only for a player that jumps there
         let isBehind = end.map { (description?.marks[key.piece] ?? 0) >= $0 } ?? false
         let keys = piece.beginsWithKeyframe && !isBehind ? [Key(piece: key.piece, alone: true), Key(piece: key.piece, alone: false)] : [key]
@@ -247,12 +310,10 @@ actor PackagedFilm: StoredFilm {
             pieces[key] = piece.data
             recent.append(key)
         }
-        var bytes = Set(recent.map(\.piece)).reduce(0) { sum, piece in
-            sum + max(pieces[Key(piece: piece, alone: true)]?.count ?? 0, pieces[Key(piece: piece, alone: false)]?.count ?? 0)
-        }
-        while bytes > Self.keptBytes, let oldest = recent.firstIndex(where: { !(first...first + 1).contains($0.piece) && $0.piece != key.piece }) {
+        var bytes = madeBytes()
+        while bytes > keptBytes, let oldest = recent.firstIndex(where: { !kept.contains($0.piece) && $0.piece != key.piece }) {
             let gone = recent[oldest].piece
-            bytes -= max(pieces[Key(piece: gone, alone: true)]?.count ?? 0, pieces[Key(piece: gone, alone: false)]?.count ?? 0)
+            bytes -= self.bytes(of: gone)
             recent.removeAll { $0.piece == gone }
             pieces[Key(piece: gone, alone: true)] = nil
             pieces[Key(piece: gone, alone: false)] = nil

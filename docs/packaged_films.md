@@ -50,3 +50,9 @@ Measured on macOS 27.2 and in the simulator. Each of these cost a wrong picture 
 | `reader` | It does not, and FFmpeg can go to a time | |
 | `search` | Transport and program streams, Flash, Matroska without an index | Go to a byte, look at the time there, correct |
 | `share` | The times in the film cannot be trusted, for example two recordings in one file | The share of the bytes is the share of the time |
+
+## Ahead of the player
+
+Once a player has asked for a piece, the film makes what follows for 8 seconds (`keep(ahead:)`, more at double speed), and then
+its first two pieces, with the lowest priority: the way back to the beginning is a search in some containers. Those two and the
+two at the start position are never given up. A piece that the player asks for goes before all of this.
