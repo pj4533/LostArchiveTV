@@ -136,6 +136,10 @@ static packager_result add_picture(packager_session *s, AVPacket *source) {
 
     int64_t decoding = packet->dts, showing = packet->pts;
     int64_t frame = FFMAX(1, units_of(s->frame, s->picture.out));
+    if (s->has_no_times) {
+        decoding = units_of(run->untimed++ * s->frame, s->picture.in);
+        showing = NONE;
+    }
     if (decoding == NONE && showing == NONE) {
         // A field or a slice that belongs to what came before, or a film without any times
         showing = run->last_seen[0] == NONE ? 0 : run->last_seen[0] + frame;

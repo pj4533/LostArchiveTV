@@ -89,8 +89,8 @@ static packager_result guess_length(packager_session *s) {
 
 /// Without an index the times in the film must grow with its bytes, or else they are of no use.
 static packager_result measure(packager_session *s) {
-    double stated = s->options.stated_seconds, end, middle;
-    packager_result result = look_at_end(s, &end);
+    double stated = s->options.stated_seconds, end = NAN, middle;
+    packager_result result = s->has_no_times ? PACKAGER_OK : look_at_end(s, &end);
     if (result < 0) return result;
     // Two recordings in one file: the end says less than half of it. The metadata or the middle tell.
     bool is_trusted = end > 0 && stated > 0 && fabs(end - stated) < stated * 0.1 + 2;

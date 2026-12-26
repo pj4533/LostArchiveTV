@@ -32,6 +32,8 @@ struct UnindexedFilm {
     /// More are not looked at. A wrong description was noticed after 24 pictures at the latest.
     static let testedPictures = 100
     private static let testedBytes: Int64 = 4 << 20
+    private static let countedBytes: Int64 = 1 << 18
+    private static let countedParts: Int64 = 8
 
     func restored(_ media: Range<Int64>) async throws -> RestoredFile {
         let begin = media.lowerBound, promised = min(size, media.upperBound)
@@ -40,12 +42,9 @@ struct UnindexedFilm {
         let tested = try await stream.units(in: begin..<min(promised, begin + Self.testedBytes)).prefix(Self.testedPictures + 1)
         guard tested.count > 10 else { throw MP4Error.noIndex }
         let arrived = try await arrived(begin..<promised)
-        let (end, last) = try await lastUnit(begin..<arrived)
+        let end = try await lastUnit(begin..<arrived)
         guard let settings = try await settings(for: tested, end: end) else { throw MP4Error.unsupported("pictures of an unknown kind without an index") }
 
-        // How many bytes a picture takes, at both ends of the film
-        let first = Array(tested), seen = Double((first.last ?? begin) - begin) + Double((last.last ?? end) - (last.first ?? end))
-        let bytes = seen / Double(max(1, first.count + last.count - 2))
         // The place of the index is there, filled with zeros. That of a film with sound is larger: 54 whole films and the time codes in
         // damaged ones agree, but for one silent film. A mistake makes a film without sound run at 24 pictures instead of 18.
         let isSilent = media.upperBound < size && Double(media.count) / Double(size - media.upperBound) > 460
@@ -53,7 +52,7 @@ struct UnindexedFilm {
         let head = [sequence, settings.picture].reduce(Data()) { $0 + UnitStream.startCode + $1 }
         var file = RestoredFile(.noIndex, [.made(head), .units(UnitStream(content, film: begin..<end), begin..<end)], content: content)
         // Rather too long: a film that ends early just ends
-        file.seconds = Double(end - begin) / bytes / rate * 1.1
+        file.seconds = try await pictures(in: begin..<end) / rate * 1.1
         file.hasLostSound = !isSilent
         return file
     }
@@ -86,8 +85,22 @@ struct UnindexedFilm {
         let isEmpty: Bool
     }
 
-    /// Where the last whole picture ends, and the last units of the film.
-    private func lastUnit(_ film: Range<Int64>) async throws -> (Int64, [Int64]) {
+    /// How many pictures there are, from counting them in equal parts all over the film. Their sizes differ by scene, often threefold.
+    private func pictures(in film: Range<Int64>) async throws -> Double {
+        let part = Self.countedBytes, places = Int64(film.count) / part
+        guard places > Self.countedParts else { return Double(try await UnitStream(content, film: film).units(in: film).count) }
+        let counts = try await withThrowingTaskGroup(of: Int.self) { group in
+            for index in 0..<Self.countedParts {
+                let from = film.lowerBound + (2 * index + 1) * places / (2 * Self.countedParts) * part
+                group.addTask { [content] in try await UnitStream(content, film: film).units(in: from..<from + part).count }
+            }
+            return try await group.reduce(0, +)
+        }
+        return Double(counts) / Double(Self.countedParts * part) * Double(film.count)
+    }
+
+    /// Where the last whole picture ends.
+    private func lastUnit(_ film: Range<Int64>) async throws -> Int64 {
         let stream = UnitStream(content, film: film)
         for back in [1, 4, 8] as [Int64] {
             let from = max(film.lowerBound, film.upperBound - back << 20)
@@ -95,10 +108,10 @@ struct UnindexedFilm {
             let units = try await stream.units(in: first..<film.upperBound)
             guard let last = units.last else { continue }
             guard let end = UnitStream.end([UInt8](try await source.exactly(last..<last + 5)), at: last) else { continue }
-            if end >= film.upperBound { return (end == film.upperBound ? end : last, units) }
+            if end >= film.upperBound { return end == film.upperBound ? end : last }
             // The next one is cut off within its length, or it is no picture
             guard film.upperBound - end < 5 else { break }
-            return (end, units)
+            return end
         }
         throw MP4Error.unsupported("sound without an index")
     }
