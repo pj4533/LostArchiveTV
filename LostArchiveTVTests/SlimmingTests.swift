@@ -306,8 +306,10 @@ struct SlimmingTests {
             await eventually("stocked") { queue.readyAhead(1) }
             queue.advance()
         }
-        await eventually("more ahead", within: 20) { ahead() >= 8 }
-        #expect(behind() >= 4 && behind() < ahead(), "\(behind()) behind, \(ahead()) ahead")
+        // The last ones to come in push out those behind, a moment after they have loaded
+        await eventually("more ahead", within: 20) { ahead() >= 8 && behind() < ahead() }
+        #expect(behind() >= 4, "\(behind()) behind, \(ahead()) ahead")
+        await always("it stays so", for: 1) { behind() >= 4 && behind() < ahead() }
         for _ in 0..<4 { queue.goBack() }
         await eventually("more behind", within: 20) { behind() >= 7 && ahead() >= 4 && ahead() < behind() }
         queue.endSession()
