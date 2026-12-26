@@ -1,0 +1,172 @@
+//
+//  MethodRouter.swift
+//  LostArchiveTV
+//
+
+import Foundation
+
+/// Decides in which ways a video is tried, best first. Only a table: it loads nothing and remembers nothing.
+///
+/// `ways(of:...)` holds the table. Its order is the one in which a method is replaced by the next after it has failed with all data in
+/// hand. When a second method should start beside a slow first one is for the queue to decide.
+enum MethodRouter {
+    struct Settings: Equatable, Sendable {
+        var methods: Set<PlaybackMethod> = [.direct]
+        /// Discs have a switch of their own, because reading them is the newest part of the packager.
+        var offersDiscImages = false
+        /// From this size of the index on, waiting for all of it takes longer than making fragments.
+        var indexedFromIndexBytes: Int64 = 5_000_000
+        /// Bits per second from which one connection is often too slow.
+        var heavyFrom = 4_000_000.0
+        /// The picture goes to an Apple TV, which cannot reach the server inside this app.
+        var hasExternalRoute = false
+    }
+
+    enum Routing: Equatable, Sendable {
+        case play([PlaybackRoute])
+        case setAside(Need)
+        /// There is nothing in any copy. That is evidence, and whoever can prove it decides.
+        case nothing(Finding)
+    }
+
+    /// Index bytes for a second of film, at the median of the Archive.
+    static let indexRate = 850.0
+    /// Between sound and picture. Nearer, one connection reads both without standing still.
+    static let farApart: Int64 = 2_000_000
+    /// A fragment begins with a keyframe, so these are also the limits of a fragment.
+    static let longestKeyframeGap = 20.0, largestKeyframeGroup = 8_000_000.0
+
+    /// - Parameters:
+    ///   - files: the copies of one video, best first, as from `PlayableFileSelector`.
+    ///   - kinds: what is known of them, by file name. For the others the metadata has to do.
+    ///   - decodes: what a test on this device said, see `DeviceDecoders`. Nil without a test. Only asked where `needsTest` is true.
+    static func routes(for files: [ArchiveFile], kinds: [String: MediaKind], settings: Settings,
+                       decodes: (MediaKind.Picture) -> Bool? = { _ in nil }) -> Routing {
+        var found: [(rank: Int, routes: [PlaybackRoute])] = [], missing: Set<PlaybackMethod> = [], nothing: Finding?, isAllNothing = !files.isEmpty
+        for file in files {
+            let kind = kinds[file.name] ?? MediaKind(guessing: file)
+            if kind.findings.contains(.nothingInside) {
+                nothing = .nothingInside
+                continue
+            }
+            isAllNothing = false
+            let ways = ways(of: kind, file, settings, decodes: kind.picture.flatMap { $0.needsTest ? decodes($0) : true })
+            let isOffered = kind.container != .discImage || settings.offersDiscImages
+            let enabled = isOffered ? ways.filter { settings.methods.contains($0) } : []
+            if enabled.isEmpty {
+                missing.formUnion(ways)
+            } else {
+                let isSilent = losesSound(kind)
+                found.append((rank(kind, ways), enabled.map { PlaybackRoute(file: file, method: $0, isSilent: isSilent && $0 == .direct) }))
+            }
+        }
+        if let nothing, isAllNothing { return .nothing(nothing) }
+        guard !found.isEmpty else { return .setAside(.method(missing)) }
+        // Within a rank the order of the copies stays
+        return .play(found.enumerated().sorted { ($0.element.rank, $0.offset) < ($1.element.rank, $1.offset) }.flatMap(\.element.routes))
+    }
+
+    /// Whole copies that play without converting go first, then those that need it, then damaged ones.
+    private static func rank(_ kind: MediaKind, _ ways: [PlaybackMethod]) -> Int {
+        if !kind.findings.isDisjoint(with: [.brokenOff, .endOnly]) { return 2 }
+        return ways.first == .packagedConvert || kind.picture?.isAdvancedSimple == true ? 1 : 0
+    }
+
+    // MARK: - The table
+
+    /// Every method that can play such a file, whether it is enabled or not. Empty when nobody has found one yet.
+    ///
+    /// - Parameter decodes: whether the device decodes the picture. Nil when that is not known.
+    static func ways(of kind: MediaKind, _ file: ArchiveFile, _ settings: Settings, decodes: Bool?) -> [PlaybackMethod] {
+        // Nobody can play these yet: the index has to be made anew
+        guard kind.findings.isDisjoint(with: [.startOverwritten, .noIndex, .zerosAtStart, .nothingInside]) else { return [] }
+        let packaged: [PlaybackMethod] = decodes != false && kind.picture.map(isCopied) ?? true ? [.packagedCopy, .packagedConvert] : [.packagedConvert]
+        if kind.findings.contains(.endOnly) { return packaged }
+
+        switch kind.container {
+        case .mp4, .quickTime: return boxed(kind, file, settings, decodes: decodes, packaged: packaged)
+        case .transport: return canBeListed(kind) ? [.transport] + packaged : packaged
+        case .matroska: return packaged
+        case .discImage: return kind.findings.contains(.pspDisc) ? packaged : [.packagedConvert]
+        // The picture decides once it is known. Until then: these hardly ever hold one that can be copied
+        case .avi, .windowsMedia, .flash, .ogg, .mpegProgram, .realMedia: return kind.picture == nil ? [.packagedConvert] : packaged
+        case .unknown: return [.direct] + packaged
+        }
+    }
+
+    private static func boxed(_ kind: MediaKind, _ file: ArchiveFile, _ settings: Settings, decodes: Bool?,
+                              packaged: [PlaybackMethod]) -> [PlaybackMethod] {
+        let indexed: [PlaybackMethod] = canBeIndexed(kind, file) ? [.indexed] : []
+        if let picture = kind.picture {
+            if decodes == false { return [.packagedConvert] }
+            if picture.isRelabelled { return indexed + packaged }
+            // Without a test nobody expects AVPlayer to show it
+            if picture.format == "av01" { return decodes == true ? [.packagedCopy, .direct, .packagedConvert] : packaged }
+            if !playsDirectly(picture) { return packaged }
+            if picture.isProRes { return indexed + [.direct] + packaged }
+        }
+        if losesSound(kind) { return indexed + packaged + [.direct] }
+
+        let bitrate = file.averageBitrate ?? 0
+        let indexBytes = kind.index.map { Int64($0.count) } ?? Int64((file.duration ?? 0) * indexRate)
+        let isSoundApart = PlayableFileSelector.soundApartFormats.contains(file.format ?? "") || kind.soundGap ?? 0 >= farApart
+        let isLarge = indexBytes >= settings.indexedFromIndexBytes
+        if settings.hasExternalRoute { return [.direct] + indexed + packaged }
+        if isSoundApart { return indexed + packaged.prefix(1) + [.direct] + packaged.dropFirst() }
+        if isLarge, indexed.isEmpty, kind.container == .quickTime, kind.picture.map(isCopied) ?? false {
+            return [.packagedCopy, .direct, .packagedConvert]
+        }
+        return isLarge || bitrate >= settings.heavyFrom ? indexed + [.direct] + packaged : [.direct] + indexed + packaged
+    }
+
+    /// `IndexedSession` looks again and refuses what it cannot carry. This saves the attempt.
+    private static func canBeIndexed(_ kind: MediaKind, _ file: ArchiveFile) -> Bool {
+        guard kind.findings.isDisjoint(with: [.fragmented, .compressedIndex]) else { return false }
+        if let gap = kind.keyframeGap, gap >= longestKeyframeGap || gap * (file.averageBitrate ?? 0) / 8 >= largestKeyframeGroup { return false }
+        guard kind.level > .metadata else { return true }
+        guard let picture = kind.picture, kind.index != nil else { return false }
+        return CarriedFormats.pictures.contains(picture.format) && kind.sound.allSatisfy { CarriedFormats.sounds.contains($0) }
+    }
+
+    /// AVPlayer takes pieces of the file as they are, if they hold what broadcasts for it may hold.
+    private static func canBeListed(_ kind: MediaKind) -> Bool {
+        !kind.findings.contains(.timedPackets) && kind.picture?.format == "avc1" && kind.picture?.needsTest == false
+            && kind.sound.allSatisfy { ["mp4a.40.2", "ac-3"].contains($0) }
+    }
+
+    /// The packager leaves these pictures as they are. The others are converted.
+    private static func isCopied(_ picture: MediaKind.Picture) -> Bool { ["avc1", "hvc1", "av01"].contains(picture.format) }
+
+    /// Old kinds for which no iPhone has a decoder. A kind that is not on the list is tried: nobody knows about it.
+    private static let withoutDecoder: Set<String> = [
+        "cvid", "SVQ1", "SVQ3", "rle ", "rpza", "smc ", "8BPS", "tiff", "raw ", "png ", "gif ", "dvc ", "dvcp", "dvpp", "dv5n", "dv5p", "dvh5", "dvh6",
+        "IV31", "IV32", "IV41", "IV50", "h261", "h263", "s263", "mjpb", "vp08", "vp09", "WMV3", "WVC1", "vc-1", "DIVX", "XVID", "3IVX", "3IV2",
+        "mp4v.60", "mp4v.61", "mp4v.62", "mp4v.63", "mp4v.64", "mp4v.65", "mp4v.6a",
+    ]
+
+    private static func playsDirectly(_ picture: MediaKind.Picture) -> Bool {
+        !picture.isRelabelled && picture.format != "av01" && !withoutDecoder.contains(picture.format)
+    }
+
+    /// Kinds of sound that AVPlayer leaves out in MP4 files. MP3 is one, although it plays in QuickTime files.
+    private static func losesSound(_ kind: MediaKind) -> Bool {
+        let silent = ["mp4a.dd", "mp4a.a9", "mp4a.ac", "dtsc", "dtsh", "dtsl", "mp2", "samr"]
+        return kind.sound.contains { silent.contains($0) || $0 == ".mp3" && kind.container == .mp4 }
+    }
+
+    // MARK: - Time
+
+    /// Seconds until a video can start, when nothing of it is there yet. From single measurements, so only good for an order.
+    ///
+    /// - Parameter usual: what such a load takes from the Archive now, see `ServerRecord.usualSeconds`.
+    static func expectedSeconds(_ route: PlaybackRoute, kind: MediaKind?, usual: Double?) -> Double {
+        let isHeavy = (route.file.averageBitrate ?? 0) >= 8_000_000
+        switch route.method {
+        case .direct: return usual ?? 2 * ServerRecord.scale(duration: route.file.duration)
+        case .indexed: return isHeavy && kind?.picture?.format == "hvc1" ? 13 : kind?.isIndexAtEnd == true ? 4 : 3
+        case .transport: return 2.5
+        case .packagedCopy: return kind?.sound.contains("mp4a.latm") == true ? 5 : 2
+        case .packagedConvert: return [.mpegProgram, .discImage].contains(kind?.container) ? 10 : 3
+        }
+    }
+}

@@ -130,7 +130,8 @@ extension QueueSuites {
             }
             #expect(scene.film.ledger.stretch(from: 0).pieces == 1)
             #expect(!scene.isReady)
-            #expect(scene.playback.isStarved(at: scene.time))
+            await eventually("the second piece is awaited", within: 3) { scene.playback.isStarved(at: scene.time) }
+            #expect(scene.film.ledger.stretch(from: 0).pieces == 1)
             await eventually("two pieces", within: 20) { scene.film.ledger.stretch(from: 0).pieces >= 2 }
 
             // The player goes on after every piece, without waiting for a large stock and without help

@@ -79,6 +79,13 @@ For the playback methods that are being built. Most have no test of their own ye
 | `no-index.mp4` | The data of `ordinary.mp4` without its index |
 | `wrong-length.mp4` | `ordinary.mp4` with an index that states 42 s for 40 s of data |
 
+### Kinds that AVPlayer plays in fragments
+
+`carried-*` are 4 s of a grey picture that turns white after 1 and 3 s, with a tone at the same moments. Each has another kind of
+picture or sound. `CarriedFormatTests` plays them through `IndexedSession`, looks for the white and listens for the tone.
+`CarriedFormats` holds exactly the kinds that pass. To allow one more, add a clip to `make.sh`, its name to the test, and the kind to
+the list. `carried-long-sound`, `carried-short-sound` and `carried-short-ac3` have sound that is longer or shorter than the picture.
+
 The disc image holds the date it was made, so it alone differs from one run of `make.sh` to the next.
 
 ## Servers
