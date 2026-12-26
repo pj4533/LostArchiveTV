@@ -184,6 +184,8 @@ extension PlaybackQueue {
             case .proven(let proof): ended.state = .unavailable(proof)
             case .setAside(let need): ended.state = .setAside(need)
             }
+            // In a list it keeps its place, and up to 30 MB that nobody will watch would come off what the others may hold
+            ended.releaseData()
         }
         guard source.isUnordered else { return }
         if isWholeItem { unplayable[slot.identifier] = verdict }

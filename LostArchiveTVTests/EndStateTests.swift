@@ -120,6 +120,7 @@ struct EndStateTests {
         #expect(server.requestCount("ok") == requests, "loaded once, in \(requests) requests")
         let known = queue.allSlots.filter { $0.identifier == "odd" && $0.video != nil }
         #expect(!known.isEmpty && !known.contains { !$0.isSetAside })
+        #expect(known.allSatisfy { !$0.holdsData && $0.heldBytes == 0 }, "what it downloaded takes no memory from the others")
 
         // Somebody asks for it
         queue.revalidate(everything: true)
