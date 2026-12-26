@@ -94,6 +94,7 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - **RowPreparer**: Prepares the videos of list rows before one is tapped
 - **VideoPlaybackManager**: Playback controls and clock for the player on screen
 - **PreloadingIndicatorManager**: Colours the screen edge from the queue on screen
+- **MemoryBudget**, **MemoryLedger**: How much video data the queues may hold, from the memory of the device and the app. Whoever needs memory for a while reserves it there
 - **SwipeMetrics**: `EVT` log lines about swipes and loading, read by `scripts/swipetest.py`. **LandingWatch** counts the stalls after a landing
 - **FixedFeed**: Debug builds only. Plays the fixed list of `scripts/fixedfeed.py`
 
