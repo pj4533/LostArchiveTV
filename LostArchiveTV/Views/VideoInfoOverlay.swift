@@ -128,6 +128,7 @@ struct VideoInfoOverlay: View {
                 // The trim screen deletes it too, but may never have opened
                 if let file = downloadedVideoURL { try? FileManager.default.removeItem(at: file) }
                 self.downloadedVideoURL = nil
+                self.clipSource = nil
                 Task {
                     await viewModel.resumePlayback()
                 }
@@ -144,6 +145,8 @@ struct VideoInfoOverlay: View {
                             self.downloadedVideoURL = file.url
                             self.trimStart = self.trimStart?.inside(file)
                             self.trimStep = .trimming
+                            // The film has done its part, and the trim screen needs the memory
+                            self.clipSource = nil
                         } else {
                             // Failed download - dismiss everything
                             Self.logger.debug("Download failed or was cancelled, dismissing workflow")

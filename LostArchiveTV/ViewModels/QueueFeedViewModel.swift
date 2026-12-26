@@ -144,6 +144,14 @@ class QueueFeedViewModel: BaseVideoViewModel {
     /// The permanent address. The player can use one that names a server.
     override var currentVideoURL: URL? { feedQueue.current?.video?.videoURL }
 
+    /// The whole file, except for films that AVFoundation cannot read itself: of those, the part that is on screen.
+    override var currentClipSource: ClipSource? {
+        guard let slot = feedQueue.current, let source = slot.source, let session = slot.session,
+              source.needsPieces || slot.tried[source.file.name]?.contains(.direct) == true,
+              let place = currentVideoTime?.seconds, place.isFinite else { return super.currentClipSource }
+        return .film(session.clip(at: place, films: feedQueue.configuration.films))
+    }
+
     // MARK: - Favorites
 
     override var isFavorite: Bool { feedQueue.current.map(isFavorite) ?? false }
