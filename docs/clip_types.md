@@ -76,7 +76,7 @@ For the playback methods that are being built. Most have no test of their own ye
 | `rm-rv10.rm` | RealMedia with RealVideo 1.0 and RealAudio 14.4 |
 | `end-only.mov` | Only the last two thirds of a QuickTime file: noise at the start, index at the end with positions of the whole file |
 | `start-overwritten.mov` | A web page over the first 325 bytes, index at the end and whole |
-| `no-index.mp4` | The data of `ordinary.mp4` without its index |
+| `no-index.mp4` | The data of `ordinary.mp4` without its index. Refused: its kind is not known, see `docs/damaged_films.md`. `DamagedFilmTests` makes the clips that can be played |
 | `wrong-length.mp4` | `ordinary.mp4` with an index that states 42 s for 40 s of data |
 
 ### Kinds that AVPlayer plays in fragments
