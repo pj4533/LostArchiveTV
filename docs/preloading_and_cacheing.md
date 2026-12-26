@@ -234,11 +234,12 @@ A `Proof` can only be made by the functions in `Proof.swift`, from evidence:
 A client that is blocked is refused everything. After refusals for more than three items within a minute
 (`ArchiveThrottle.isBlocked`), nothing of the second kind counts.
 
-A video is set aside when every copy arrived and none showed a picture (4:4:4 colours, for example), or when an item holds only
-kinds of video that are not offered yet. It is not loaded again before the app restarts, because that would cost megabytes and end
-the same; "Try Again" on the error screen does examine it again. What it had downloaded is let go at once, also in a list, where it
-keeps its place: up to 30 MB that nobody can watch would come off what the other videos may hold. A file that the player does not recognise is first checked with the
-byte store, because a page about some trouble in its place looks the same. A video that has once shown its picture is never set aside.
+A video is set aside when every copy arrived and none showed a picture (4:4:4 colours, for example), or when an item holds
+only kinds of video that are not offered yet. It is not loaded again before the app restarts, because that would cost
+megabytes and end the same; "Try Again" on the error screen does examine it again. What it had downloaded is let go at
+once, also in a list, where it keeps its place: up to 30 MB that nobody can watch would come off what the other videos may
+hold. A file that the player does not recognise is first checked with the byte store, because a page about some trouble in
+its place looks the same. A video that has once shown its picture is never set aside.
 
 Proofs from servers are forgotten when the app returns or the network does. Those from metadata and set-aside videos stay for the
 session. Home does not offer what is in `unplayable`, not even when nothing else is left. While a video has trouble, other places in the
