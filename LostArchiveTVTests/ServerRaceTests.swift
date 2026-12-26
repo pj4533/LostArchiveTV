@@ -87,7 +87,7 @@ extension SideBySideSuites {
 @MainActor
 struct ServerRaceTests {
     /// The first part of the path stands for the group of servers.
-    private func configuration(_ change: (inout PlaybackQueue.Configuration) -> Void = { _ in }) -> PlaybackQueue.Configuration {
+    fileprivate func configuration(_ change: (inout PlaybackQueue.Configuration) -> Void = { _ in }) -> PlaybackQueue.Configuration {
         var configuration = PlaybackQueue.Configuration.quick
         configuration.servers = ServerRecord(group: { $0.pathComponents.count > 2 ? $0.pathComponents[1] : nil })
         configuration.rivalAfter = 0.4
@@ -98,8 +98,8 @@ struct ServerRaceTests {
         return configuration
     }
 
-    private func queue(_ library: Library, _ configuration: PlaybackQueue.Configuration, _ conditions: NetworkConditions = .init(),
-                       first: String = "a") -> PlaybackQueue {
+    fileprivate func queue(_ library: Library, _ configuration: PlaybackQueue.Configuration, _ conditions: NetworkConditions = .init(),
+                           first: String = "a") -> PlaybackQueue {
         makeQueue(ListFeedSource(items: { identifiers([first, "odd"] + (0..<20).map { "b\($0)" }) }), library, configuration,
                   connectivity: AsyncStream { $0.yield(conditions) })
     }
@@ -143,22 +143,6 @@ struct ServerRaceTests {
     }
 
     @Test
-    func firstSourceThatFails_leavesTheSlotToTheRival() async throws {
-        let good = try await QueueTestClips.shared.clip(seconds: 30)
-        let server = try await TestVideoServer.start(serving: good)
-        defer { server.stop() }
-        let library = Library(good: good, [
-            "odd": .mirrored([try server.url("silent"), try server.url("slow-0.6")], fallback: try server.url("permanent")),
-        ])
-        let queue = queue(library, configuration { $0.stallDeadline = 1 })
-        queue.start()
-        await eventually("ready") { queue.next?.isReady == true }
-        #expect(server.requestCount("silent") == 1 && !server.behavioursSeen.contains("permanent"))
-        #expect(await library.lookupCount("odd") == 1)
-        queue.endSession()
-    }
-
-    @Test
     func onlyAFewVideosHaveARivalAtOnce() async throws {
         let good = try await QueueTestClips.shared.clip(seconds: 30)
         let server = try await TestVideoServer.start(serving: good)
@@ -194,6 +178,31 @@ struct ServerRaceTests {
         let expected = try server.url("ok", "a.mp4")
         #expect(queue.current?.source?.directURL == expected)
         await always("the next one waits", for: 1) { queue.next?.rival == nil }
+        queue.endSession()
+    }
+}
+}
+
+extension QueueSuites {
+/// The second server has to win within half a second.
+@MainActor
+@Suite(.serialized)
+struct ServerRaceSpeedTests {
+    private let base = SideBySideSuites.ServerRaceTests()
+
+    @Test
+    func firstSourceThatFails_leavesTheSlotToTheRival() async throws {
+        let good = try await QueueTestClips.shared.clip(seconds: 30)
+        let server = try await TestVideoServer.start(serving: good)
+        defer { server.stop() }
+        let library = Library(good: good, [
+            "odd": .mirrored([try server.url("silent"), try server.url("slow-0.6")], fallback: try server.url("permanent")),
+        ])
+        let queue = base.queue(library, base.configuration { $0.stallDeadline = 1 })
+        queue.start()
+        await eventually("ready") { queue.next?.isReady == true }
+        #expect(server.requestCount("silent") == 1 && !server.behavioursSeen.contains("permanent"))
+        #expect(await library.lookupCount("odd") == 1)
         queue.endSession()
     }
 }

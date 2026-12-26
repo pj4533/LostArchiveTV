@@ -298,40 +298,6 @@ struct PlaybackQueueFaultTests {
     }
 
     @Test
-    func unplayableVideoOnScreen_isReplacedAtHome() async throws {
-        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), ["v1": .failsLate(.itemIsDark, seconds: 0.6), "v2": .never])
-        let queue = makeQueue(countingSource(), library)
-        queue.start()
-        await eventually("started") { queue.isPlayingCurrent }
-        for _ in 0..<12 where queue.current?.identifier != "v1" { queue.advance() }
-        #expect(queue.current?.identifier == "v1")
-        await eventually("another video plays") { queue.current?.identifier != "v1" && queue.isPlayingCurrent }
-        #expect(!queue.allSlots.contains { $0.identifier == "v1" })
-        queue.endSession()
-    }
-
-    /// Nothing else is ready at the moment the video on screen proves unplayable.
-    @Test
-    func unplayableVideoOnScreen_givesWayOnlyToAReadyOne_andSkipsNothing() async throws {
-        let good = try await QueueTestClips.shared.clip(seconds: 30)
-        let server = try await TestVideoServer.start(serving: good)
-        defer { server.stop() }
-        var entries: [String: Library.Entry] = ["v1": .failsLate(.itemIsDark, seconds: 0.2), "v2": .never]
-        for index in 3..<30 { entries["v\(index)"] = .plays([try server.url("slow-1", "v\(index).mp4")]) }
-        let queue = makeQueue(countingSource(), Library(good: good, entries))
-        queue.start()
-        await eventually("started") { queue.isPlayingCurrent }
-        #expect(queue.advance()?.identifier == "v1")
-        await eventually("known to be gone") { queue.current?.isUnavailable == true }
-        #expect(!queue.ahead.contains { $0.isReady })
-        #expect(queue.canAdvance, "the user can still move on")
-        await eventually("replaced") { queue.current?.identifier != "v1" }
-        #expect(queue.current?.isReady == true)
-        #expect(queue.ahead.contains { $0.identifier == "v2" }, "the slow one keeps its turn")
-        queue.endSession()
-    }
-
-    @Test
     func unplayableVideoInAList_keepsItsPlace_andNeverBlocks() async throws {
         let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), ["b": .fails(.itemIsDark)])
         let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "b", "c", "d"]) }), library)
@@ -399,10 +365,45 @@ struct PlaybackQueueFaultTests {
 }
 
 extension QueueSuites {
-/// Faults that have to be noticed at once, or must not hold up the main thread.
+/// Faults that have to be noticed at once, come at a certain moment, or must not hold up the main thread.
 @MainActor
 @Suite(.serialized)
 struct PlaybackQueueFaultSpeedTests {
+    @Test
+    func unplayableVideoOnScreen_isReplacedAtHome() async throws {
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), ["v1": .failsLate(.itemIsDark, seconds: 0.6), "v2": .never])
+        let queue = makeQueue(countingSource(), library)
+        queue.start()
+        await eventually("started") { queue.isPlayingCurrent }
+        for _ in 0..<12 where queue.current?.identifier != "v1" { queue.advance() }
+        #expect(queue.current?.identifier == "v1")
+        await eventually("another video plays") { queue.current?.identifier != "v1" && queue.isPlayingCurrent }
+        #expect(!queue.allSlots.contains { $0.identifier == "v1" })
+        queue.endSession()
+    }
+
+    /// Nothing else is ready at the moment the video on screen proves unplayable.
+    @Test
+    func unplayableVideoOnScreen_givesWayOnlyToAReadyOne_andSkipsNothing() async throws {
+        let good = try await QueueTestClips.shared.clip(seconds: 30)
+        let server = try await TestVideoServer.start(serving: good)
+        defer { server.stop() }
+        // After it has come on screen, and well before the others have loaded
+        var entries: [String: Library.Entry] = ["v1": .failsLate(.itemIsDark, seconds: 0.5), "v2": .never]
+        for index in 3..<30 { entries["v\(index)"] = .plays([try server.url("slow-1", "v\(index).mp4")]) }
+        let queue = makeQueue(countingSource(), Library(good: good, entries))
+        queue.start()
+        await eventually("started") { queue.isPlayingCurrent }
+        #expect(queue.advance()?.identifier == "v1")
+        await eventually("known to be gone") { queue.current?.isUnavailable == true }
+        #expect(!queue.ahead.contains { $0.isReady })
+        #expect(queue.canAdvance, "the user can still move on")
+        await eventually("replaced") { queue.current?.identifier != "v1" }
+        #expect(queue.current?.isReady == true)
+        #expect(queue.ahead.contains { $0.identifier == "v2" }, "the slow one keeps its turn")
+        queue.endSession()
+    }
+
     @Test(arguments: [true, false])
     func videoThatStopsArriving_isRetried(hasSound: Bool) async throws {
         let good = try await QueueTestClips.shared.clip(seconds: 30, hasSound: hasSound)

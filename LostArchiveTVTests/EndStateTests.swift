@@ -260,32 +260,6 @@ struct EndStateTests {
         queue.endSession()
     }
 
-    /// Nearly everything of a preset was taken down. New ones are asked for slowly, and still there is always a page to swipe to.
-    @Test
-    func manyGoneVideos_neverRefuseASwipe() async throws {
-        let gone = Dictionary(uniqueKeysWithValues: (1..<400).map { ("v\($0)", Library.Entry.fails(.itemIsDark)) })
-        var configuration = PlaybackQueue.Configuration.quick
-        configuration.backoff = [2]
-        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), gone)
-        let queue = makeQueue(countingSource(), library, configuration)
-        queue.start()
-        await eventually("held") {
-            queue.current?.identifier == "v0" && queue.planHold != nil && queue.ahead.count == 1 && queue.next?.state == .waiting
-        }
-        let before = await library.lookups.count
-        await always("a page ahead", for: 1) { queue.canAdvance && queue.next != nil }
-        #expect(await library.lookups.count == before, "nothing is asked for during the hold")
-        for _ in 0..<8 {
-            #expect(queue.planHold == nil || queue.ahead.count == 1)
-            #expect(queue.advance() != nil)
-            try await Task.sleep(for: .milliseconds(60))
-            #expect(queue.canAdvance)
-        }
-        // The user landed on it, so it is looked up at once
-        await eventually("asked for", within: 1) { queue.current?.state != .waiting && queue.current?.identifier != "v0" }
-        queue.endSession()
-    }
-
     /// An item can hold a video of another kind besides good ones.
     @Test
     func oneVideoOfAnItem_doesNotSpeakForTheOthers() async throws {
@@ -328,6 +302,39 @@ struct EndStateTests {
             if queue.next?.isReady == true { queue.advance() }
             return !gone.isDisjoint(with: queue.allSlots.filter { $0.isReady || $0.isPrimed }.map(\.identifier))
         }
+        queue.endSession()
+    }
+}
+}
+
+extension QueueSuites {
+/// The user swipes on without a pause.
+@MainActor
+@Suite(.serialized)
+struct EndStateSpeedTests {
+    /// Nearly everything of a preset was taken down. New ones are asked for slowly, and still there is always a page to swipe to.
+    @Test
+    func manyGoneVideos_neverRefuseASwipe() async throws {
+        let gone = Dictionary(uniqueKeysWithValues: (1..<400).map { ("v\($0)", Library.Entry.fails(.itemIsDark)) })
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.backoff = [2]
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), gone)
+        let queue = makeQueue(countingSource(), library, configuration)
+        queue.start()
+        await eventually("held") {
+            queue.current?.identifier == "v0" && queue.planHold != nil && queue.ahead.count == 1 && queue.next?.state == .waiting
+        }
+        let before = await library.lookups.count
+        await always("a page ahead", for: 1) { queue.canAdvance && queue.next != nil }
+        #expect(await library.lookups.count == before, "nothing is asked for during the hold")
+        for _ in 0..<8 {
+            #expect(queue.planHold == nil || queue.ahead.count == 1)
+            #expect(queue.advance() != nil)
+            try await Task.sleep(for: .milliseconds(60))
+            #expect(queue.canAdvance)
+        }
+        // The user landed on it, so it is looked up at once
+        await eventually("asked for", within: 1) { queue.current?.state != .waiting && queue.current?.identifier != "v0" }
         queue.endSession()
     }
 }
