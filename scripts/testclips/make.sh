@@ -93,4 +93,37 @@ python3 "$here/relayout.py" "$tmp/film.mov" start-overwritten.mov --error-page 3
 python3 "$here/relayout.py" ordinary.mp4 no-index.mp4 --index none
 # The index says 5 % more than the data holds
 python3 "$here/relayout.py" ordinary.mp4 wrong-length.mp4 --length 1.05
+# ---- What the app may hand to AVPlayer in fragments ----
+# A grey picture that turns white after 1 and after 3 s for a fifth of a second, with a tone at the same moments
+flash="color=gray:size=128x96:rate=10:duration=4,format=yuv420p,drawbox=enable='between(t,1,1.19)+between(t,3,3.19)':color=white:t=fill"
+tone() { echo "aevalsrc='(between(t,1,1.2)+between(t,3,3.2))*0.5*sin(2*PI*1000*t)':s=$1:d=4"; }
+carriedsound() { n="$1"; r="$2"; shift 2; ff -f lavfi -i "$flash" -f lavfi -i "$(tone "$r")" "${h264[@]}" "$@" -flags:a +bitexact "${index[@]}" "carried-$n"; }
+carriedpicture() { n="$1"; shift; ff -f lavfi -i "$flash" -f lavfi -i "$(tone 16000)" "$@" -flags:v +bitexact -c:a aac -b:a 16k -flags:a +bitexact "${index[@]}" "carried-$n"; }
+carriedsound aac.mp4 16000 -c:a aac -b:a 16k
+carriedsound aac-surround.mp4 48000 -c:a aac -ac 6 -b:a 48k
+carriedsound aac.mov 16000 -c:a aac -b:a 16k
+carriedsound ac3.mp4 32000 -c:a ac3 -b:a 32k
+carriedsound eac3.mp4 32000 -c:a eac3 -b:a 32k
+carriedsound mp3.mp4 44100 -c:a libmp3lame -b:a 32k
+carriedsound mp3-half.mp4 22050 -c:a libmp3lame -b:a 16k
+carriedsound mp3.mov 44100 -c:a libmp3lame -b:a 32k
+carriedsound mp2.mp4 32000 -c:a mp2 -b:a 32k
+carriedsound alac.mp4 8000 -c:a alac
+carriedsound opus.mp4 48000 -c:a libopus -b:a 16k -strict -2
+carriedsound flac.mp4 8000 -c:a flac -strict -2
+carriedsound little.mov 8000 -c:a pcm_s16le
+carriedsound big.mov 8000 -c:a pcm_s16be
+carriedsound ulaw.mov 8000 -c:a pcm_mulaw
+carriedsound alaw.mov 8000 -c:a pcm_alaw
+carriedsound ima.mov 8000 -c:a adpcm_ima_qt
+carriedsound none.mp4 8000 -an
+# The same sound twice as long as the picture, half as long, and without the edit list that says where it begins
+ff -f lavfi -i "$flash" -f lavfi -i "$(tone 16000),apad=whole_dur=16" "${h264[@]}" -c:a aac -b:a 16k -flags:a +bitexact "${index[@]}" carried-long-sound.mp4
+ff -f lavfi -i "$flash,tpad=stop_mode=clone:stop_duration=12" -f lavfi -i "$(tone 16000)" "${h264[@]}" -c:a aac -b:a 16k -flags:a +bitexact "${index[@]}" carried-short-sound.mp4
+ff -f lavfi -i "$flash,tpad=stop_mode=clone:stop_duration=12" -f lavfi -i "$(tone 32000)" "${h264[@]}" -c:a ac3 -b:a 32k -flags:a +bitexact "${index[@]}" carried-short-ac3.mp4
+ff -f lavfi -i "$flash" -f lavfi -i "$(tone 16000)" "${h264[@]}" -bf 0 -c:a aac -b:a 16k -flags:a +bitexact -use_editlist 0 "${index[@]}" carried-no-edit.mp4
+carriedpicture hevc.mp4 -c:v libx265 -x265-params log-level=error:pools=1:frame-threads=1 -crf 36 -g 20 -tag:v hvc1
+carriedpicture mpeg4.mp4 -c:v mpeg4 -q:v 10 -g 20
+carriedpicture mjpeg.mov -c:v mjpeg -q:v 10 -pix_fmt yuvj420p
+carriedpicture mjpeg.mp4 -c:v mjpeg -q:v 10 -pix_fmt yuvj420p
 ls -l -- *.* | awk '{print $5, $NF; s += $5} END {print s, "in total"}'

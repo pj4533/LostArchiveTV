@@ -7,11 +7,11 @@ import Testing
 struct RangeStoreTests {
     private static let block = Int(RangeStore.blockBytes)
 
-    /// Impatient, so that the tests are quick.
+    /// Impatient, so that the tests are quick. Not too much: while the whole suite starts, an answer can take over a second.
     private static var quick: RangeStore.Configuration {
         var configuration = RangeStore.Configuration()
-        configuration.silence = 1
-        configuration.silenceAlone = 1
+        configuration.silence = 3
+        configuration.silenceAlone = 3
         configuration.delays = [0, 0.1, 0.2, 0.4]
         return configuration
     }
@@ -125,7 +125,7 @@ struct RangeStoreTests {
         let file = Self.file([try silent.url(), try good.url()], size: content.count)
         let began = ProcessInfo.processInfo.systemUptime
         #expect(try await store.bytes(0..<Int64(content.count), of: file) == content)
-        #expect(ProcessInfo.processInfo.systemUptime - began < 8, "It waits for a second of silence, and not for the system's minute")
+        #expect(ProcessInfo.processInfo.systemUptime - began < 8, "It waits for three seconds of silence, and not for the system's minute")
         #expect(silent.requests.count == 1)
         #expect(good.requests.map(\.range) == [100_000..<content.count])
     }
