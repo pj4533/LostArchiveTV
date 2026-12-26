@@ -107,16 +107,3 @@ private final class FlashFinder: @unchecked Sendable {
         }
     }
 }
-
-extension AVPlayerItem {
-    /// Jumps exactly there.
-    /// - Returns: where it was in the moment in which the jump ended. A film that plays has moved on by the time the test hears of it,
-    ///   by more than a moment when other tests keep the main thread busy. Nil when the jump did not end.
-    func land(at seconds: Double) async -> Double? {
-        await withCheckedContinuation { continuation in
-            seek(to: CMTime(seconds: seconds, preferredTimescale: 60_000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] isDone in
-                continuation.resume(returning: isDone ? self?.currentTime().seconds : nil)
-            }
-        }
-    }
-}

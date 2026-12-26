@@ -95,8 +95,9 @@ struct PagerPhysicsTests {
     }
 }
 
-extension SideBySideSuites {
+extension QueueSuites {
 @MainActor
+@Suite(.serialized)
 struct HomeFeedTests {
     private func makeModel(_ entries: [String: Library.Entry] = [:], first: [String] = []) async throws -> VideoPlayerViewModel {
         let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), entries)

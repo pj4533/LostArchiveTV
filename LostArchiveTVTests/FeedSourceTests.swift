@@ -5,6 +5,7 @@
 
 import AVFoundation
 import Foundation
+import os
 import Testing
 @testable import LATV
 
@@ -180,23 +181,21 @@ extension QueueSuites {
 struct RandomFeedSourceTests {
     @Test
     func failingPicker_isNotAskedInAHotLoop() async throws {
-        let calls = Counter([])
+        let calls = OSAllocatedUnfairLock(initialState: 0)
         let source = RandomFeedSource(retryDelay: 0.1) { _, _, _ in
-            _ = await calls.take(1)
+            calls.withLock { $0 += 1 }
             throw PlaybackFailure.unknown("database")
         }
-        var retries = 0
         source.onChange = { [unowned source] in
-            retries += 1
             _ = source.descriptor(after: nil, context: FeedContext())
         }
         let began = ContinuousClock.now
         _ = source.descriptor(after: nil, context: FeedContext())
         try await Task.sleep(for: .milliseconds(550))
-        // Other tests can hold up the main thread for longer than that
-        await eventually("asks again") { retries >= 1 }
-        let count = Int(await calls.take(1)[0].identifier.dropFirst()) ?? 0
-        #expect(count >= 2 && count <= Int(began.duration(to: .now) / .milliseconds(100)) + 2)
+        // Other tests can hold up the main thread for longer than that, between any two steps
+        await eventually("asks again") { calls.withLock { $0 } >= 2 }
+        let count = calls.withLock { $0 }
+        #expect(count <= Int(began.duration(to: .now) / .milliseconds(100)) + 2)
         source.onChange = nil
     }
 

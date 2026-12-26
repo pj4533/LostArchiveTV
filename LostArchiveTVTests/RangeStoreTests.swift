@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import LATV
 
+extension QueueSuites {
 /// The byte store against real servers on this machine that misbehave.
 @Suite(.timeLimit(.minutes(1)))
 struct RangeStoreTests {
@@ -187,8 +188,7 @@ struct RangeStoreTests {
         let first = try await RangeServer(content) { _ in .silence }
         let second = try await RangeServer(content)
         var configuration = Self.quick
-        // The good server has to answer sooner than this, also on a busy Mac
-        configuration.silence = 3
+        configuration.silence = 1
         let store = Self.store(configuration), file = Self.file([try first.url(), try second.url()], size: content.count)
         for start in stride(from: 0, to: 2_800_000, by: 400_000) {
             _ = try await store.exactBytes(Int64(start)..<Int64(start + 700), of: file, priority: .stock)
@@ -394,6 +394,29 @@ struct RangeStoreTests {
         #expect(await store.counts(of: file).network == Int64(content.count))
     }
 
+    /// A small read has one quick attempt, which nobody else watches. Without an end it held a film up for seconds after the return.
+    @Test(arguments: [true, false]) func smallRead_endsWithTheConnection(leaves: Bool) async throws {
+        let content = RangeServer.content(3_000_000), server = try await RangeServer(content) { $0.number == 0 ? .silence : .content }
+        var configuration = Self.quick
+        configuration.silence = 20
+        let store = Self.store(configuration)
+        await store.networkChanged(NetworkConditions())
+        let file = Self.file([try server.url()], size: content.count)
+        let reader = Task { try await store.exactBytes(1_000_000..<1_000_700, of: file, priority: .current) }
+        try #require(try await Self.until { server.requests.count == 1 })
+        let began = ProcessInfo.processInfo.systemUptime
+        if leaves {
+            await store.suspend()
+            #expect(try await Self.until { server.abandoned == 1 })
+            await store.resume()
+        } else {
+            await store.networkChanged(NetworkConditions(isExpensive: true))
+        }
+        #expect(try await reader.value == content.subdata(in: 1_000_000..<1_000_700))
+        #expect(ProcessInfo.processInfo.systemUptime - began < 10)
+        #expect(await store.troubled.isEmpty, "Nothing is wrong with the server")
+    }
+
     @Test func anotherNetwork_replacesConnectionsAtOnce() async throws {
         let content = RangeServer.content(Self.block)
         var configuration = Self.quick
@@ -587,4 +610,5 @@ struct RangeStoreTests {
         let mirror = try server.url("download/film0/a.mp4")
         #expect(try await store.bytes(0..<1000, of: Self.file([mirror], item: "film0")) == content, "Asking again works as before")
     }
+}
 }

@@ -20,6 +20,8 @@ actor MediaPort {
     private var listener: NWListener?
     private var opening: Task<UInt16, Error>?
     private var connections: [UUID: MediaConnection] = [:]
+    /// Ends when the listeners that were stopped have given the port back.
+    private var stopping: Task<Void, Never>?
 
     init(find: @escaping Find) { self.find = find }
 
@@ -32,7 +34,11 @@ actor MediaPort {
     func open() async throws -> UInt16 {
         if let number, listener != nil { return number }
         let task = opening ?? Task { [number] in
-            if let number, let same = try? await listen(on: number) { return same }
+            if let number {
+                // A user who comes back at once would get another port, and all players would have to go
+                await stopping?.value
+                if let same = try? await listen(on: number) { return same }
+            }
             try Task.checkCancellation()
             return try await listen(on: nil)
         }
@@ -44,10 +50,27 @@ actor MediaPort {
     func close() {
         opening?.cancel()
         opening = nil
-        listener?.cancel()
+        listener.map(stop)
         listener = nil
         connections.values.forEach { $0.cancel() }
         connections = [:]
+    }
+
+    /// A listener keeps its port for a moment after it was told to stop.
+    private func stop(_ listener: NWListener) {
+        let (ended, end) = AsyncStream<Void>.makeStream()
+        listener.stateUpdateHandler = { if case .cancelled = $0 { end.finish() } }
+        listener.cancel()
+        stopping = Task { [stopping] in
+            await stopping?.value
+            // One that says nothing must not keep the film closed
+            let limit = Task {
+                try await Task.sleep(for: .seconds(1))
+                end.finish()
+            }
+            for await _ in ended {}
+            limit.cancel()
+        }
     }
 
     private func listen(on wanted: UInt16?) async throws -> UInt16 {
@@ -74,7 +97,7 @@ actor MediaPort {
             listener.start(queue: queue)
         }
         guard !Task.isCancelled, let found = listener.port?.rawValue, found != 0 else {
-            listener.cancel()
+            stop(listener)
             throw Task.isCancelled ? Failure.closed : Failure.noPort
         }
         listener.stateUpdateHandler = { [weak self, weak listener] state in

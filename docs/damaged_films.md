@@ -18,6 +18,7 @@ All figures are from files of the Internet Archive that were looked at in Decemb
 
 The index names positions in the whole film. The last sample ended where the index began, so what is missing is the difference. The
 lengths inside three pictures are compared with the index before anything is believed. `IndexWriter` writes a new index of what is there.
+In uncompressed sound every moment is a sample, 2.9 million in a minute, so sound is counted in stretches of equal samples (`MP4Stretch`).
 Sound before the first picture is left out, and sound
 that begins after it keeps its distance: many films store their sound a little ahead, so the first of it did not arrive. Less than two seconds of picture are refused: in four files only the sound and the last
 40 black pictures are there.

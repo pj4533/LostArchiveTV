@@ -72,6 +72,13 @@ extension MP4Suites {
             #expect(ProcessInfo.processInfo.systemUptime - began < 1)
         }
 
+        /// 30 seconds in one fragment, as between keyframes that lie far apart.
+        @Test func hugeAmountOfUncompressedSound_isRefusedAtOnce() async throws {
+            let data = try await RepeatedFilm(times: 15, isPlain: true).data
+            await #expect(throws: MP4Error.self) { try await FragmentWriterTests.film(data, limits: .init(bytes: 1e9, seconds: 30...30)) }
+            _ = try await FragmentWriterTests.film(data, limits: .init(bytes: 1e9, seconds: 20...20))
+        }
+
         @Test func yearsOfSound_areRefused() throws {
             let picture = FragmentPlan.Track(timescale: 30_000, times: try MP4Times(words: [900, 1000], sampleCount: 900), keyframes: nil)
             let sound = FragmentPlan.Track(timescale: 8000, times: try MP4Times(words: [900, 0x7FFF_FFFF], sampleCount: 900), keyframes: nil)

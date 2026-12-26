@@ -47,11 +47,12 @@ struct RowPreparerTests {
     func rowsAtTheTop_goFirst() async throws {
         let library = try await library()
         let rows = makeRows(library)
-        let names = ["a", "b", "c", "d", "e", "f"]
+        // More than are prepared at the same time
+        let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i"]
         rows.place = { names.firstIndex(of: $0) }
         identifiers(names.reversed()).forEach(rows.rowAppeared)
-        await eventually("all prepared") { rows.preparedRows.count == 6 }
-        #expect(Set(await library.lookups.prefix(3).map(\.identifier.identifier)) == ["a", "b", "c"])
+        await eventually("all prepared") { rows.preparedRows.count == 9 }
+        #expect(Set(await library.lookups.prefix(6).map(\.identifier.identifier)) == ["a", "b", "c", "d", "e", "f"])
     }
 
     @Test
@@ -261,6 +262,25 @@ struct RowPreparerTests {
         #expect(rows.preparedRows == ["a"] && rows.primedRows.isEmpty)
     }
 
+    /// Its address may be the reason, so neither the queue nor the row goes on with it.
+    @Test
+    func rowWhoseServerNeverAnswers_isLookedUpAgain() async throws {
+        let clip = try await QueueTestClips.shared.clip(seconds: 30)
+        let server = try await TestVideoServer.start(serving: clip)
+        defer { server.stop() }
+        let library = try await library(["a": .plays([try server.url("slow-20", "a.mp4")])])
+        let rows = makeRows(library)
+        rows.primerPatience.stall = 1
+        rows.rowAppeared(row("a"))
+        await eventually("tries") { rows.primingRows == ["a"] }
+        await eventually("ends", within: 5) { rows.isIdle && rows.primingRows.isEmpty }
+        #expect(rows.take(descriptor("a")) == nil)
+        rows.rowDisappeared(row("a"))
+        rows.rowAppeared(row("a"))
+        await eventually("again") { rows.primingRows == ["a"] }
+        #expect(await library.lookupCount("a") == 2)
+    }
+
     /// A slow row is what needs the head start most, so it goes on beyond its place in the queue of rows.
     @Test
     func slowRow_goesOnUntilItIsPrimed_andTheOthersDoNotWait() async throws {
@@ -324,6 +344,162 @@ struct RowPreparerTests {
         identifiers(["a", "b"]).forEach(rows.rowDisappeared)
         rows.rowAppeared(row("k"))
         await eventually("primed") { rows.primedRows.isSuperset(of: ["i", "j"]) }
+    }
+
+    // MARK: - Films from the byte store
+
+    /// Rows whose video `odd` is played from the byte store first. Its asset is a placeholder that opens nothing.
+    private func filmRows(_ films: FilmScene, start: Double = 9.3) async throws -> (RowPreparer, PlaybackQueue.Resolver) {
+        let library = try await library(), url = try films.web.url(), permanent = library.good
+        let file = ArchiveFile(name: "film.mp4", format: "h.264", size: nil, length: nil)
+        let sources = [PlaybackSource.stored(file: file, method: .indexed, mirrors: [url], download: url),
+                       .direct(file: file, url: permanent, download: url)]
+        let resolve: PlaybackQueue.Resolver = { descriptor in
+            guard descriptor.identifier.identifier == "odd" else { return try await library.resolve(descriptor) }
+            let video = CachedVideo(identifier: "odd", collection: "test", metadata: ArchiveMetadata(files: [], metadata: nil), mp4File: file,
+                                    videoURL: url, asset: sources[0].asset, startPosition: start, addedToFavoritesAt: nil, totalFiles: 1)
+            return ResolvedVideo(video: video, sources: sources)
+        }
+        let rows = RowPreparer(lookUp: resolve, films: films.films)
+        rows.delay = 0.05
+        rows.patience = 5
+        return (rows, resolve)
+    }
+
+    /// The row keeps the film, gets its first seconds and its first picture without a player, and hands all of it to the slot
+    /// that plays it.
+    @Test
+    func storedRow_isPrimed_andItsSessionGoesToTheSlot() async throws {
+        let films = try await FilmScene("ordinary.mp4")
+        let (rows, resolve) = try await filmRows(films)
+        identifiers(["odd", "a"]).forEach(rows.rowAppeared)
+        await eventually("primed") { rows.primedRows.contains("odd") && rows.preparedRows.contains("odd") }
+        #expect(films.films.count == 1 && films.films.ports == 1 && rows.primingRows.isEmpty, "no player was needed")
+        let session = try films.session("odd")
+        #expect(session.owners == 1 && !session.hasPlayer && session.stretch(from: 8).isEnough)
+
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.films = films.films
+        configuration.methods = [.direct, .indexed]
+        // Longer than the stock, or the same video would be in the queue twice
+        let names = ["odd", "a"] + (1...30).map { "v\($0)" }
+        let queue = PlaybackQueue(source: ListFeedSource(items: { identifiers(names) }), configuration: configuration,
+                                  connectivity: AsyncStream { $0.yield(NetworkConditions()) }, resolve: resolve)
+        var taken: [ResolvedVideo] = []
+        queue.prepared = { descriptor in
+            let prepared = rows.take(descriptor)
+            if let prepared, descriptor.identifier.identifier == "odd" { taken.append(prepared) }
+            return prepared
+        }
+        defer { queue.endSession() }
+        // As the list does when a video is tapped: the connection belongs to the queue now
+        rows.isSuspended = true
+        queue.start()
+
+        let odd = try #require(queue.current)
+        #expect(taken.count == 1 && taken.first?.session === session && taken.first?.primed?.picture != nil)
+        #expect(odd.identifier == "odd" && odd.session === session && session.owners == 1, "the slot has the row's place, \(session.owners) owners")
+        #expect(abs((odd.primedTime ?? -1) - 8) < 0.002 && odd.picture != nil)
+        #expect(!rows.preparedRows.contains("odd"))
+        await eventually("plays") { odd.isReady && (odd.player?.currentTime().seconds ?? 0) > 8.3 }
+        #expect(odd.startTime == odd.primedTime || !odd.isPrimed)
+        #expect(abs(odd.startTime - 8) < 0.002 && odd.attempts == 0 && odd.source?.method == .indexed && films.films.count == 1)
+        // The rows have nothing to do with it any more
+        rows.clear()
+        #expect(!session.isEnded && session.owners == 1)
+        queue.endSession()
+        #expect(session.isEnded && films.films.count == 0)
+    }
+
+    /// The player closes, and the next video was never watched. Its row becomes an owner of the film, which would load again otherwise.
+    @Test
+    func filmThatNobodyWatched_goesBackToItsRow() async throws {
+        let films = try await FilmScene("ordinary.mp4")
+        let (rows, resolve) = try await filmRows(films)
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.films = films.films
+        configuration.methods = [.direct, .indexed]
+        let names = ["a", "odd"] + (1...30).map { "v\($0)" }
+        let queue = PlaybackQueue(source: ListFeedSource(items: { identifiers(names) }), configuration: configuration,
+                                  connectivity: AsyncStream { $0.yield(NetworkConditions()) }, resolve: resolve)
+        rows.isSuspended = true
+        rows.rowAppeared(row("odd"))
+        queue.start()
+        await eventually("next is ready") { queue.current?.isReady == true && queue.next?.isReady == true }
+        let odd = try #require(queue.next), session = try #require(odd.session)
+        // As `ListFeedViewModel.close`
+        queue.park(odd)
+        rows.takeBack(queue.allSlots)
+        queue.endSession()
+        #expect(rows.primedRows == ["odd"] && session.owners == 1 && !session.isEnded)
+
+        let taken = try #require(rows.take(descriptor("odd")))
+        #expect(taken.session === session && taken.primed != nil && session.owners == 1)
+        session.release()
+        #expect(session.isEnded && films.films.count == 0)
+    }
+
+    /// No film outlives its row.
+    @Test
+    func storedRow_thatIsDropped_letsItsFilmGo() async throws {
+        let films = try await FilmScene("ordinary.mp4")
+        let (rows, _) = try await filmRows(films)
+        rows.rowAppeared(ArchiveIdentifier(identifier: "odd", collection: "test"))
+        await eventually("primed") { rows.primedRows.contains("odd") }
+        let session = try films.session("odd")
+        #expect(session.owners == 1)
+        rows.clear()
+        #expect(session.isEnded && films.films.count == 0)
+
+        // And one that is looked up again for a slot, because it no longer fits
+        rows.rowAppeared(ArchiveIdentifier(identifier: "odd", collection: "test"))
+        await eventually("primed again") { rows.primedRows.contains("odd") }
+        let second = try films.session("odd")
+        var descriptor = descriptor("odd")
+        descriptor.isRetry = true
+        let fresh = try await rows.resolve(descriptor)
+        #expect(fresh.session == nil && second.isEnded && films.films.count == 0)
+    }
+
+    /// MPEG-4 Part 2 on a phone: only a player has the decoder for the first picture, so the row gets its first seconds through
+    /// `AssetPrimer`, like a file. The film is made first, the player shows its picture, and what counts as loaded is what the
+    /// store holds. The simulator has a decoder for every clip, so the primer is used directly here.
+    @Test func primerOfAFilm_isReadyByWhatTheStoreHolds() async throws {
+        let films = try await FilmScene("carried-mpeg4.mp4"), session = try films.session()
+        session.retain()
+        defer { session.release() }
+        let url = try films.web.url(), file = ArchiveFile(name: "film.mp4", format: "h.264", size: nil, length: nil)
+        let video = Self.film(file, url)
+        let primer = AssetPrimer(video, film: (session, try await session.reopened(at: 0)))
+        var picture: Data?
+        let primed = try #require(await primer.run { picture = $0 })
+        #expect(primed.bytes == session.heldBytes && primed.bytes > 0 && primed.time < 0.5)
+        #expect(!primer.hasFailed && !primer.gaveUp && session.stretch(from: primed.time).isEnough)
+        await eventually("its picture") { picture != nil }
+    }
+
+    /// A film that waits for bytes is late, and its primer does not give up on it: all its deadlines are a second or two here.
+    @Test func primerOfAStarvedFilm_doesNotGiveUp() async throws {
+        // 40 seconds in 83 kB, from a server that sends little more each second than the film plays
+        let films = try await FilmScene("ordinary.mp4", pace: 2500), session = try films.session()
+        session.retain()
+        defer { session.release() }
+        let url = try films.web.url(), file = ArchiveFile(name: "film.mp4", format: "h.264", size: nil, length: nil)
+        let video = Self.film(file, url)
+        // The player comes before the film has anything, as it would after a renewal
+        let primer = AssetPrimer(video, patience: AssetPrimer.Patience(stall: 1, picture: 1, longest: 1.5), film: (session, try await session.asset()))
+        let building = Task { _ = try? await session.reopened(at: 0) }
+        defer { building.cancel() }
+        let began = ProcessInfo.processInfo.systemUptime
+        let primed = try #require(await primer.run())
+        #expect(ProcessInfo.processInfo.systemUptime - began > 2.5, "The source was too fast to test anything")
+        #expect(!primer.gaveUp && !primer.hasFailed && session.stretch(from: primed.time).isEnough)
+    }
+
+    private static func film(_ file: ArchiveFile, _ url: URL) -> CachedVideo {
+        CachedVideo(identifier: "odd", collection: "test", metadata: ArchiveMetadata(files: [], metadata: nil), mp4File: file, videoURL: url,
+                    asset: PlaybackSource.stored(file: file, method: .indexed, mirrors: [url], download: url).asset, startPosition: 0,
+                    addedToFavoritesAt: nil, totalFiles: 1)
     }
 }
 }

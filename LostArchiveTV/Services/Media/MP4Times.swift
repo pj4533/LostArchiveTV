@@ -49,6 +49,46 @@ struct MP4Times: Sendable {
         end = try Checked.time(time)
     }
 
+    /// How long most samples last. Nil when they last no time at all.
+    var usualDuration: Int64? {
+        var counts: [Int64: Int] = [:]
+        for (row, duration) in durations.enumerated() where duration > 0 {
+            counts[duration, default: 0] += count(of: row)
+        }
+        return counts.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key
+    }
+
+    /// How long a packet of sound really lasts, when most of them have this duration. In units as rough as a millisecond, 21.33 are
+    /// written as 21, 21 and 22.
+    func trueDuration(_ usual: Int64) -> Double {
+        let near = usual / 100 + 1
+        var time: Int64 = 0, count: Int64 = 0
+        for (row, duration) in durations.enumerated() where abs(duration - usual) <= near && usual > 1 {
+            let samples = Int64(self.count(of: row))
+            time += samples * duration
+            count += samples
+        }
+        return count > 0 ? Double(time) / Double(count) : Double(usual)
+    }
+
+    /// Samples that follow each other and last equally long.
+    struct Row: Sendable {
+        let samples: Range<Int>
+        let start: Int64
+        let duration: Int64
+    }
+
+    /// All of them that have samples of a range, as far as they do.
+    func rows(within samples: Range<Int>) -> some Sequence<Row> {
+        let rows = samples.isEmpty || firsts.isEmpty ? 0..<0 : row(of: samples.lowerBound)..<row(of: samples.upperBound - 1) + 1
+        return rows.lazy.map { row in
+            let first = max(samples.lowerBound, firsts[row]), end = min(samples.upperBound, firsts[row] + count(of: row))
+            return Row(samples: first..<max(first, end), start: time(of: first), duration: durations[row])
+        }
+    }
+
+    private func count(of row: Int) -> Int { (row + 1 < firsts.count ? firsts[row + 1] : sampleCount) - firsts[row] }
+
     private func row(of sample: Int) -> Int { max(0, firsts.countUpTo(sample) - 1) }
 
     /// When a sample is decoded. For the number after the last one, the end.
@@ -67,6 +107,12 @@ struct MP4Times: Sendable {
             while row + 1 < firsts.count, firsts[row + 1] <= sample { row += 1 }
             return (starts[row] + Int64(sample - firsts[row]) * durations[row], durations[row])
         }
+    }
+
+    /// The time and the duration of a sample, and the first one after it that does not last equally long.
+    func stretch(from sample: Int) -> (time: Int64, duration: Int64, next: Int) {
+        let row = row(of: sample)
+        return (time(of: sample), durations[row], row + 1 < firsts.count ? firsts[row + 1] : sampleCount)
     }
 
     /// The first sample that is not decoded before a time. After the last one, the number of samples.

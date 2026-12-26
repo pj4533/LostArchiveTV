@@ -11,12 +11,13 @@ import Foundation
 import Testing
 @testable import LATV
 
-extension SideBySideSuites {
+extension QueueSuites {
 @MainActor
+@Suite(.serialized)
 struct EndStateTests {
-    private func list(_ names: [String]) -> ListFeedSource { ListFeedSource(items: { identifiers(names) }) }
+    fileprivate func list(_ names: [String]) -> ListFeedSource { ListFeedSource(items: { identifiers(names) }) }
 
-    private func slot(_ name: String, in queue: PlaybackQueue) -> QueueSlot? { queue.allSlots.first { $0.identifier == name } }
+    fileprivate func slot(_ name: String, in queue: PlaybackQueue) -> QueueSlot? { queue.allSlots.first { $0.identifier == name } }
 
     /// Home with one video that is always there and one in question.
     private func pair(_ name: String) -> RandomFeedSource {
@@ -24,18 +25,6 @@ struct EndStateTests {
     }
 
     // MARK: - Pending
-
-    @Test(arguments: [PlaybackFailure.unknown("AVFoundationErrorDomain_-11800"), .server(500), .fileMissing])
-    func lookupErrors_neverMakeAVideoUnavailable(failure: PlaybackFailure) async throws {
-        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), ["odd": .fails(failure)])
-        let queue = makeQueue(list(["a", "odd", "b", "c"]), library)
-        queue.start()
-        await eventually("asked often", within: 25) { (slot("odd", in: queue)?.attempts ?? 0) >= 20 || slot("odd", in: queue)?.isUnavailable == true }
-        #expect(slot("odd", in: queue)?.isUnavailable == false)
-        await library.set("odd", .plays([library.good]))
-        await eventually("plays after all") { queue.next?.identifier == "odd" && queue.next?.isReady == true }
-        queue.endSession()
-    }
 
     /// The player says about such a page that it is a file of no known kind.
     @Test
@@ -50,29 +39,6 @@ struct EndStateTests {
         #expect(slot("odd", in: queue)?.isUnavailable == false)
         server.isCutOff = false
         await eventually("plays after all", within: 30) { queue.next?.isReady == true }
-        queue.endSession()
-    }
-
-    /// Whatever the player and the servers say, however often: alone it proves nothing.
-    @Test(arguments: [PlaybackFailure.timedOut, .server(503), .badAnswer, .unknown("x"), .refused(403), .wrongMethod, .undecodable, .decodeFailed, .noPicture])
-    func everyFailure_sixtyRounds_noProof(failure: PlaybackFailure) async throws {
-        let good = try await QueueTestClips.shared.clip(seconds: 30)
-        let server = try await TestVideoServer.start(serving: good)
-        defer { server.stop() }
-        var configuration = PlaybackQueue.Configuration.quick
-        configuration.backoff = [0.01]
-        configuration.stallDeadline = 60
-        // One byte at a time: the file is there, and the player never gets far enough to say something itself
-        let url = try server.url(failure == .refused(403) ? "status-403" : "paced-1")
-        let queue = makeQueue(list(["a", "odd", "b", "c"]), Library(good: good, ["odd": .plays([url])]), configuration)
-        queue.start()
-        let odd = try #require(slot("odd", in: queue))
-        for _ in 0..<60 where !odd.isUnavailable {
-            await eventually("tried again") { odd.player != nil || odd.isUnavailable }
-            queue.playbackFailed(odd, failure)
-        }
-        #expect(odd.proven == nil)
-        #expect(odd.isSetAside == (failure.subject == .method), "\(odd.state)")
         queue.endSession()
     }
 
@@ -96,37 +62,6 @@ struct EndStateTests {
 
     // MARK: - Set aside
 
-    /// 4:4:4, which needs another way to play. The list is short, so the film is in the queue several times.
-    @Test
-    func kindWithoutAMethod_isSetAside_notLoadedAgain() async throws {
-        let server = try await TestVideoServer.start(serving: try QueueTestClips.file("h264-444"))
-        defer { server.stop() }
-        let library = Library(good: try QueueTestClips.file("ordinary"), ["odd": .plays([try server.url("ok", "odd.mp4")])])
-        let queue = makeQueue(list(["a", "odd", "b"]), library)
-        queue.start()
-        await eventually("noticed") { queue.next?.isUnavailable == true }
-        #expect(queue.next?.isSetAside == true && SlotStatusView.explanation(queue.next?.state ?? .idle) == "This video cannot be played")
-        let requests = server.requestCount("ok")
-        await always("everywhere", for: 5) { queue.next?.isSetAside == true }
-        // The app was away, and the network changed. Neither makes the film another one.
-        queue.setInBackground(true)
-        queue.setInBackground(false)
-        queue.revalidate()
-        for _ in 0..<7 {
-            queue.advance()
-            try await Task.sleep(for: .milliseconds(200))
-        }
-        #expect(server.requestCount("ok") == requests, "loaded once, in \(requests) requests")
-        let known = queue.allSlots.filter { $0.identifier == "odd" && $0.video != nil }
-        #expect(!known.isEmpty && !known.contains { !$0.isSetAside })
-        #expect(known.allSatisfy { !$0.holdsData && $0.heldBytes == 0 }, "what it downloaded takes no memory from the others")
-
-        // Somebody asks for it
-        queue.revalidate(everything: true)
-        await eventually("examined again") { server.requestCount("ok") > requests }
-        queue.endSession()
-    }
-
     /// No room to convert it now. There may be some when the user comes back to it.
     @Test
     func videoThatNeedsMemory_isTriedAgainOnLanding() async throws {
@@ -141,31 +76,6 @@ struct EndStateTests {
     }
 
     // MARK: - Proven
-
-    /// A client that is blocked gets 403 for everything, sooner or later also between two answers that work.
-    @Test
-    func everythingRefused_provesNothing() async throws {
-        let good = try await QueueTestClips.shared.clip(seconds: 30)
-        let server = try await TestVideoServer.start(serving: good)
-        defer { server.stop() }
-        server.isCutOff = true
-        var entries: [String: Library.Entry] = [:]
-        for index in 0..<200 { entries["v\(index)"] = .plays([try server.url(index % 3 == 2 ? "ok" : "refused", "v\(index).mp4")]) }
-        let queue = makeQueue(countingSource(), Library(good: good, entries))
-        queue.start()
-        await eventually("known to be blocked") { server.requestCount("refused") > 20 }
-        for _ in 0..<60 {
-            #expect(queue.unplayable.isEmpty && !queue.allSlots.contains(where: \.isUnavailable))
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        #expect(await queue.configuration.inspector.isBlocked)
-        let refused = queue.allSlots.filter { $0.attempts > 0 && !$0.isReady }
-        #expect(refused.count > 3)
-        server.isCutOff = false
-        queue.revalidate()
-        await eventually("they play", within: 30) { refused.filter { $0.video != nil && ($0.isSwipeReady || $0.isReady) }.count >= 3 }
-        queue.endSession()
-    }
 
     /// As at the Archive: a server refuses the file, and the permanent address leads to another one that does too. The others have
     /// loaded before the second look, so nothing shows whether the servers refuse this client, unless somebody asks.
@@ -243,20 +153,29 @@ struct EndStateTests {
         queue.endSession()
     }
 
-    /// The metadata of the only video in a preset was asked for 109 times in 90 s.
-    @Test(arguments: [PlaybackFailure.itemIsDark, .itemMissing, .server(503)])
-    func onlyVideoOfAPreset_isNotAskedForWithoutEnd(failure: PlaybackFailure) async throws {
+    /// Nearly everything of a preset was taken down. New ones are asked for slowly, and still there is always a page to swipe to.
+    @Test
+    func manyGoneVideos_neverRefuseASwipe() async throws {
+        let gone = Dictionary(uniqueKeysWithValues: (1..<400).map { ("v\($0)", Library.Entry.fails(.itemIsDark)) })
         var configuration = PlaybackQueue.Configuration.quick
-        configuration.backoff = PlaybackQueue.Configuration().backoff
-        configuration.proof = Proof.Rules()
-        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), ["odd": .fails(failure)])
-        let source = RandomFeedSource(retryDelay: 0.05) { count, _, _ in await identifiers(Array(repeating: "odd", count: count)) }
-        let queue = makeQueue(source, library, configuration)
+        configuration.backoff = [2]
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), gone)
+        let queue = makeQueue(countingSource(), library, configuration)
         queue.start()
-        try await Task.sleep(for: .seconds(8))
-        let count = await library.lookupCount("odd")
-        #expect(count <= (failure == .itemIsDark ? 1 : 5), "\(count) lookups")
-        #expect(queue.unplayable.isEmpty == (failure != .itemIsDark))
+        await eventually("held") {
+            queue.current?.identifier == "v0" && queue.planHold != nil && queue.ahead.count == 1 && queue.next?.state == .waiting
+        }
+        let before = await library.lookups.count
+        await always("a page ahead", for: 1) { queue.canAdvance && queue.next != nil }
+        #expect(await library.lookups.count == before, "nothing is asked for during the hold")
+        for _ in 0..<8 {
+            #expect(queue.planHold == nil || queue.ahead.count == 1)
+            #expect(queue.advance() != nil)
+            try await Task.sleep(for: .milliseconds(60))
+            #expect(queue.canAdvance)
+        }
+        // The user landed on it, so it is looked up at once
+        await eventually("asked for", within: 1) { queue.current?.state != .waiting && queue.current?.identifier != "v0" }
         queue.endSession()
     }
 
@@ -307,34 +226,117 @@ struct EndStateTests {
 }
 }
 
-extension QueueSuites {
-/// The user swipes on without a pause.
+extension WaitingSuites {
+/// The queue gets time enough for a wrong verdict.
 @MainActor
-@Suite(.serialized)
-struct EndStateSpeedTests {
-    /// Nearly everything of a preset was taken down. New ones are asked for slowly, and still there is always a page to swipe to.
-    @Test
-    func manyGoneVideos_neverRefuseASwipe() async throws {
-        let gone = Dictionary(uniqueKeysWithValues: (1..<400).map { ("v\($0)", Library.Entry.fails(.itemIsDark)) })
-        var configuration = PlaybackQueue.Configuration.quick
-        configuration.backoff = [2]
-        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), gone)
-        let queue = makeQueue(countingSource(), library, configuration)
+struct EndStateWaitTests {
+    private let base = QueueSuites.EndStateTests()
+
+    @Test(arguments: [PlaybackFailure.unknown("AVFoundationErrorDomain_-11800"), .server(500), .fileMissing])
+    func lookupErrors_neverMakeAVideoUnavailable(failure: PlaybackFailure) async throws {
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), ["odd": .fails(failure)])
+        let queue = makeQueue(base.list(["a", "odd", "b", "c"]), library)
         queue.start()
-        await eventually("held") {
-            queue.current?.identifier == "v0" && queue.planHold != nil && queue.ahead.count == 1 && queue.next?.state == .waiting
+        await eventually("asked often", within: 25) { (base.slot("odd", in: queue)?.attempts ?? 0) >= 20 || base.slot("odd", in: queue)?.isUnavailable == true }
+        #expect(base.slot("odd", in: queue)?.isUnavailable == false)
+        await library.set("odd", .plays([library.good]))
+        await eventually("plays after all") { queue.next?.identifier == "odd" && queue.next?.isReady == true }
+        queue.endSession()
+    }
+
+    /// Whatever the player and the servers say, however often: alone it proves nothing.
+    @Test(arguments: [PlaybackFailure.timedOut, .server(503), .badAnswer, .unknown("x"), .refused(403), .wrongMethod, .undecodable, .decodeFailed, .noPicture])
+    func everyFailure_sixtyRounds_noProof(failure: PlaybackFailure) async throws {
+        let good = try await QueueTestClips.shared.clip(seconds: 30)
+        let server = try await TestVideoServer.start(serving: good)
+        defer { server.stop() }
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.backoff = [0.01]
+        configuration.stallDeadline = 60
+        // One byte at a time: the file is there, and the player never gets far enough to say something itself
+        let url = try server.url(failure == .refused(403) ? "status-403" : "paced-1")
+        let queue = makeQueue(base.list(["a", "odd", "b", "c"]), Library(good: good, ["odd": .plays([url])]), configuration)
+        queue.start()
+        let odd = try #require(base.slot("odd", in: queue))
+        for _ in 0..<60 where !odd.isUnavailable {
+            await eventually("tried again") { odd.player != nil || odd.isUnavailable }
+            queue.playbackFailed(odd, failure)
         }
-        let before = await library.lookups.count
-        await always("a page ahead", for: 1) { queue.canAdvance && queue.next != nil }
-        #expect(await library.lookups.count == before, "nothing is asked for during the hold")
-        for _ in 0..<8 {
-            #expect(queue.planHold == nil || queue.ahead.count == 1)
-            #expect(queue.advance() != nil)
-            try await Task.sleep(for: .milliseconds(60))
-            #expect(queue.canAdvance)
+        #expect(odd.proven == nil)
+        #expect(odd.isSetAside == (failure.subject == .method), "\(odd.state)")
+        queue.endSession()
+    }
+
+    /// 4:4:4, which needs another way to play. The list is short, so the film is in the queue several times.
+    @Test
+    func kindWithoutAMethod_isSetAside_notLoadedAgain() async throws {
+        let server = try await TestVideoServer.start(serving: try QueueTestClips.file("h264-444"))
+        defer { server.stop() }
+        let library = Library(good: try QueueTestClips.file("ordinary"), ["odd": .plays([try server.url("ok", "odd.mp4")])])
+        let queue = makeQueue(base.list(["a", "odd", "b"]), library)
+        queue.start()
+        await eventually("noticed") { queue.next?.isUnavailable == true }
+        #expect(queue.next?.isSetAside == true && SlotStatusView.explanation(queue.next?.state ?? .idle) == "This video cannot be played")
+        let requests = server.requestCount("ok")
+        await always("everywhere", for: 5) { queue.next?.isSetAside == true }
+        // The app was away, and the network changed. Neither makes the film another one.
+        queue.setInBackground(true)
+        queue.setInBackground(false)
+        queue.revalidate()
+        for _ in 0..<7 {
+            queue.advance()
+            try await Task.sleep(for: .milliseconds(200))
         }
-        // The user landed on it, so it is looked up at once
-        await eventually("asked for", within: 1) { queue.current?.state != .waiting && queue.current?.identifier != "v0" }
+        #expect(server.requestCount("ok") == requests, "loaded once, in \(requests) requests")
+        let known = queue.allSlots.filter { $0.identifier == "odd" && $0.video != nil }
+        #expect(!known.isEmpty && !known.contains { !$0.isSetAside })
+        #expect(known.allSatisfy { !$0.holdsData && $0.heldBytes == 0 }, "what it downloaded takes no memory from the others")
+
+        // Somebody asks for it
+        queue.revalidate(everything: true)
+        await eventually("examined again") { server.requestCount("ok") > requests }
+        queue.endSession()
+    }
+
+    /// A client that is blocked gets 403 for everything, sooner or later also between two answers that work.
+    @Test
+    func everythingRefused_provesNothing() async throws {
+        let good = try await QueueTestClips.shared.clip(seconds: 30)
+        let server = try await TestVideoServer.start(serving: good)
+        defer { server.stop() }
+        server.isCutOff = true
+        var entries: [String: Library.Entry] = [:]
+        for index in 0..<200 { entries["v\(index)"] = .plays([try server.url(index % 3 == 2 ? "ok" : "refused", "v\(index).mp4")]) }
+        let queue = makeQueue(countingSource(), Library(good: good, entries))
+        queue.start()
+        await eventually("known to be blocked") { server.requestCount("refused") > 20 }
+        for _ in 0..<60 {
+            #expect(queue.unplayable.isEmpty && !queue.allSlots.contains(where: \.isUnavailable))
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(await queue.configuration.inspector.isBlocked)
+        let refused = queue.allSlots.filter { $0.attempts > 0 && !$0.isReady }
+        #expect(refused.count > 3)
+        server.isCutOff = false
+        queue.revalidate()
+        await eventually("they play", within: 30) { refused.filter { $0.video != nil && ($0.isSwipeReady || $0.isReady) }.count >= 3 }
+        queue.endSession()
+    }
+
+    /// The metadata of the only video in a preset was asked for 109 times in 90 s.
+    @Test(arguments: [PlaybackFailure.itemIsDark, .itemMissing, .server(503)])
+    func onlyVideoOfAPreset_isNotAskedForWithoutEnd(failure: PlaybackFailure) async throws {
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.backoff = PlaybackQueue.Configuration().backoff
+        configuration.proof = Proof.Rules()
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), ["odd": .fails(failure)])
+        let source = RandomFeedSource(retryDelay: 0.05) { count, _, _ in await identifiers(Array(repeating: "odd", count: count)) }
+        let queue = makeQueue(source, library, configuration)
+        queue.start()
+        try await Task.sleep(for: .seconds(8))
+        let count = await library.lookupCount("odd")
+        #expect(count <= (failure == .itemIsDark ? 1 : 5), "\(count) lookups")
+        #expect(queue.unplayable.isEmpty == (failure != .itemIsDark))
         queue.endSession()
     }
 }

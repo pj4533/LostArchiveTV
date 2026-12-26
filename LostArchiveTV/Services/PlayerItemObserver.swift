@@ -42,7 +42,10 @@ final class PlayerItemObserver {
     ///
     /// Also not while playback starts: the player then begins again, which costs up to 0.3 s.
     private var output: AVPlayerItemVideoOutput?
-    private var seeks = 0
+    /// What follows when a seek has ended. Not kept by the player: one that never gets an answer from its server does not call back, and
+    /// would keep itself and everything it has loaded.
+    private var seeking: [UUID: @MainActor (Bool) -> Void] = [:]
+    private var seeks: Int { seeking.count }
     private var isStarting = false
     private var openSince: Double?
     private var openBytes: Int64?
@@ -52,6 +55,11 @@ final class PlayerItemObserver {
     private let isStored: Bool
     /// What the item said when it last failed, for whoever has to tell a film without bytes from a broken one.
     private(set) var lastError: Error?
+    /// Whether the playhead may be put to its place once more, see `loadGap`. Not while the video plays.
+    var mayLoadGap: @MainActor () -> Bool = { true }
+    /// When the loaded seconds last grew, and what had arrived by then.
+    private var grown: (ahead: Double, bytes: Int64, at: Double)?
+    private var hasLoadedGap = false
 
     init(item: AVPlayerItem, start: Double, isStored: Bool = false, handler: @escaping @MainActor (Event) -> Void) {
         self.item = item
@@ -91,6 +99,7 @@ final class PlayerItemObserver {
     func invalidate() {
         isValid = false
         removeOutput()
+        seeking = [:]
         observations.forEach { $0.invalidate() }
         observations = []
         tokens.forEach(NotificationCenter.default.removeObserver)
@@ -105,12 +114,13 @@ final class PlayerItemObserver {
 
     /// Every seek while the video loads goes through here, so that the output stays on until it has ended.
     func seek(to seconds: Double, toleranceBefore: CMTime, toleranceAfter: CMTime, completion: @escaping @MainActor (Bool) -> Void) {
-        seeks += 1
+        let id = UUID()
+        seeking[id] = completion
         item.seek(to: Self.exact(seconds), toleranceBefore: toleranceBefore, toleranceAfter: toleranceAfter
-        ) { finished in
+        ) { [weak self] finished in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    self.seeks -= 1
+                    guard let self, let completion = self.seeking.removeValue(forKey: id) else { return }
                     completion(finished)
                     if self.hasPicture { self.removeOutput() }
                 }
@@ -135,8 +145,32 @@ final class PlayerItemObserver {
         // The picture may be the one of the old place
         hasPicture = false
         isLooking = false
+        grown = nil
         addOutput()
         report()
+    }
+
+    /// Fills a gap right behind the playhead that the player leaves open while it is paused.
+    ///
+    /// The first start is a random place, and the player goes back to the keyframe before it. By then it has asked for the data of
+    /// the random place. It gets the keyframe in a second request, only 64 kB, and goes on with the first one. What lies between
+    /// the two stays out: less than a second counts as loaded, while everything behind the gap arrives, up to 33 MB. A seek to
+    /// the very same place makes the player ask for what is missing there.
+    ///
+    /// - Parameter needed: bytes that hold enough seconds. When as much has arrived and none of it counts, it lies elsewhere.
+    private func loadGap(_ snapshot: SlotReadiness.Snapshot, needed: Double) {
+        guard !hasLoadedGap, hasPicture, start > 0, seeks == 0, !snapshot.isDoubtful, needed > 0,
+              !SlotReadiness.isBuffered(snapshot, seconds: SlotReadiness.primedSeconds) else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let last = grown, snapshot.bufferedAhead <= last.ahead + 0.05 else {
+            grown = (snapshot.bufferedAhead, snapshot.bytes, now)
+            return
+        }
+        guard now - last.at > 0.3, Double(snapshot.bytes - last.bytes) > max(needed, 150_000), mayLoadGap() else { return }
+        hasLoadedGap = true
+        SwipeMetrics.event("gap_loaded", ["at": String(format: "%.1f", snapshot.time), "ahead": String(format: "%.1f", snapshot.bufferedAhead),
+                                          "mb": String(format: "%.1f", Double(snapshot.bytes) / 1_000_000)])
+        seek(to: snapshot.time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in self?.report() }
     }
 
     private func addOutput() {
@@ -220,13 +254,14 @@ final class PlayerItemObserver {
         }
         isReading = true
         needsAnotherRead = false
-        readQueue.async { [weak self, item, start, generation, hasPicture, openSince, openBytes, isStored] in
+        readQueue.async { [weak self, item, start, generation, hasPicture, hasLoadedGap, openSince, openBytes, isStored] in
             let now = ProcessInfo.processInfo.systemUptime
             // Before the picture: an item that opens in between would count as ready without having been checked
             var snapshot = SlotReadiness.Snapshot(item: item, start: start, opened: openBytes, isStored: isStored)
             let isUnknownKind = !hasPicture && SlotReadiness.isUnknownKind(item, openFor: now - (openSince ?? now))
             let bytes = snapshot.bytes
             let isOpen = item.status == .readyToPlay
+            let needed = isOpen && !hasLoadedGap && !isStored ? SlotReadiness.bytes(ofSeconds: SlotReadiness.neededSeconds, in: item) : 0
             let event: Event
             let error = item.status == .failed ? item.error : nil
             if item.status == .failed {
@@ -248,6 +283,7 @@ final class PlayerItemObserver {
                     }
                     if isOpen { self.lookForPicture() }
                     self.send(event)
+                    if case .changed(let snapshot) = event, self.isValid { self.loadGap(snapshot, needed: needed) }
                     if self.needsAnotherRead { self.report() }
                 }
             }

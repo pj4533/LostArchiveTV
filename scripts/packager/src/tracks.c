@@ -281,6 +281,12 @@ static void leave_out_others(packager_session *s) {
             s->reader->streams[i]->discard = AVDISCARD_ALL;
 }
 
+void tracks_note_phase(packager_session *s) {
+    if (s->sound.index < 0) return;
+    const AVStream *sound = s->reader->streams[s->sound.index];
+    if (sound->start_time != NONE) s->sound_phase = av_rescale_q(sound->start_time, sound->time_base, s->sound.out) - s->sound.origin;
+}
+
 /// The film begins with its first picture, unless sound comes clearly before it. The few milliseconds by which
 /// encoded sound begins early hold nothing.
 static void find_origin(packager_session *s) {
@@ -294,6 +300,7 @@ static void find_origin(packager_session *s) {
     if (!isfinite(first)) first = 0;
     s->picture.origin = units_of(first, s->picture.out);
     s->sound.origin = s->sound.index >= 0 ? units_of(first, s->sound.out) : 0;
+    tracks_note_phase(s);
 }
 
 packager_result tracks_open(packager_session *s) {

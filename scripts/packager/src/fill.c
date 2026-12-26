@@ -6,10 +6,14 @@
 #include <libavutil/opt.h>
 
 #define MOST_SECONDS 90
+/// Sound that is early is noticed sooner than sound that is late. Only packets of more than twice this length are ever later than that.
+#define MOST_EARLY_SECONDS 0.032
+/// So many packets have to agree that the sound is not where it belongs.
+#define LOOKS 4
 
 // ---- Silent sound ---------------------------------------------------------------------------------------
 
-struct bits { uint8_t data[64]; int count; };
+struct bits { uint8_t data[256]; int count; };
 
 static void put(struct bits *bits, unsigned value, int count) {
     for (int i = count - 1; i >= 0; i--, bits->count++)
@@ -29,7 +33,11 @@ static int speakers_of(const AVCodecParameters *sound) {
 }
 
 /// A block of AAC in which all frequencies are zero.
-static AVPacket *silent_aac(const AVCodecParameters *sound) {
+///
+/// In HE-AAC each element is followed by what is needed for the upper half of its sound. It consists of zeros here, which mean "no
+/// loudness" and "as before", and of more of them than any film needs. Without it Apple's decoder now and then loses a block where
+/// silence and sound meet, and everything behind it comes 43 ms early.
+static AVPacket *silent_aac(const AVCodecParameters *sound, bool has_upper_half) {
     static const char *const elements[] = {"", "1", "2", "12", "121", "122", "122L", "1222L"};
     enum { ONE = 0, PAIR = 1, LOW = 3, END = 7 };
     int speakers = speakers_of(sound), counts[3] = {0};
@@ -42,6 +50,14 @@ static AVPacket *silent_aac(const AVCodecParameters *sound) {
         if (kind == PAIR) put(&bits, 0, 1);
         // Loudness, shape and content of one channel: nothing
         for (int i = 0; i < (kind == PAIR ? 2 : 1); i++) put(&bits, 0, 8 + 11 + 3);
+        if (has_upper_half && kind != LOW) {
+            enum { FILL = 6, UPPER_HALF = 13, BYTES = 30 };
+            put(&bits, FILL, 3);
+            put(&bits, 15, 4);
+            put(&bits, BYTES - 14, 8);
+            put(&bits, UPPER_HALF, 4);
+            bits.count += BYTES * 8 - 4;
+        }
     }
     put(&bits, END, 3);
     int size = (bits.count + 7) / 8;
@@ -89,37 +105,86 @@ static int64_t block_of(const packager_session *s) {
     return sound->frame_size > 0 ? sound->frame_size : 1024;
 }
 
-/// Puts silence wherever the first `count` sounds leave the time of the piece without any.
+/// The beginning of the first packet from this moment on. When nothing is missing in a film, all its packets begin on this grid,
+/// and so do those after a hole, moved by less than a packet. So pieces fit together, whatever the order in which they are made.
+static int64_t on_grid(const packager_session *s, int64_t time, int64_t length) {
+    int64_t first = s->converts_sound || s->sound_phase == NONE ? 0 : s->sound_phase + s->sound_is_early_by;
+    int64_t past = (time - first) % length;
+    return past > 0 ? time - past + length : time - past;
+}
+
+/// By how much the sound from this packet on would be early if it were played at `at`. In recordings of broadcasts the times of
+/// single packets are off. Only what stays is a hole, or sound that is there twice.
+static int64_t distance(const packager_session *s, int index, int64_t at) {
+    int64_t least = 0;
+    for (int i = 0; i < LOOKS; i++) {
+        const struct entry *entry = queue_at(&s->sounds, index + i);
+        if (!entry) break;
+        int64_t off = entry->packet->pts - at;
+        if (i && (off > 0) != (least > 0)) return 0;
+        if (!i || llabs(off) < llabs(least)) least = off;
+        at += entry->packet->duration;
+    }
+    return least;
+}
+
+static packager_result put_silence(packager_session *s, int index, int64_t time, int64_t length) {
+    AVPacket *packet = av_packet_clone(s->silence);
+    if (!packet) return fail(s, PACKAGER_NO_MEMORY, "no memory for silence");
+    packet->pts = packet->dts = time;
+    packet->duration = length;
+    packet->time_base = s->sound.out;
+    packet->stream_index = 1;
+    packet->flags = AV_PKT_FLAG_KEY;
+    return queue_put(&s->sounds, index, packet, time) == PACKAGER_OK ? PACKAGER_OK : fail(s, PACKAGER_NO_MEMORY, "no memory for silence");
+}
+
+/// Lays the first `count` sounds one right after the other, with silence where there is none.
+///
+/// AVPlayer plays packets like that in any case, whatever their times say. What was left of a hole would make all sound behind it
+/// come early, and the next hole still more, up to the next jump. So nothing is left: the sound itself is moved by less than a
+/// packet, and the next hole gets a packet more or less of silence, so that the errors do not add up.
 static packager_result fill_sound(packager_session *s, double begin, double end, int *count) {
-    int64_t block = block_of(s), time = units_of(begin, s->sound.out), limit = units_of(end, s->sound.out);
+    int64_t block = block_of(s), from = units_of(begin, s->sound.out), limit = units_of(end, s->sound.out), *at = &s->run.sound_at;
+    int64_t early = FFMIN(block / 2, (int64_t)(MOST_EARLY_SECONDS * s->sound.out.den)), late = block - early, slack = block / 16;
     // Damaged times can make a piece hours long
-    if (end - begin > MOST_SECONDS) return PACKAGER_OK;
-    for (int i = 0; i <= *count; i++) {
-        const struct entry *next = i < *count ? queue_at(&s->sounds, i) : NULL;
-        int64_t until = next ? FFMIN(next->packet->pts, limit) : limit;
-        // Less is only imprecise. But the player leaves out sound before the first packet that it gets after a jump, and
-        // some of the next, so there the packets begin at once
-        bool is_hole = until - time > (i ? 3 * block : block);
-        // One grid for the whole film, so that silence goes on from piece to piece. The converter has the same.
-        if (is_hole) time = (time + block - 1) / block * block;
-        for (; is_hole && (next ? time + block <= until : time < until); time += block, i++) {
-            if (!s->silence) {
-                if (s->has_no_silence) return PACKAGER_OK;
-                s->silence = s->sound.output->codec_id == AV_CODEC_ID_AAC ? silent_aac(s->sound.output) : silent_ac3(s->sound.output);
-                s->has_no_silence = !s->silence;
-                if (!s->silence) return PACKAGER_OK;
-            }
-            AVPacket *packet = av_packet_clone(s->silence);
-            if (!packet) return fail(s, PACKAGER_NO_MEMORY, "no memory for silence");
-            packet->pts = packet->dts = time;
-            packet->duration = block;
-            packet->time_base = s->sound.out;
-            packet->stream_index = 1;
-            packet->flags = AV_PKT_FLAG_KEY;
-            if (queue_put(&s->sounds, i, packet, time) != PACKAGER_OK) return fail(s, PACKAGER_NO_MEMORY, "no memory for silence");
-            ++*count;
+    bool can_fill = end - begin <= MOST_SECONDS && !s->has_no_silence;
+    for (int i = 0;; i++) {
+        // The first one behind the piece says where the silence in front of it ends
+        struct entry *next = queue_at(&s->sounds, i);
+        bool is_here = i < *count;
+        if (*at == NONE) {
+            *at = on_grid(s, from, block);
+            // The player leaves out sound before the first packet that it gets after a jump, and some of the next, so the packets
+            // begin at once
+            int64_t first = next ? on_grid(s, next->packet->pts - early, FFMAX(1, FFMIN(block, next->packet->duration))) : *at;
+            if (first < *at || (next && !can_fill)) *at = first;
         }
-        if (next) time = until + queue_at(&s->sounds, i)->packet->duration;
+        int64_t off = next ? distance(s, i, *at) : limit - *at;
+        if (next && off < -late - slack) {
+            if (!is_here) break;
+            queue_remove(&s->sounds, i--);
+            --*count;
+            continue;
+        }
+        if (next) off = off > early + slack ? off - early : 0;
+        for (int64_t missing = off > 0 ? (off + block - 1) / block : 0; missing > 0 && (is_here || *at < limit); missing--) {
+            if (can_fill && !s->silence) {
+                s->silence = s->sound.output->codec_id == AV_CODEC_ID_AAC ? silent_aac(s->sound.output, s->sound_is_early_by > AAC_IS_EARLY_BY) : silent_ac3(s->sound.output);
+                can_fill = s->silence;
+                s->has_no_silence = !can_fill;
+            }
+            if (!can_fill) { *at += missing * block; break; }
+            packager_result result = put_silence(s, i, *at, block);
+            if (result != PACKAGER_OK) return result;
+            *at += block;
+            ++*count;
+            i++;
+        }
+        if (!is_here) break;
+        AVPacket *packet = queue_at(&s->sounds, i)->packet;
+        packet->pts = packet->dts = *at;
+        *at += packet->duration;
     }
     return PACKAGER_OK;
 }

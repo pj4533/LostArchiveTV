@@ -3,6 +3,9 @@
 Every feed (Home, Search, Favorites, Similar) has one `PlaybackQueue`. It owns the videos, their players and their
 order. Nothing else creates a player for a feed, and everything on screen about loading is read from it.
 
+This is about videos that AVPlayer loads from their address, which is all of them while the other methods are switched off. What is
+different for a video that is played from the byte store is in [playback_methods.md](playback_methods.md).
+
 The rules it follows:
 
 - A swipe is never refused, in either direction, except at the end of a list.
@@ -20,6 +23,8 @@ The rules it follows:
 | `PlaybackQueue+Loading` | Lookup, player, retries, deadlines |
 | `PlaybackQueue+Verdicts`, `Proof`, `Need` | When the queue stops trying to play a video, and what that takes |
 | `PlaybackQueue+Damage` | Damage in a film that plays, and a device that decodes nothing for a while |
+| `PlaybackQueue+Films` | What a slot does differently when its video comes from the byte store |
+| `FilmSession`, `FilmSessions` | One film for everybody who shows it, see [playback_methods.md](playback_methods.md) |
 | `PlaybackQueue+PuttingBack` | Home: a video with lasting trouble goes back to the feed and comes again later |
 | `ItemInspector`, `ControlRecord` | Ask the servers whether a video is gone, and remember whether they served others |
 | `QueueSlot` | One place in the feed: its video, player, state and playing position |
@@ -31,7 +36,8 @@ The rules it follows:
 | `MemoryBudget`, `MemoryLedger` | How much the videos may hold, and who else needs memory |
 | `ServerRecord` | Which servers were faster lately |
 | `PlaybackQueue+Race`, `RivalLoad` | A second source for a load that is late |
-| `RowPreparer`, `AssetPrimer` | Look up and prime the videos of the list rows on screen, before one is tapped |
+| `RowPreparer`, `RowLoad`, `AssetPrimer` | Look up and prime the videos of the list rows on screen, before one is tapped |
+| `PlaybackQueue+RowLoad` | Goes on with what the tapped row was loading |
 | `VideoPicture` | The first picture of a video as a small JPEG, shown while it has no player |
 | `ConnectivityMonitor` | Network conditions as a stream, so tests can supply their own |
 | `QueueFeedViewModel` | Connects a queue to the app. Subclasses: `VideoPlayerViewModel`, `ListFeedViewModel` |
@@ -45,6 +51,13 @@ A slot further away is **primed** instead: a player loads about 5 seconds of vid
 kept. The slot is `idle` again with `isPrimed` set. The next player on that asset starts at exactly the same place
 (`primedTime`) and is ready in a few tenths of a second without the server. Starting at another keyframe nearby, or with
 less than about 5 seconds, it has to wait for the server again.
+
+A film from the byte store first loads without a player, until it is open. It is ready by what the store holds, not by what the
+player says. An indexed film is primed without a player at all, see [playback_methods.md](playback_methods.md).
+
+A random start is usually seconds after a keyframe, and the player goes back to that. It then leaves out what lies between the first 64 kB
+behind the keyframe and the random place, and loads the rest of the file, up to 33 MB. The observer notices bytes that do not count as loaded
+and seeks to the same place once more, which closes the gap (`loadGap()`, `EVT gap_loaded`). Only while the video loads off screen.
 
 A primed slot also keeps the picture it will start with (`picture`), or the one where the user left it. Its page shows that
 instead of the small blurred still, so nobody sees whether a page has a player.
@@ -81,7 +94,7 @@ need special care.
 | Primed up to this place, direction of travel / other side | 12 (4 more while flicking, and 4 more with memory to spare) / 8 | 4 / 4 | none |
 | Loads at a time | 5 | 2 | 1 |
 | Next and previous give their players up | with little memory: 10 seconds after the last swipe or touch, when they hold more than 16 MB. With memory to spare: never | 2 seconds after the last swipe or touch | once they are ready |
-| List rows primed | 8, 3 at a time | none | none |
+| List rows primed | 8, 6 at a time | none | none |
 
 - A load takes 2 to 6 seconds and a quick swipe half a second, so quick flicks live on the primed stock. Priming begins when
   the first video plays.
@@ -161,6 +174,9 @@ A landing has about one frame. Whatever is not needed for it waits, because it f
 
 `PlaybackQueue.Configuration` holds these numbers and all deadlines.
 
+The budget and the limits above count the data of direct videos. Of a film they count the pieces that its session holds in memory, once
+for all slots that show it. The byte store counts for itself, with at most a quarter of the budget.
+
 ### How much the videos may hold
 
 iOS has no fixed limit for an app. It tells an app how much it may still take (`os_proc_available_memory`), and stops the app
@@ -213,6 +229,20 @@ and the only one that is ever stored (favorites).
 List rows are primed with limits of their own (`AssetPrimer.Patience`): loading ends after 8 seconds without data, after 3
 seconds with everything but a picture, when the row leaves the screen, and when the network becomes a metered one. A slow row
 goes on without keeping others waiting. One that was cut short, for example by a player that opened, is finished later.
+
+A row can be tapped at any moment, so (`RowPreparer`, `RowLoad`):
+
+- All rows of a screen load at the same time. The servers give each connection a set speed, and three at a time meant that the row in the
+  middle of the screen waited for the ones above it. It begins 0.2 seconds after a row has appeared, also while the list still moves.
+- Rows that leave the screen stop loading at once and keep nobody waiting. The next 6 rows below it are looked up, which is one small
+  request each.
+- When a row has not opened its file after 1 second or loaded its first seconds after 2, or its server fails, the other server that holds
+  the file is asked too. At most three rows do that at a time.
+- Rows that have left the screen keep their first seconds only as long as no more than 8 rows have them.
+- When the player closes, the videos it had loaded and nobody watched go back to their rows (`takeBack`), so that the next tap is as quick.
+- **After a tap the queue takes the players of the row as they are** (`takeOver`, `EVT row_taken`), also both when two servers were asked, and
+  the other rows stop. Until then it let go of the player and began again, with a new connection, seek and first picture.
+- After a 429 or a block (`ArchiveThrottle`) only two rows load at a time, no other server is asked, and nothing is looked up ahead.
 
 A server that hangs is left for the other one at once. In other cases the queue first looks the item up again. When every
 source has failed, it waits and starts another round, from the beginning of the video if it never showed a picture. Position
@@ -292,7 +322,7 @@ The login cookie goes only to archive.org hosts over HTTPS, see `ArchiveAddress`
 ## Checking it
 
 `SwipeMetrics` logs lines that start with `EVT` in the `metrics` category: `landed`, `playing`, `watched`, `ready`, `slot_slow`,
-`slot_retry`, `slot_failed` (proven), `set_aside`, `slot_inspected`, `damage_passed`, `deferred`, `redrawn`, `slot_slimmed`, `slot_nudged`, `queue_rest`, `rows_rest`, `rival_start`, `rival_end` and
+`slot_retry`, `slot_failed` (proven), `set_aside`, `slot_inspected`, `damage_passed`, `gap_loaded`, `deferred`, `redrawn`, `slot_slimmed`, `slot_nudged`, `queue_rest`, `rows_rest`, `rival_start`, `rival_end` and
 others. `scripts/swipetest.py` drives the app in the simulator and summarises them:
 
 ```bash
@@ -320,6 +350,19 @@ One run is 240 swipes both ways, one every 0.6 seconds, and takes about four min
 the finger to the moving video is at most 10% and the 95th percentile at most 20% above the old one's, and
 when at most 2% more videos did not move before the next swipe. Do nothing else on the Mac
 meanwhile.
+
+### Films from the byte store (gate G1)
+
+`--kinds` plays another fixed list, of films that direct playback is slow with, in quick runs. `g1` judges the landings on films that
+were prepared: a median of at most 200 ms and a 95th percentile of at most 430 ms, for at least 200 landings.
+
+```bash
+scripts/swipetest.py run --fixed --kinds soundApart,largeIndex,heavy,ordinary --methods direct,indexed --indexed soundApart,largeIndex,heavy --out a
+scripts/swipetest.py g1 a,b
+```
+
+`slot_primed` says `why=stored` for a film that was primed without a player. `slot_starved` tells how long a film waited for bytes before it
+got a new item, `slot_rerouted` that a look into the file changed the way, and `rival_start` has the `method` of the second load.
 
 `--network cellular` and `--network low` make a Debug build believe that it is on such a network.
 

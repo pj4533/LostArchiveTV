@@ -6,10 +6,10 @@ import Testing
 import UIKit
 @testable import LATV
 
-extension QuietSuites {
+extension QueueSuites {
     /// Packaged films in a real AVPlayer, through the byte store, FFmpeg and the server in the app.
     @MainActor @Suite(.timeLimit(.minutes(3))) struct PackagedPlaybackTests {
-        @MainActor fileprivate final class Scene {
+        @MainActor private final class Scene {
             let clip: PackagedClip
             let playback: StoredFilmPlayback
             let player = AVPlayer()
@@ -49,8 +49,9 @@ extension QuietSuites {
             /// - Returns: seconds until the film moves at the new place.
             func jump(to place: Double) async -> Double {
                 let began = ProcessInfo.processInfo.systemUptime
-                let landed = await item.land(at: place)
-                #expect(landed.map { abs($0 - place) < 0.3 } == true, "Landed at \(landed ?? -1) instead of \(place)")
+                let target = CMTime(seconds: place, preferredTimescale: 600)
+                #expect(await item.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero))
+                #expect(abs(time - place) < 0.3, "Landed at \(time) instead of \(place)")
                 #expect(await eventually { self.time > place + 0.2 }, "Does not move at \(place): \(String(describing: item.error))")
                 return ProcessInfo.processInfo.systemUptime - began
             }
@@ -63,7 +64,7 @@ extension QuietSuites {
             }
         }
 
-        fileprivate static func withScene(_ clip: PackagedClip, _ body: (Scene) async throws -> Void) async throws {
+        private func withScene(_ clip: PackagedClip, _ body: (Scene) async throws -> Void) async throws {
             let scene = try await Scene(clip)
             do { try await body(scene) } catch { await scene.end(); throw error }
             await scene.end()
@@ -71,9 +72,9 @@ extension QuietSuites {
 
         // MARK: - Playing
 
-        @Test(arguments: QueueSuites.PackagedFilmTests.kinds + QuietSuites.ConvertedFilmTests.kinds)
-        func film_playsJumpsAndEnds(_ kind: QueueSuites.PackagedFilmTests.Kind) async throws {
-            try await Self.withScene(PackagedClip(kind.name, type: kind.type, converts: kind.converts)) { scene in
+        @Test(arguments: PackagedFilmTests.kinds + WaitingSuites.ConvertedFilmTests.kinds)
+        func film_playsJumpsAndEnds(_ kind: PackagedFilmTests.Kind) async throws {
+            try await withScene(PackagedClip(kind.name, type: kind.type, converts: kind.converts)) { scene in
                 scene.player.play()
                 #expect(await eventually { scene.time > 0.5 && scene.shown != nil }, "\(String(describing: scene.item.error))")
                 #expect(Set(scene.item.tracks.compactMap { $0.assetTrack?.mediaType }) == [.video, .audio])
@@ -93,7 +94,7 @@ extension QuietSuites {
 
         /// The player takes the first picture it gets for the beginning of the piece. All later jumps would miss.
         @Test func jumpsBetweenKeyframes_landExactly_andLoadOnlyWhatIsThere() async throws {
-            try await Self.withScene(PackagedClip("ts-keyframes-10s", type: "mp4")) { scene in
+            try await withScene(PackagedClip("ts-keyframes-10s", type: "mp4")) { scene in
                 scene.player.play()
                 #expect(await eventually { scene.time > 0.3 })
                 for place in [25.5, 7.3, 17.9] {
@@ -105,7 +106,7 @@ extension QuietSuites {
         }
 
         @Test func film_beginsWhereItIsToBegin() async throws {
-            try await Self.withScene(PackagedClip("ts-keyframes-10s", type: "mp4", start: 21)) { scene in
+            try await withScene(PackagedClip("ts-keyframes-10s", type: "mp4", start: 21)) { scene in
                 let start = try #require(await scene.clip.film.description?.start)
                 #expect(start == 20)
                 #expect(await eventually { scene.item.status == .readyToPlay })
@@ -123,7 +124,7 @@ extension QuietSuites {
         /// The list was written before anybody knew that the film breaks off.
         @Test func jumpBehindTheRealEnd_endsTheFilm() async throws {
             let whole = try Data(contentsOf: QueueTestClips.file("mkv-h264", type: "mkv"))
-            try await Self.withScene(PackagedClip("", type: "", content: whole.prefix(whole.count / 2))) { scene in
+            try await withScene(PackagedClip("", type: "", content: whole.prefix(whole.count / 2))) { scene in
                 scene.player.play()
                 #expect(await eventually { scene.time > 0.3 })
                 // The player may have the empty piece behind the end by now, and would wait in it for ever
@@ -135,7 +136,7 @@ extension QuietSuites {
         }
 
         @Test func film_startsAgainAfterItsEnd_withoutLoading() async throws {
-            try await Self.withScene(PackagedClip("mkv-h264", type: "mkv")) { scene in
+            try await withScene(PackagedClip("mkv-h264", type: "mkv")) { scene in
                 scene.player.play()
                 #expect(await eventually { scene.time > 0.2 })
                 _ = await scene.jump(to: 5)
@@ -151,10 +152,87 @@ extension QuietSuites {
 
         // MARK: - Converted films
 
+        /// All of them, one after the other as when somebody swipes. None may wait for memory that an earlier one kept.
+        @Test func manyConvertedFilms_oneAfterTheOther_startSoon_andLeaveNothingBehind() async throws {
+            var starts: [Double] = [], memory: [Int] = []
+            for kind in WaitingSuites.ConvertedFilmTests.kinds {
+                try await withScene(PackagedClip(kind.name, type: kind.type, converts: true)) { scene in
+                    let began = ProcessInfo.processInfo.systemUptime
+                    scene.player.play()
+                    #expect(await eventually { scene.time > 0.1 && scene.shown != nil }, "\(kind)")
+                    starts.append(ProcessInfo.processInfo.systemUptime - began)
+                }
+                memory.append(MemoryGauge.footprintMB)
+            }
+            Logger.network.notice("CONVERTED starts \(starts.map { String(format: "%.2f", $0) }.joined(separator: " "), privacy: .public), MB \(memory, privacy: .public)")
+            #expect(starts.sorted()[starts.count / 2] < 2)
+            let last = try #require(memory.last)
+            #expect(last - memory[2] < 60, "MB: \(memory)")
+        }
+
+        /// Ten old kinds in a feed: they share one turn, the film before stays as it is while the next one plays, and somebody goes
+        /// back to it. None may fail or stand, and in the end nothing is left of them.
+        @Test func tenOldKinds_shareOneTurn_withJumpsAndWaysBack() async throws {
+            let kinds = [("avi-msmpeg4", "avi"), ("wmv1", "wmv"), ("wmv2", "wmv"), ("flv-h263", "flv"), ("flv-vp6", "flv"), ("mpeg1-ps", "mpg"),
+                         ("mpeg2-ps", "mpg"), ("mov-cinepak", "mov"), ("rm-rv10", "rm"), ("theora-ogv", "ogv")]
+            let turns = ConverterTurn(), level = MemoryGauge.footprintMB
+            var before: Scene?, report: [String] = [], firsts: [Double] = [], memory: [Int] = []
+
+            for (name, type) in kinds {
+                let began = ProcessInfo.processInfo.systemUptime
+                func seconds() -> Double { ProcessInfo.processInfo.systemUptime - began }
+                let clip = try await PackagedClip(name, type: type, converts: true, turns: turns)
+                before?.player.pause()
+                await before?.clip.film.setPriority(.neighbour)
+                try await clip.film.open()
+                let opened = seconds(), film = try #require(await clip.film.description)
+                _ = try await clip.served(FragmentPlaylist.pieceName(film.firstPiece))
+                firsts.append(seconds())
+                #expect(film.convertsPicture)
+
+                let scene = try await Scene(clip)
+                scene.player.play()
+                #expect(await eventually { scene.time > 0.1 && scene.shown != nil }, "\(name): \(String(describing: scene.item.error))")
+                let moving = seconds(), jump = await scene.jump(to: 4), place = scene.time
+                #expect(jump < 3, "\(name)")
+
+                // Back to the one before, and to this one again. Both go on where they were
+                var back = 0.0
+                if let before {
+                    scene.player.pause()
+                    await clip.film.setPriority(.neighbour)
+                    await before.clip.film.setPriority(.current)
+                    let left = before.time, start = ProcessInfo.processInfo.systemUptime
+                    before.player.play()
+                    #expect(await before.jump(to: 1) < 3, "\(name): the one before, left at \(left)")
+                    back = ProcessInfo.processInfo.systemUptime - start
+                    before.player.pause()
+                    await before.clip.film.setPriority(.neighbour)
+                    await clip.film.setPriority(.current)
+                    scene.player.play()
+                    #expect(await eventually { scene.time > place + 0.2 }, "\(name) stands after the way back")
+                }
+                for one in [scene, before].compactMap({ $0 }) { #expect(!one.hasFailed && one.item.error == nil, "\(name): \(String(describing: one.item.error))") }
+                await before?.end()
+                before = scene
+                memory.append(MemoryGauge.footprintMB)
+                report.append(name + String(format: " open %.2f fragment %.2f moving %.2f jump %.2f back %.2f", opened, firsts.last ?? 0, moving, jump, back))
+            }
+            #expect(await before?.clip.film.converterBytes ?? 0 > 0, "The last one still has its converter")
+            await before?.end()
+            for _ in 0..<250 where await before?.clip.film.converterBytes ?? 0 > 0 { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(await before?.clip.film.converterBytes == 0)
+            before = nil
+            #expect(await eventually { MemoryGauge.footprintMB - memory[1] < 40 }, "MB: \(memory)")
+
+            print("TEN \(report.joined(separator: "; ")), MB \(level) \(memory) \(MemoryGauge.footprintMB)")
+            #expect(firsts.allSatisfy { $0 < 1 }, "\(report)")
+        }
+
         @Test(arguments: ["flash-and-beep.wmv", "mpeg2-ps.mpg"])
         func convertedFilm_keepsUpWithDoubleSpeed(_ name: String) async throws {
             let parts = name.split(separator: ".").map(String.init)
-            try await Self.withScene(PackagedClip(parts[0], type: parts[1], converts: true)) { scene in
+            try await withScene(PackagedClip(parts[0], type: parts[1], converts: true)) { scene in
                 scene.player.play()
                 #expect(await eventually { scene.time > 0.2 })
                 scene.player.rate = 2
@@ -168,7 +246,7 @@ extension QuietSuites {
         /// The app leaves the screen in the middle of a film, and the system takes the encoder away.
         @Test func convertedFilm_goesOnAfterTheAppWasAway() async throws {
             let center = NotificationCenter(), turns = ConverterTurn(center: center)
-            try await Self.withScene(PackagedClip("flash-and-beep", type: "wmv", converts: true, turns: turns)) { scene in
+            try await withScene(PackagedClip("flash-and-beep", type: "wmv", converts: true, turns: turns)) { scene in
                 scene.player.play()
                 #expect(await eventually { scene.time > 0.3 })
                 scene.player.pause()
@@ -189,7 +267,7 @@ extension QuietSuites {
         @Test(arguments: ["ts-as-mp4.mp4", "flv-h264.flv", "ts-keyframes-10s.mp4"])
         func jumps_moveWithinThreeSeconds(_ name: String) async throws {
             let parts = name.split(separator: ".").map(String.init)
-            try await Self.withScene(PackagedClip(parts[0], type: parts[1], delay: 0.3)) { scene in
+            try await withScene(PackagedClip(parts[0], type: parts[1], delay: 0.3)) { scene in
                 scene.player.play()
                 #expect(await eventually { scene.time > 0.3 })
                 let length = scene.item.duration.seconds
@@ -199,29 +277,6 @@ extension QuietSuites {
                 #expect(median < 3)
                 Logger.network.notice("JUMPS \(name, privacy: .public): \(times.map { String(format: "%.2f", $0) }.joined(separator: " "), privacy: .public)")
             }
-        }
-    }
-}
-
-extension QueueSuites {
-    /// Measures the memory of the whole app, so nothing else plays meanwhile.
-    @MainActor @Suite(.timeLimit(.minutes(3))) struct ConvertedMemoryTests {
-        /// All of them, one after the other as when somebody swipes. None may wait for memory that an earlier one kept.
-        @Test(.withoutQuietFilms) func manyConvertedFilms_oneAfterTheOther_startSoon_andLeaveNothingBehind() async throws {
-            var starts: [Double] = [], memory: [Int] = []
-            for kind in QuietSuites.ConvertedFilmTests.kinds {
-                try await QuietSuites.PackagedPlaybackTests.withScene(PackagedClip(kind.name, type: kind.type, converts: true)) { scene in
-                    let began = ProcessInfo.processInfo.systemUptime
-                    scene.player.play()
-                    #expect(await eventually { scene.time > 0.1 && scene.shown != nil }, "\(kind)")
-                    starts.append(ProcessInfo.processInfo.systemUptime - began)
-                }
-                memory.append(MemoryGauge.footprintMB)
-            }
-            Logger.network.notice("CONVERTED starts \(starts.map { String(format: "%.2f", $0) }.joined(separator: " "), privacy: .public), MB \(memory, privacy: .public)")
-            #expect(starts.sorted()[starts.count / 2] < 2)
-            let last = try #require(memory.last)
-            #expect(last - memory[2] < 60, "MB: \(memory)")
         }
     }
 }

@@ -120,6 +120,7 @@ final class MemoryLedger {
         weak var owner: AnyObject?
         let held: @MainActor () -> Int64
         let changed: @MainActor () -> Void
+        let budget: @MainActor (Int64) -> Void
         /// It had room to spare a moment ago.
         var wasRoomy = false
     }
@@ -145,9 +146,18 @@ final class MemoryLedger {
     /// - Parameters:
     ///   - held: the video data that `owner` counts.
     ///   - changed: called when somebody reserves memory, so that `owner` lets go before it is taken.
-    func register(_ owner: AnyObject, held: @escaping @MainActor () -> Int64, changed: @escaping @MainActor () -> Void = {}) {
+    ///   - budget: called with every new budget of the whole app, for an `owner` that never asks.
+    func register(_ owner: AnyObject, held: @escaping @MainActor () -> Int64, changed: @escaping @MainActor () -> Void = {},
+                  budget: @escaping @MainActor (Int64) -> Void = { _ in }) {
         holders.removeAll { $0.owner == nil || $0.owner === owner }
-        holders.append(Holder(owner: owner, held: held, changed: changed))
+        holders.append(Holder(owner: owner, held: held, changed: changed, budget: budget))
+    }
+
+    /// The byte store of these films is one more holder, and its limit follows the budget. Costs nothing when it is one already.
+    func count(_ films: FilmSessions) {
+        guard !holders.contains(where: { $0.owner === films }) else { return }
+        register(films, held: { [weak films] in films?.storeBytes ?? 0 }, budget: { [weak films] in films?.setBudget($0) })
+        films.setBudget(budget.bytes)
     }
 
     /// Announces memory that will be needed for something else than the queues' videos. They give it up at once, the ones
@@ -175,9 +185,11 @@ final class MemoryLedger {
         // Not yet as much as the rule says, so not yet the room that goes with it
         if risen < budget.bytes { budget.isRoomy = wasRoomy && budget.isRoomy }
         budget.bytes = risen
+        let isNew = settled != risen
         settled = risen
         wasRoomy = budget.isRoomy
         last = (budget, now)
+        if isNew { holders.forEach { $0.budget(risen) } }
         return budget
     }
 

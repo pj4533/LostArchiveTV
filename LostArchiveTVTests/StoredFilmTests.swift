@@ -4,9 +4,9 @@ import os
 import Testing
 @testable import LATV
 
-extension QuietSuites {
+extension QueueSuites {
     /// Films in pieces, all the way: a web server that misbehaves, the byte store, the server in the app, and AVPlayer.
-    @MainActor @Suite(.timeLimit(.minutes(3)), .goesFirst) struct StoredFilmTests {
+    @MainActor @Suite(.timeLimit(.minutes(3))) struct StoredFilmTests {
         /// One film in one player.
         @MainActor private final class Scene {
             let film: FragmentedFilm
@@ -87,7 +87,9 @@ extension QuietSuites {
 
             for place in [31.3, 12.7, 36.1] {
                 let began = Self.now
-                #expect(await scene.item.land(at: place).map { abs($0 - place) < 0.3 } == true)
+                let target = CMTime(seconds: place, preferredTimescale: 600)
+                #expect(await scene.item.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero))
+                #expect(abs(scene.time - place) < 0.3)
                 await eventually("a picture at \(place)") { scene.hasPicture }
                 await eventually("moving at \(place)") { scene.time > place + 0.5 }
                 #expect(Self.now - began < 5)
@@ -148,10 +150,10 @@ extension QuietSuites {
         @Test func silentSourceForAMinute_goesOn() async throws {
             let clip = try await FragmentedClip.shared()
             let limit = Int(clip.places[1].upperBound), began = Self.now, silence = 60.0
-            let scene = try await Scene { request in
+            let scene = try await Scene(script: { request in
                 guard ProcessInfo.processInfo.systemUptime - began < silence else { return .content }
                 return request.range.upperBound <= limit ? .content : .stop(max(0, limit - request.range.lowerBound))
-            }
+            })
             defer { scene.end() }
             scene.player.play()
             await eventually("moving") { scene.time > 1 }
@@ -170,7 +172,7 @@ extension QuietSuites {
         @Test func silentFilms_doNotHoldUpAnotherOne() async throws {
             let server = MediaServer()
             var silent: [Scene] = []
-            for _ in 0..<8 { silent.append(try await Scene(server: server) { _ in .silence }) }
+            for _ in 0..<8 { silent.append(try await Scene(server: server, script: { _ in .silence })) }
             defer { silent.forEach { $0.end() } }
             for scene in silent {
                 let deadline = Self.now + 10
@@ -228,7 +230,7 @@ extension QuietSuites {
         /// The web server refuses until the item has failed. Then the bytes come.
         @Test func itemThatFailedWhileBytesWereMissing_isRenewedWhenTheyAreThere() async throws {
             let opens = OSAllocatedUnfairLock(initialState: false)
-            let scene = try await Scene { _ in opens.withLock { $0 } ? .content : .status(503) }
+            let scene = try await Scene(script: { _ in opens.withLock { $0 } ? .content : .status(503) })
             defer { scene.end() }
             await eventually("asked for") { scene.playback.isStarved(at: 0) }
 

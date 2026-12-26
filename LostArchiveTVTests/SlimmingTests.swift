@@ -18,15 +18,15 @@ struct SlimmingTests {
     /// Fast enough to hold a lot after a few seconds, and slow enough that a small copy is small.
     private static let pace = "paced-400000"
 
-    fileprivate func library(_ server: TestVideoServer, _ behaviour: String = pace, start: Double = 0) async throws -> Library {
+    private func library(_ server: TestVideoServer, _ behaviour: String = pace, start: Double = 0) async throws -> Library {
         var entries: [String: Library.Entry] = [:]
         for index in 0..<40 { entries["p\(index)"] = .plays([try server.url(behaviour, "p\(index).mp4")]) }
         return Library(good: try await QueueTestClips.shared.clip(seconds: 30), entries, startPosition: start)
     }
 
-    fileprivate func list(_ count: Int = 40) -> ListFeedSource { ListFeedSource(items: { identifiers((0..<count).map { "p\($0)" }) }) }
+    private func list(_ count: Int = 40) -> ListFeedSource { ListFeedSource(items: { identifiers((0..<count).map { "p\($0)" }) }) }
 
-    fileprivate var watching: PlaybackQueue.Configuration {
+    private var watching: PlaybackQueue.Configuration {
         var configuration = PlaybackQueue.Configuration.quick
         configuration.slowAfter = 10
         configuration.stallDeadline = 5
@@ -36,7 +36,7 @@ struct SlimmingTests {
         return configuration
     }
 
-    fileprivate func cellular() -> AsyncStream<NetworkConditions> { AsyncStream { $0.yield(NetworkConditions(isExpensive: true)) } }
+    private func cellular() -> AsyncStream<NetworkConditions> { AsyncStream { $0.yield(NetworkConditions(isExpensive: true)) } }
 
     // MARK: - Small copies
 
@@ -84,6 +84,19 @@ struct SlimmingTests {
         await eventually("given up", within: 1) { queue.slimming == nil }
         await always("plays on", for: 1) { queue.current === watched && watched.video?.asset === asset && queue.isPlayingCurrent }
         #expect(watched.attempts == 0)
+        queue.endSession()
+    }
+
+    @Test
+    func cellular_makesNoCopies() async throws {
+        let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 120))
+        defer { server.stop() }
+        let queue = makeQueue(list(), try await library(server), watching, connectivity: cellular())
+        await eventually("network known") { queue.network.isExpensive }
+        queue.start()
+        await eventually("watched", within: 20) { (queue.current?.heldBytes ?? 0) > 1_500_000 && queue.next?.isSwipeReady == true }
+        queue.advance()
+        await always("no copy", for: 3) { queue.slimming == nil }
         queue.endSession()
     }
 
@@ -333,37 +346,17 @@ struct SlimmingTests {
         queue.endSession()
     }
 
-}
-}
-
-extension SideBySideSuites {
-/// The ones of these tests that mostly wait.
-@MainActor
-struct SlimmingWaitTests {
-    private let base = QueueSuites.SlimmingTests()
-
-    @Test
-    func cellular_makesNoCopies() async throws {
-        let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 120))
-        defer { server.stop() }
-        let queue = makeQueue(base.list(), try await base.library(server), base.watching, connectivity: base.cellular())
-        await eventually("network known") { queue.network.isExpensive }
-        queue.start()
-        await eventually("watched", within: 20) { (queue.current?.heldBytes ?? 0) > 1_500_000 && queue.next?.isSwipeReady == true }
-        queue.advance()
-        await always("no copy", for: 3) { queue.slimming == nil }
-        queue.endSession()
-    }
+    // MARK: - Servers in trouble
 
     /// After an error of the server the player waits without asking again, and reports nothing.
     @Test
     func videoOnScreen_asksAgain_afterTheServerWasDown() async throws {
         let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 120))
         defer { server.stop() }
-        var configuration = base.watching
+        var configuration = watching
         // The queue would start over with a new player. That has to stay the second choice.
         configuration.stallDeadline = 60
-        let queue = makeQueue(base.list(), try await base.library(server, "flaky-70000"), configuration)
+        let queue = makeQueue(list(), try await library(server, "flaky-70000"), configuration)
         queue.start()
         await eventually("plays", within: 20) { queue.isPlayingCurrent && (queue.current?.lastReading?.time ?? 0) > 1 }
         let slot = try #require(queue.current), player = slot.player

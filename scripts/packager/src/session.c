@@ -36,6 +36,7 @@ packager_result packager_open(const packager_source *source, const packager_opti
     s->source.outside = *source;
     s->options = *options;
     s->picture.index = s->sound.index = s->busiest_picture = s->busiest_sound = -1;
+    s->sound_phase = NONE;
 
     packager_result result = PACKAGER_OK;
     if (source->size <= 0 || !source->read) result = fail(s, PACKAGER_NOT_THIS_WAY, "a film without bytes");

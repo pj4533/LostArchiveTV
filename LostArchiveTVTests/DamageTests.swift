@@ -10,8 +10,9 @@ import Foundation
 import Testing
 @testable import LATV
 
-extension SideBySideSuites {
+extension QueueSuites {
 @MainActor
+@Suite(.serialized)
 struct DamageTests {
     private func list(_ names: [String]) -> ListFeedSource { ListFeedSource(items: { identifiers(names) }) }
 
@@ -78,9 +79,7 @@ struct DamageTests {
         #expect((places.last ?? 0) > 32, "\(places.last ?? 0)")
         #expect(places.contains { $0 > 16 && $0 < 30 }, "no more is left out than needed")
         #expect(zip(places, places.dropFirst()).allSatisfy { $1 > $0 - 1.5 }, "never back to an earlier place")
-        // After it has played on for five seconds. On a busy Mac the last step ends a second later in the film.
-        await eventually("the steps are short again") { queue.current?.skips == 0 }
-        #expect(queue.current?.isUnavailable == false)
+        #expect(queue.current?.isUnavailable == false && queue.current?.skips == 0)
         queue.endSession()
     }
 

@@ -105,6 +105,35 @@ struct DamagedFilmTests {
         #expect(abs(try #require(parts.first).timeMapping.target.duration.seconds - (heard.first?.seconds ?? 0)) < 0.002)
     }
 
+    /// In sound that is not compressed every moment is a sample: 2.9 million of them in this minute.
+    ///
+    /// - Parameters:
+    ///   - lost: so many keyframes, two seconds apart.
+    ///   - more: bytes that are lost behind the last of them. Then the film begins with the next one.
+    @Test(arguments: [(lost: 5, more: 0), (25, 0), (5, 777)], [0, 7])
+    func uncompressedSound_isRestored(_ cut: (lost: Int, more: Int), soundAhead: Int) async throws {
+        // Arrange
+        let whole = try await RepeatedFilm(times: 15, hasIndexAtEnd: true, soundAhead: soundAhead, isPlain: true)
+
+        // Act
+        let film = try #require(try await Self.restored(Data(whole.data.dropFirst(whole.keyframes[cut.lost] + cut.more))))
+
+        // Assert
+        #expect(film.damage == .onlyTheEnd)
+        let begin = 2 * (cut.lost + (cut.more > 0 ? 1 : 0)), index = try await MP4Index.open(film, fileBytes: film.size)
+        #expect(try await Self.content(.picture, of: film, film.size).count == (60 - begin) * 10)
+        let track = try #require(index.tracks.first { $0.kind == .sound })
+        guard case .single(let delay, let start, _) = track.edits else { Issue.record("several edits"); return }
+        // Of the sound ahead of the pictures, what belongs to the first of them did not arrive, unless a later keyframe is the first
+        let late = cut.more == 0 ? soundAhead * RepeatedFilm.plainChunk : 0
+        #expect(Int(delay - start) == late)
+        #expect(track.sampleCount == (60 - begin) * 48_000 - late)
+        var sound = Data()
+        for stretch in try await index.reader(for: track).stretches() { sound += try await film.exactly(stretch.place..<stretch.endPlace) }
+        let period = (0..<40).map(RepeatedFilm.plainSound).reduce(Data(), +), all = (0..<15).reduce(into: Data()) { all, _ in all += period }
+        #expect(sound == all.suffix(track.sampleCount * 2))
+    }
+
     /// Real uploads exist of which only the sound and the last black pictures arrived.
     @Test func noKeyframeLeft_isRefused() async throws {
         let clip = try Self.clip("end-only.mov"), index = try #require(clip.range(of: Data("moov".utf8), options: .backwards)).lowerBound - 4

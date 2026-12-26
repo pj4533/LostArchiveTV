@@ -78,6 +78,7 @@ extension PlaybackQueue {
         slot.loadStarted = now
         slot.loadBegan = slot.loadBegan ?? now
         slot.lastProgress = now
+        slot.toldPriority = priority(of: slot)
         session.use(priority(of: slot))
         open(slot, session)
     }
@@ -96,7 +97,7 @@ extension PlaybackQueue {
             switch result {
             case .success(let asset):
                 self.createPlayer(slot, asset: asset)
-                self.build(slot, session)
+                self.build(slot, session, from: slot.startTime)
             case .failure(let error):
                 slot.opening = nil
                 self.filmFailed(slot, error)
@@ -106,12 +107,78 @@ extension PlaybackQueue {
         }
     }
 
+    // MARK: - First seconds without a player
+
+    /// Whether this slot gets its first seconds from `prepareFilm`. Next to the screen a film needs its player anyway, and one
+    /// whose picture only a player can decode gets its first seconds like a file.
+    func primesWithoutPlayer(_ slot: QueueSlot) -> Bool {
+        guard slot.source?.method == .indexed, !slot.isPrimed, !slot.primesWithPlayer else { return false }
+        return slot !== current && !liveIDs.contains(slot.id)
+    }
+
+    /// Loads the first seconds of a film and decodes its first picture, without a player: the film makes its pieces from the bytes
+    /// in the store, and they stay there. So a film in the stock takes no decoder, and a swipe to it finds the very picture that
+    /// its player starts with. Until it is done, the slot loads without a player, as in `openFilm`.
+    func prepareFilm(_ slot: QueueSlot) {
+        guard slot.video != nil, let source = slot.source, source.isStored else { return }
+        slot.releasePlayer()
+        guard let session = takeSession(slot) else {
+            slot.failures[source.id] = .needs(.method([source.method]))
+            return useNextSource(slot)
+        }
+        slot.state = .buffering
+        slot.loadStarted = now
+        slot.loadBegan = slot.loadBegan ?? now
+        slot.lastProgress = now
+        slot.isPreparing = true
+        slot.toldPriority = priority(of: slot)
+        session.use(priority(of: slot))
+        let start = startPlace(of: slot)
+        slot.opening = Task { [weak self, weak slot, number = slot.loadNumber] in
+            let result: Result<PrimedStart, Error>
+            do { result = .success(try await session.prepare(from: start)) } catch { result = .failure(error) }
+            guard let self, let slot, slot.loadNumber == number, slot.session === session, !Task.isCancelled else { return }
+            slot.opening = nil
+            slot.isPreparing = false
+            switch result {
+            case .success(let primed): self.filmPrepared(slot, primed)
+            case .failure(let error) where [.needsPlayer, .decodeFailed].contains(FilmFailure(error)):
+                // Everything is loaded, and only a player has the decoder. Or the picture could not be decoded here, which a
+                // player has to confirm before it counts against the video. The next plan gives it one, when there is a place.
+                slot.primesWithPlayer = true
+                slot.state = .idle
+            case .failure(let error): self.filmFailed(slot, error)
+            }
+            self.publish()
+            self.scheduleUpdate()
+        }
+    }
+
+    private func filmPrepared(_ slot: QueueSlot, _ primed: PrimedStart) {
+        slot.holdsData = true
+        slot.heldBytes = slot.session?.heldBytes ?? primed.bytes
+        if slot.heldBytes > 0 { slot.knownBytes = slot.heldBytes }
+        if let resume = slot.resumeTime, abs(primed.time - resume) > 1 {
+            // Where the user left, the film goes on at that very moment, and not at the keyframe before it. The pieces around it
+            // are the same ones, but the picture is not.
+            markPrimed(slot, at: resume)
+        } else {
+            markPrimed(slot, at: primed.time)
+            if let picture = primed.picture { slot.picture = picture }
+        }
+        slot.state = .idle
+        SwipeMetrics.event("slot_primed", ["feed": configuration.feedName, "id": slot.identifier, "slot": "\(slot.number)",
+                                           "ms": "\(Int((now - slot.loadStarted) * 1000))", "attempts": "\(slot.attempts)",
+                                           "mb": String(format: "%.1f", Double(slot.heldBytes) / 1_000_000),
+                                           "why": "stored", "method": slot.methodName, "host": slot.source?.host ?? ""])
+        loadSucceeded(slot)
+    }
+
     /// Makes the film from where the player starts until it can start. A player asks only for as much as it wants to have ahead,
     /// and that can be a single piece, with which no film counts as ready. What is asked for here is awaited, so the slot is
     /// starved meanwhile and not stuck.
-    private func build(_ slot: QueueSlot, _ session: FilmSession) {
+    private func build(_ slot: QueueSlot, _ session: FilmSession, from place: Double) {
         guard slot.player != nil else { return }
-        let place = slot.startTime
         slot.opening = Task { [weak self, weak slot, number = slot.loadNumber] in
             let failure: Error?
             // The asset that comes with it is for nobody: the player has its own
@@ -128,8 +195,26 @@ extension PlaybackQueue {
         }
     }
 
-    private func priority(of slot: QueueSlot) -> StorePriority {
+    /// While a film loads: its player is not always in the piece that `build` began with, for example when it prefers a keyframe
+    /// nearby. It has what it wants then, so nobody asks for the rest, and the film would look stuck with half of what it needs.
+    func buildWhereItIs(_ slot: QueueSlot, _ snapshot: SlotReadiness.Snapshot) {
+        guard slot.isStored, slot.opening == nil, let session = slot.session else { return }
+        let stretch = session.stretch(from: snapshot.time)
+        guard !stretch.isEnough, !stretch.isAwaited else { return }
+        build(slot, session, from: snapshot.time)
+    }
+
+    func priority(of slot: QueueSlot) -> StorePriority {
         slot === current ? .current : liveIDs.contains(slot.id) ? .neighbour : .stock
+    }
+
+    /// From `checkDeadlines`, while a film loads: a swipe can bring it nearer, and then its bytes go first.
+    func tellPriority(_ slot: QueueSlot) {
+        guard let session = slot.session else { return }
+        let priority = priority(of: slot)
+        guard slot.toldPriority != priority else { return }
+        slot.toldPriority = priority
+        session.use(priority)
     }
 
     /// What a player of a film needs, and a player of a file does not.
@@ -139,14 +224,7 @@ extension PlaybackQueue {
         slot.forwardBuffer = item.preferredForwardBufferDuration
         // An Apple TV cannot reach a server inside this app. The picture stays here, and the sound goes to the route.
         player.allowsExternalPlayback = false
-        // A list of pieces carries no title, so the lock screen would show none
-        if let title = slot.video?.title {
-            let name = AVMutableMetadataItem()
-            name.identifier = .commonIdentifierTitle
-            name.value = title as NSString
-            name.extendedLanguageTag = "und"
-            item.externalMetadata = [name]
-        }
+        slot.toldPriority = priority(of: slot)
         slot.session?.use(priority(of: slot))
     }
 
@@ -192,18 +270,69 @@ extension PlaybackQueue {
         return !isStarved(slot) && session.stretch(from: filmPlace(slot)).isEnough
     }
 
-    /// An item of a starved film has ended. Such an item never goes on, so the film gets a new one at the same place, and no
-    /// attempt is counted.
+    // MARK: - Going on
+
+    /// How long after a film has waited for bytes its item may stand still before it counts as dead. Such an item says nothing.
+    private var deadAfterStarving: Double { configuration.stallDeadline * 4 + 2 }
+
+    /// An item of a film has ended, or stands still. When missing bytes explain that, or the server in this app could not be
+    /// reached, the film is not to blame: it gets a new item at the same place as soon as enough bytes are there, which can take
+    /// minutes. An item that has ended never goes on by itself. No attempt is counted, nothing is noted against the source, and
+    /// the slot does not become slow by this.
     ///
-    /// - Returns: false when the film is not starved, and the failure is one.
-    func reopenStarvedFilm(_ slot: QueueSlot) -> Bool {
-        guard isStarved(slot) else { return false }
+    /// - Parameters:
+    ///   - error: what the item said, if anything.
+    ///   - isLate: the item says nothing and does not go on, although nothing is missing now.
+    /// - Returns: false when nothing of that kind explains it, and the failure is one.
+    @discardableResult
+    func renew(_ slot: QueueSlot, after error: Error?, isLate: Bool = false) -> Bool {
+        guard let session = slot.session, slot.player != nil else { return false }
+        // An item that waited too long for its bytes is dead, and its status stays "ready"
+        let wasStarved = isLate && slot.starvedAt.map { now - $0 < deadAfterStarving } ?? false
+        let isStarving = isStarved(slot) || wasStarved
+        guard isStarving || StoredFilmPlayback.isTransport(error) else { return false }
+        // Or a paused film would start again by itself
+        if slot === current { noticeUserPause() }
         rememberPosition(slot)
-        SwipeMetrics.event("slot_starved", ["feed": configuration.feedName, "id": slot.identifier, "method": slot.methodName])
-        // Keeps the time since the load began: a starved film is slow, and in Home ready ones go ahead of it
-        let began = slot.loadStarted
-        openFilm(slot)
-        if slot.state == .buffering { slot.loadStarted = began }
+        let place = startPlace(of: slot)
+        let isMissing = isStarving || session.isStarved(at: place)
+        let since = now
+        // A film that had been playing starts to count anew. One that was loading is as slow as it was, and in Home ready
+        // ones go ahead of it.
+        let began = slot.state == .ready ? now : slot.loadStarted
+        slot.releasePlayer()
+        slot.state = .buffering
+        slot.loadStarted = began
+        slot.lastProgress = now
+        slot.toldPriority = priority(of: slot)
+        session.use(priority(of: slot))
+        slot.opening = Task { [weak self, weak slot, number = slot.loadNumber] in
+            let result: Result<AVURLAsset?, Error>
+            do {
+                // Missing bytes are no verdict on the film, however often they are missing. The bytes may arrive between the
+                // question and the answer, so the question is not asked again. For a server that could not be reached, the
+                // film counts how often that helped at this place.
+                let asset = isMissing ? try await session.reopened(at: place) : try await session.renewal(after: error, at: place)
+                result = .success(asset)
+            } catch { result = .failure(error) }
+            guard let self, let slot, slot.loadNumber == number, slot.session === session, !Task.isCancelled else { return }
+            switch result {
+            case .success(let asset?):
+                SwipeMetrics.event("slot_starved", ["feed": self.configuration.feedName, "id": slot.identifier, "method": slot.methodName,
+                                                    "s": String(format: "%.1f", self.now - since), "at": String(format: "%.1f", place)])
+                self.createPlayer(slot, asset: asset)
+            case .success(nil):
+                // Nothing was missing: this way has failed with everything it needs
+                slot.opening = nil
+                slot.isPrimed = false
+                self.sourceFailed(slot, .wrongMethod, isShort: false, step: "renew")
+            case .failure(let error):
+                slot.opening = nil
+                self.filmFailed(slot, error)
+            }
+            self.publish()
+            self.scheduleUpdate()
+        }
         publish()
         return true
     }
@@ -212,6 +341,7 @@ extension PlaybackQueue {
     func waitForFilm(_ slot: QueueSlot) {
         slot.lastProgress = now
         slot.pictureDue = nil
+        if slot.player != nil { slot.starvedAt = now }
     }
 
     /// From `checkDeadlines`, for a film that is not starved and still has not moved on within its deadline. No error ever comes
@@ -219,6 +349,8 @@ extension PlaybackQueue {
     func checkFilm(_ slot: QueueSlot) {
         // Neither waiting for bytes nor open
         guard slot.player != nil else { return filmFailed(slot, FilmFailure.unknown("opening")) }
+        // Its item died while the bytes were missing. They are there now, and a new item finds them.
+        if renew(slot, after: slot.observer?.lastError, isLate: true) { return }
         let isEnough = slot.session?.stretch(from: filmPlace(slot)).isEnough ?? false
         playbackFailed(slot, isEnough ? .wrongMethod : .timedOut)
     }

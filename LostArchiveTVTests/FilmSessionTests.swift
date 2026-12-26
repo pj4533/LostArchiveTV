@@ -283,7 +283,7 @@ extension QueueSuites {
         }
 
         /// How different two pictures are on average, of 255.
-        private static func distance(_ one: CGImage, _ other: CGImage) -> Double {
+        static func distance(_ one: CGImage, _ other: CGImage) -> Double {
             func pixels(_ image: CGImage) -> [UInt8] {
                 var pixels = [UInt8](repeating: 0, count: 128 * 96)
                 pixels.withUnsafeMutableBytes { raw in

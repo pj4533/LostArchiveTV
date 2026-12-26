@@ -31,7 +31,7 @@ xcodebuild -scheme LostArchiveTV -destination 'platform=iOS Simulator,name=iPhon
 ```
 
 - Always pass `-destination`. If that simulator does not exist, pick one from `xcrun simctl list devices available`, and use `id=<UDID>` when two have the same name.
-- A full test run takes about eight minutes, because many tests play real videos. The times it reports for tests in `QuietSuites` and `SideBySideSuites` include the wait for their turn; lines with `TOOK` have the real ones.
+- A full test run takes several minutes, because many tests play real videos.
 
 ### Build Process Guidelines
 1. **Use an agent for builds**: it runs the build command and reports back only errors and warnings
@@ -63,6 +63,7 @@ All of these are in `LostArchiveTV/`:
 - `Views/Components/` - Reusable UI components, such as the pager and the player buttons
 - `ViewModels/` - View models using @MainActor
 - `Services/` - Playback queue, networking, storage, export
+- `Services/Media/` - The byte store and the other playback methods
 - `Protocols/` - `FeedItem` and `VideoControlProvider`
 
 Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored data of released versions in `Fixtures/`.
@@ -71,6 +72,7 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - **One `PlaybackQueue` per feed** owns the videos, their players, preloading, history and recovery. Views and view models read from it and never create a player for a feed. See `docs/preloading_and_cacheing.md`.
 - **MVVM**: `BaseVideoViewModel` → `QueueFeedViewModel` → `VideoPlayerViewModel` (Home) or `ListFeedViewModel` → `SearchViewModel`, `FavoritesViewModel`. The lists themselves are `BaseFeedViewModel` → `SearchFeedViewModel`, `FavoritesFeedViewModel`.
 - **Protocols at the edges**: `FeedSource` supplies the entries of a feed. `VideoControlProvider` is what the player controls need. `FeedItem` is a row in a list.
+- **Playback methods**: a video is played from its address (`direct`), or from the byte store through a `FilmSession` that all its owners share. The other methods are switched off in `PlaybackSwitches`. See `docs/playback_methods.md`.
 - **Dependencies are passed in**: a queue takes its feed source, resolver, configuration and connectivity stream. Services take their `UserDefaults`, session settings or address.
 
 ### Stored Data
@@ -90,12 +92,15 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - **PlaybackQueue**: see above. `QueueSlot` is one place in it
 - **Proof**, **Need**: The only two reasons to stop trying a video, see `PlaybackQueue+Verdicts`
 - **FeedSource**: `RandomFeedSource` for Home, `ListFeedSource` for lists
-- **VideoResolver**: Turns an identifier into a playable video
+- **VideoResolver**: Turns an identifier into a playable video and its sources
 - **PlayableFileSelector**: Picks the files of an item that iOS can play
 - **RowPreparer**: Prepares the videos of list rows before one is tapped
 - **VideoPlaybackManager**: Playback controls and clock for the player on screen
 - **PreloadingIndicatorManager**: Colours the screen edge from the queue on screen
 - **MemoryBudget**, **MemoryLedger**: How much video data the queues may hold, from the memory of the device and the app. Whoever needs memory for a while reserves it there
+- **MethodRouter**, **PlaybackSwitches**: Which ways a video is tried in, and which are switched on
+- **FilmSessions**: One `FilmSession` for each file and method, see `PlaybackQueue+Films`
+- **RangeStore**, **MediaServer**: Load ranges of films, and serve their pieces to AVPlayer inside the app
 - **SwipeMetrics**: `EVT` log lines about swipes and loading, read by `scripts/swipetest.py`. **LandingWatch** counts the stalls after a landing
 - **FixedFeed**: Debug builds only. Plays the fixed list of `scripts/fixedfeed.py`
 
@@ -128,11 +133,8 @@ Never start an endless animation with `withAnimation`: every layout change of th
 - Follow `[ServiceName]Tests.swift` naming convention
 - Structure tests with clear Arrange/Act/Assert pattern
 - Never use `UserDefaults.standard` in a test. `TestDefaults` gives each test an empty domain of its own
-- Suites that play videos go into one of three groups (`Helpers/TestGroups.swift`). A test alone takes the time of the whole run, so choose the first group that fits:
-  - `extension QuietSuites`: a film without a queue, in a player of its own or without one. Two at a time, beside everything else
-  - `extension SideBySideSuites`: tests that mostly wait, for a deadline, a slow server or a film. Four at a time. They must not use what the whole app shares (`.shared` objects, static variables, `NotificationCenter.default`, the app's memory) or check that something takes less than about a second
-  - `extension QueueSuites`: everything else, one at a time. For checks of speed or memory, and for tests that send a notification to the whole app
-- Do not put `.serialized` on a suite in the first two groups, unless its tests share something. Then add `.goesFirst`, so that the group does not wait for it in the end. Wait with `eventually`, not with a fixed sleep. Only a check that something does not happen needs a fixed time, with `always`
+- A suite that plays videos or measures time goes into `extension QueueSuites` (`Helpers/TestGroups.swift`), which runs its tests one at a time. Only tests that mainly wait go into `extension WaitingSuites`, which runs two at a time, before the others. They must not check how long something takes, how often a player waited, where it is in the film, or anything that the whole app shares. When in doubt, use `QueueSuites`
+- Every second that a test waits is a second of the full run. Wait with `eventually` for what has to happen, and use a fixed time, with `always`, only for what must not happen
 - Test media is generated, and `TestVideoServer` and `LocalServer` stand in for slow or failing servers. Tests must not need the internet
 
 ## Code Style Rules
@@ -156,6 +158,9 @@ Never start an endless animation with `withAnimation`: every layout change of th
 
 ### How the App Works
 - **docs/preloading_and_cacheing.md** - The playback queue: preloading, retries and recovery
+- **docs/playback_methods.md** - The ways to play a file, their sessions, the queue's rules for them and the switches
+- **docs/media_server.md** - The server inside the app and how AVPlayer treats it
+- **docs/indexed_films.md** - MP4 fragments made from the index of a file
 - **docs/packaged_films.md** - Films that FFmpeg puts into MP4 pieces for AVPlayer, and converts where iOS has no decoder
 - **docs/clip_types.md** - Kinds of video files that need special care, their tests, and how to add one
 - **docs/damaged_films.md** - Uploads without a start, an end or an index, and what can be played of them

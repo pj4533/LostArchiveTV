@@ -9,7 +9,7 @@ import os
 import Testing
 @testable import LATV
 
-extension QuietSuites {
+extension QueueSuites {
     /// Films played from their index, all the way: a slow or failing web server, the byte store, the server in the app, and AVPlayer.
     @MainActor @Suite(.timeLimit(.minutes(3))) struct IndexedSessionTests {
         @MainActor private final class Scene {
@@ -97,6 +97,38 @@ extension QuietSuites {
             if let level = scene.watched.level, try await scene.session.film().sound != nil { #expect(level > -40) }
         }
 
+        // MARK: - Sound that is not all there, or very much
+
+        /// AVPlayer plays packets one right after the other. A pause that is not filled exactly makes all sound behind it come early, until
+        /// the next jump. Here it did by up to 1.5 s.
+        @Test(arguments: [40..<133, 47..<60]) func soundAfterAPause_isInStep(pause: Range<Int>) async throws {
+            let film = try await RepeatedFilm(times: 4, pause: pause), scene = try await Scene(film.data)
+            defer { scene.end() }
+            scene.player.play()
+            // The first packet belongs before the film
+            let quiet = Double(pause.lowerBound - 1) * 0.064..<Double(pause.upperBound - 1) * 0.064
+            await eventually("two flashes after the pause", within: 25) { scene.watched.time > quiet.upperBound + 4.2 }
+            let heard = scene.watched.flashes.filter { !quiet.contains($0) }
+            #expect(heard.count >= 3)
+            guard let tones = scene.watched.tones else { return }
+            for flash in heard { #expect(tones.contains { abs($0 - flash) < 0.05 }, "\(flash) in \(tones)") }
+            #expect(!tones.contains { quiet.contains($0 + 0.05) }, "\(tones)")
+        }
+
+        /// 48,000 samples a second. With a row for each, AVPlayer took longer to read a fragment than to play it, and stood still after a jump.
+        @Test func uncompressedSound_playsAndJumps() async throws {
+            let film = try await RepeatedFilm(times: 10, isPlain: true), scene = try await Scene(film.data)
+            defer { scene.end() }
+            scene.player.play()
+            await eventually("two flashes") { scene.watched.time > 3.3 }
+            for place in [22.2, 10.3] {
+                #expect(await scene.watched.seek(to: place))
+                await eventually("a flash after \(place)", within: 6) { scene.watched.flashes.contains { $0 > place && $0 < place + 2 } }
+            }
+            #expect(scene.watched.flashes.allSatisfy(RepeatedFilm.isFlash), "\(scene.watched.flashes)")
+            expectSync(scene.watched)
+        }
+
         // MARK: - Controls
 
         @Test func jump_landsExactly_andLoadsNothingBetween() async throws {
@@ -107,7 +139,8 @@ extension QuietSuites {
             // Each more than half a second before a flash: the listener gets nothing of the first moment after a jump
             for place in [3000.2, 1201.3, 5900.0] {
                 let before = scene.web.sentBytes, began = ProcessInfo.processInfo.systemUptime
-                #expect(await scene.watched.item.land(at: place).map { abs($0 - place) < 0.3 } == true)
+                #expect(await scene.watched.seek(to: place))
+                #expect(abs(scene.watched.time - place) < 0.3)
                 await eventually("a flash after \(place)") { scene.watched.flashes.contains { $0 > place && $0 < place + 4 } }
                 print("SESSION jump to \(place): \(ProcessInfo.processInfo.systemUptime - began) s, \(scene.web.sentBytes - before) bytes")
                 #expect(scene.web.sentBytes - before < 1_500_000)

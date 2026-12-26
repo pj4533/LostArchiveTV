@@ -104,9 +104,11 @@ packager_result converted_make(packager_session *s, int piece, bool alone, packa
         if (!s->header) result = make_header(s);
         s->written_count = 0;       // else the header would pass for a piece
         if (result == PACKAGER_OK && piece >= 0) result = make_piece(s, piece, alone, facts);
-        if (result != PACKAGER_NO_ENCODER) break;
+        if (result != PACKAGER_NO_ENCODER && result != PACKAGER_NO_MEMORY) break;
+        // An encoder for whose pictures there was no memory has lost them, and says so for ever
         encoder_close(&s->painter);
         s->run.is_open = false;
+        if (result == PACKAGER_NO_MEMORY) break;
         if (attempt == 0) result = PACKAGER_OK;
     }
     return result;

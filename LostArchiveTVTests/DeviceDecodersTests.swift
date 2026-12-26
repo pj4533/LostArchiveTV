@@ -64,7 +64,7 @@ struct DeviceDecodersTests {
     }
 }
 
-extension QuietSuites {
+extension QueueSuites {
     /// The answers are only worth something if AVPlayer agrees. It says nothing by itself: its clock runs over a black picture.
     @MainActor struct DecoderAnswerTests {
         @Test(arguments: ["ordinary.mp4", "h264-interlaced.mp4", "h264-444.mp4", "h264-10bit.mp4", "h264-lossless.mp4", "prores.mov"])

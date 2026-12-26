@@ -12,7 +12,7 @@ import UIKit
 import os
 @testable import LATV
 
-extension SideBySideSuites {
+extension WaitingSuites {
 /// On one launch in ten, the home page slid to its place over and over. The coloured edge had begun its endless animation
 /// with `withAnimation` at the moment in which the page got its size, so that change was repeated for ever too.
 ///

@@ -15,3 +15,4 @@ Holding a finger on the video plays it at double speed, in every feed.
 | `FastForwardIndicator` | The label at the top |
 | `VideoControlProvider` | `setTemporaryPlaybackRate(rate:)` and `resetPlaybackRate()` |
 | `QueueFeedViewModel` | Ignores the gesture while the video is not ready, because setting a rate starts a player |
+| `PlaybackQueue.followRate` | Loads a film from the byte store twice as far ahead. A file loads ahead by itself |
