@@ -93,6 +93,16 @@ final class QueueSlot: ObservableObject, Identifiable {
     var startsOver = false
     /// It has shown a picture, or was ready to.
     var hadPicture = false
+    /// The copies that did, by file name. Such a copy can be played, whatever happens later or with another one.
+    var shown: Set<String> = []
+    /// When it last showed one.
+    var picturedAt = -Double.infinity
+    /// Copies whose picture failed while no other video showed one either, so that it may be the device.
+    var doubts: Set<String> = []
+    /// Places in a row that no copy could show, and that were passed over.
+    var skips = 0
+    /// The length that the player found.
+    var length: Double?
     /// This load has had a rival, or its time was noted.
     var hadRival = false
     var isTimed = false

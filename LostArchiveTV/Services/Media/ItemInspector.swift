@@ -25,18 +25,38 @@ struct ItemInspector: Sendable {
     /// More refused items than one client normally sees in a minute.
     var isBlocked: Bool { get async { await store.throttle.isBlocked } }
 
-    /// The status with which each address answers now.
-    func statuses(of sources: [PlaybackSource], item: String) async -> [URL: Int?] {
-        await withTaskGroup(of: (URL, Int?).self) { group in
+    /// What each address answers now.
+    func answers(of sources: [PlaybackSource], item: String) async -> [URL: StatusAnswer?] {
+        await withTaskGroup(of: (URL, StatusAnswer?).self) { group in
             for url in Set(sources.map(\.playURL)) {
-                group.addTask { (url, await store.status(of: ArchiveAddress.loadable(url), item: item)) }
+                group.addTask { (url, await ask(url, item: item)) }
             }
-            var found: [URL: Int?] = [:]
-            for await (url, status) in group {
-                found.updateValue(status, forKey: url)
-                if let status, (200..<300).contains(status), let host = url.host { record.noteFile(of: item, host: host) }
-            }
+            var found: [URL: StatusAnswer?] = [:]
+            for await (url, answer) in group { found.updateValue(answer, forKey: url) }
             return found
+        }
+    }
+
+    private func ask(_ url: URL, item: String) async -> StatusAnswer? {
+        let answer = await store.answer(of: ArchiveAddress.loadable(url), item: item)
+        if let answer, answer.isServed {
+            for host in Set([url.host, answer.host].compactMap { $0 }) { record.noteFile(of: item, host: host) }
+        }
+        return answer
+    }
+
+    /// Asks servers that refuse one item for the first byte of another, so that `record` knows whether they refuse this client. For
+    /// a server of which no other item is known, the permanent address of any other item has to do.
+    func askForAnother(than item: String, hosts: Set<String>) async {
+        for host in hosts {
+            let known = record.addresses(on: host, besides: item)
+            // Another one may be gone or private too
+            for (other, url) in (known.isEmpty ? record.permanentAddresses(besides: item) : known).prefix(3) {
+                guard !Task.isCancelled else { return }
+                guard await ask(url, item: other)?.isServed == true else { continue }
+                if known.isEmpty { record.notePermanent(of: other) }
+                break
+            }
         }
     }
 

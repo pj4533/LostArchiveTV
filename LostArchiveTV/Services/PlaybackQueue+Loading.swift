@@ -71,6 +71,8 @@ extension PlaybackQueue {
         slot.isSlow = false
         slot.shortages = 0
         slot.startsOver = false
+        slot.doubts = []
+        slot.skips = 0
     }
 
     // MARK: - Lookup
@@ -104,6 +106,7 @@ extension PlaybackQueue {
     private func lookupSucceeded(_ slot: QueueSlot, _ resolved: ResolvedVideo) {
         slot.sources = resolved.sources
         slot.state = .idle
+        configuration.inspector.record.noteAddresses(of: slot.identifier, resolved.sources)
         if resolved.isListed { itemIsListed(slot) }
         if slot.video == nil {
             slot.video = resolved.video
@@ -138,11 +141,11 @@ extension PlaybackQueue {
 
     // MARK: - Sources
 
-    private func nextSource(of slot: QueueSlot) -> PlaybackSource? {
+    func nextSource(of slot: QueueSlot) -> PlaybackSource? {
         slot.sources.first { slot.failures[$0.playURL] == nil && slot.unfit[$0.file.name] == nil }
     }
 
-    private func useNextSource(_ slot: QueueSlot) {
+    func useNextSource(_ slot: QueueSlot) {
         guard let source = nextSource(of: slot) else { return endRound(slot) }
         // Its requests go on for a minute otherwise, also without a player
         if let old = slot.video?.asset, !allSlots.contains(where: { $0 !== slot && $0.video?.asset === old }) { old.cancelLoading() }
@@ -162,6 +165,7 @@ extension PlaybackQueue {
         let others = slot.sources.filter { $0.file.name == name && $0.isDirect && slot.failures[$0.playURL]?.subject != .method }
         if failure == .noPicture || others.isEmpty {
             slot.unfit[name] = failure
+            if couldBeDevice(failure, slot, name) { slot.doubts.insert(name) } else { slot.doubts.remove(name) }
             Logger.videoPlayback.warning("\(slot.identifier)/\(name) does not play: \(failure.logName)")
         }
     }
@@ -172,6 +176,10 @@ extension PlaybackQueue {
         if !names.isEmpty, names.allSatisfy({ slot.unfit[$0] != nil }) { return everyWayFailed(slot) }
         let failures = Array(slot.failures.values.filter { $0.subject != .method })
         slot.round += 1
+        // The copy that has played is damaged here, and the others are not there. Waiting for them could take for ever.
+        if slot.round >= 2 || failures.allSatisfy({ $0.subject == .absence }), slot.sources.contains(where: {
+            slot.shown.contains($0.file.name) && slot.failures[$0.playURL]?.subject == .method
+        }) { return passDamage(slot) }
         // Unless the servers are in trouble, something is wrong at this place. The beginning is the part of a file that is
         // most likely to be there.
         if !slot.hadPicture, failures.contains(where: { !$0.isServerTrouble && $0.subject != .absence }) { slot.startsOver = true }
@@ -285,6 +293,7 @@ extension PlaybackQueue {
             slot.totalLoaded = snapshot.totalLoaded
             slot.heldBytes = max(slot.heldBytes, snapshot.bytes)
             slot.lastReading = snapshot
+            if let remaining = snapshot.remaining { slot.length = snapshot.time + remaining }
             if abs(slot.bufferedAhead - snapshot.bufferedAhead) >= 0.25 || (snapshot.bufferedAhead == 0) != (slot.bufferedAhead == 0) { slot.bufferedAhead = snapshot.bufferedAhead }
             guard slot.state == .buffering, snapshot.status == .readyToPlay, position(slot, item) else { return }
             if slot === current { playUnlessUserPaused() }
@@ -438,7 +447,9 @@ extension PlaybackQueue {
         // Loaded with few other players around
         let hadRoom = shortageBegan.map { slot.loadStarted > $0 } ?? false
         let isShort = failure == .noResources || (failure == .decodeFailed && !hadRoom)
-        if !isShort, failure == .decodeFailed || failure == .undecodable, place > 0, !slot.startsOver {
+        // One that has played keeps its place, and the other servers and copies are asked for it. At the beginning it would only
+        // play up to the same damage again, for ever.
+        if !isShort, failure == .decodeFailed || failure == .undecodable, place > 0, !slot.startsOver, !slot.hadPicture {
             return tryBeginning(slot, failure)
         }
         slot.releasePlayer()
@@ -487,7 +498,10 @@ extension PlaybackQueue {
     /// may still play. When that has no picture either, it is the file. Unless the device has shown no picture at all
     /// since this one began to load: then it may be the device, and the video gets another try with few players around.
     private func pictureIsMissing(_ slot: QueueSlot) {
-        if (slot.lastReading?.time ?? slot.startTime) > 0 {
+        // It has shown one elsewhere
+        if slot.hadPicture { return playbackFailed(slot, .undecodable) }
+        // On screen the clock runs on over the black picture, so where it stands does not say where it started
+        if min(slot.startTime, slot.lastReading?.time ?? slot.startTime) > 0 {
             tryBeginning(slot, .noPictureHere)
         } else {
             let couldDecode = lastPicture > slot.loadStarted || shortageBegan.map { slot.loadStarted > $0 } ?? false
@@ -537,7 +551,8 @@ extension PlaybackQueue {
                 let patience = isDirect && slot.isOpened && slot.round == 0 ? configuration.directStallDeadline
                     : configuration.stallDeadline * Double(min(slot.round + 1, 4))
                 let limit = slot.isOpened ? patience : Self.openingTime(slot.video?.mp4File.duration, patience: patience)
-                if !slot.hadPicture, let due = slot.pictureDue {
+                // One that has shown its picture may take longer to come back to it, unless something is wrong at this place
+                if !slot.hadPicture || !slot.unfit.isEmpty || slot.skips > 0, let due = slot.pictureDue {
                     // The server has done its part
                     if now - due > SlotReadiness.pictureDeadline { playbackFailed(slot, .noPictureHere) }
                 } else if now - slot.lastProgress > limit {

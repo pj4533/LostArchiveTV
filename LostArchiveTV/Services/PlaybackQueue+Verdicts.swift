@@ -73,16 +73,17 @@ extension PlaybackQueue {
         // In case that no answer comes
         slot.retryAt = now + 30
         slot.resolveTask = Task { [weak self, weak slot, inspector = configuration.inspector, item = slot.identifier, number = slot.loadNumber] in
-            let statuses = await inspector.statuses(of: sources, item: item)
+            let answers = await inspector.answers(of: sources, item: item)
             let isBlocked = await inspector.isBlocked
             guard let self, let slot, slot.loadNumber == number else { return }
             slot.resolveTask = nil
-            self.serversAnswered(slot, statuses, isBlocked: isBlocked)
+            self.serversAnswered(slot, answers, isBlocked: isBlocked)
             self.update()
         }
     }
 
-    private func serversAnswered(_ slot: QueueSlot, _ statuses: [URL: Int?], isBlocked: Bool) {
+    private func serversAnswered(_ slot: QueueSlot, _ answers: [URL: StatusAnswer?], isBlocked: Bool) {
+        let statuses = answers.mapValues { $0?.status }
         SwipeMetrics.event("slot_inspected", [
             "feed": configuration.feedName, "id": slot.identifier, "blocked": "\(isBlocked)",
             "statuses": statuses.values.map { $0.map(String.init) ?? "none" }.sorted().joined(separator: ","),
@@ -94,12 +95,20 @@ extension PlaybackQueue {
         }
         // While nobody answers, nothing is learned
         guard statuses.values.allSatisfy({ $0.map { [401, 403, 404, 410].contains($0) } ?? false }) else { return wait(slot, .badAnswer) }
-        evidence[key, default: GoneEvidence()].add(StatusEvidence.Look(at: now, statuses: statuses))
+        evidence[key, default: GoneEvidence()].add(StatusEvidence.Look(at: now, statuses: statuses, hosts: answers.compactMapValues { $0?.host }))
         guard let known = evidence[key] else { return wait(slot, .fileMissing) }
-        let hosts = Set(statuses.keys.compactMap(\.host))
-        let served = Dictionary(uniqueKeysWithValues: hosts.map { ($0, configuration.inspector.record.fileTimes(host: $0, besides: slot.identifier)) })
-        let found = StatusEvidence(looks: known.looks, listings: known.listings, served: served, isBlocked: isBlocked)
+        let record = configuration.inspector.record, item = slot.identifier
+        let hosts = Set(known.looks.flatMap(\.refusing))
+        let found = StatusEvidence(
+            looks: known.looks, listings: known.listings,
+            served: Dictionary(uniqueKeysWithValues: hosts.map { ($0, record.fileTimes(host: $0, besides: item)) }),
+            strangers: hosts.filter { record.addresses(on: $0, besides: item).isEmpty },
+            elsewhere: record.permanentTimes(besides: item), isBlocked: isBlocked)
         guard let proof = Proof.from(statuses: found, rules: configuration.proof) else {
+            // It is rare that another video plays from the same server just now, so somebody has to ask for one
+            if !hosts.isEmpty, !isBlocked {
+                Task { [inspector = configuration.inspector] in await inspector.askForAnother(than: item, hosts: hosts) }
+            }
             return wait(slot, .fileMissing, notBefore: (known.looks.first?.at ?? now) + configuration.proof.gap)
         }
         // A copy that is there and cannot be played yet is still a copy
@@ -112,14 +121,9 @@ extension PlaybackQueue {
 
     /// Every copy was here, and none of them played.
     func everyWayFailed(_ slot: QueueSlot) {
-        let failures = Array(slot.unfit.values)
-        if slot.hadPicture, !failures.contains(.noPicture) {
-            // It has played, so it can. Later, and from the beginning.
-            forgetWays(slot)
-            slot.startsOver = true
-            slot.resumeTime = nil
-            return wait(slot, .undecodable)
-        }
+        if slot.doubts.contains(where: { slot.unfit[$0] == .decodeFailed }) { return waitForDecoder(slot) }
+        // It has played, so it can. What another copy does says nothing about the one that did.
+        if slot.shown.contains(where: { slot.unfit[$0].map { $0 != .noPicture } ?? false }) { return passDamage(slot) }
         // The player knows only what it was sent. A page in place of the file looks like a file of no known kind, and so does
         // status 403 (iOS 27).
         guard let name = slot.unfit.first(where: { ![.noPicture, .decodeFailed].contains($0.value) })?.key,
@@ -150,15 +154,18 @@ extension PlaybackQueue {
     private func conclude(_ slot: QueueSlot) {
         let tried = slot.unfit.mapValues { _ in Set([PlaybackMethod.direct]) }
         // The place where it should have started, and the beginning
-        let found = DecodeEvidence(tried: tried, places: slot.startsOver ? 2 : 1, didDecodeAnother: now - lastPicture < 60)
+        let isDoubtful = !slot.doubts.isEmpty
+        let found = DecodeEvidence(tried: tried, places: slot.startsOver ? 2 : 1, didDecodeAnother: !isDoubtful)
         let proof = Proof.from(decoding: found, enabled: configuration.methods)
-        end(slot, proof.map { .proven($0) } ?? .setAside(missingMethods))
+        if isDoubtful { noteDoubts(slot) }
+        end(slot, proof.map { .proven($0) } ?? .setAside(missingMethods), isDoubtful: isDoubtful)
     }
 
     // MARK: - The end
 
     /// The queue stops trying. This is the only way for a video to be passed over.
-    func end(_ slot: QueueSlot, _ verdict: Verdict) {
+    /// - Parameter isDoubtful: the device may be the reason, so it holds only until another video shows its picture.
+    func end(_ slot: QueueSlot, _ verdict: Verdict, isDoubtful: Bool = false) {
         let reasons = slot.unfit.values.map(\.logName).sorted().joined(separator: ",")
         switch verdict {
         case .proven(let proof):
@@ -170,7 +177,11 @@ extension PlaybackQueue {
         }
         evidence[slot.identifier] = nil
         if let key = fileKey(of: slot) { evidence[key] = nil }
-        if let name = slot.descriptor.chosenFile, slot.video != nil { endedVideos[slot.identifier, default: [:]][name] = verdict }
+        if let name = slot.descriptor.chosenFile, slot.video != nil {
+            endedVideos[slot.identifier, default: [:]][name] = verdict
+            let key = VideoKey(item: slot.identifier, file: name)
+            if isDoubtful { doubtful.insert(key) } else { doubtful.remove(key) }
+        }
         // An item can hold other videos that play
         let isWholeItem = slot.video.map { endedVideos[slot.identifier]?.count ?? 0 >= $0.totalFiles } ?? true
         let twins = allSlots.filter { other in
@@ -200,6 +211,7 @@ extension PlaybackQueue {
     /// Forgets the verdicts that may not hold any more: a server that had lost a file can have it again.
     /// - Parameter everything: the user asked for it.
     func reviewVerdicts(everything: Bool) {
+        examineDoubtful()
         let holds: (Verdict) -> Bool = { !everything && $0.isLasting }
         let kept = unplayable.filter { holds($0.value) }
         if kept.count != unplayable.count { unplayable = kept }

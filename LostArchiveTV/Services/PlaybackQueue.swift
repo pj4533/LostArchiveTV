@@ -243,6 +243,10 @@ final class PlaybackQueue: ObservableObject {
     @Published var unplayable: [String: Verdict] = [:]
     /// The same for single videos of an item, by identifier and file name. Also in a list, where the same one can come again.
     var endedVideos: [String: [String: Verdict]] = [:]
+    /// Videos that were set aside although it may have been the device, see `PlaybackQueue+Damage`.
+    var doubtful: Set<VideoKey> = []
+    /// When a copy last failed in a way that may have been the device's fault.
+    var doubtedAt: [VideoKey: Double] = [:]
     /// By identifier, and by identifier and file name.
     var evidence: [String: GoneEvidence] = [:]
     /// Videos in a row that were passed over.
@@ -433,6 +437,8 @@ final class PlaybackQueue: ObservableObject {
         if slot.state == .waiting { slot.retryAt = now }
         // There may be room for it now
         if slot.state == .setAside(.memory) { examineAgain(slot) }
+        // The device may be fine now
+        if isDoubtful(slot) { examineDoubtful() }
         if slot.isReady, let remaining = slot.lastReading?.remaining, remaining < 0.5 {
             slot.player?.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
         }
