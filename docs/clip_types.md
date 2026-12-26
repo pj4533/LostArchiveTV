@@ -24,9 +24,11 @@ The tests are in `ClipTypeTests` unless another suite is named. The clips are in
 | --- | --- | --- | --- | --- | --- |
 | Upload that broke off | The index promises more than the file holds. | The Archive's copy is much shorter, yet has more bits per second than the upload. | The complete copy goes first. Without one: no picture 3 s after the data is there means starting at the beginning. | `uploadThatBrokeOff_...` here and in `FileOfNoUseTests`, `cut-off` | `lets_talk_robotics_1998`, `EvolutionOfTheOilIndustry` |
 | Private file | Every server answers 401 or 403, also with a login. Usual for TV recordings. | `"private": "true"` on the file. | Not offered. An item with nothing else is passed over without asking a video server. | `privateFiles_areNotOffered` in `FileOfNoUseTests` | `WTXF_20141010_210000_FOX_29_News_at_Five` |
-| Kind without a decoder | HEVC marked `hev1`, or H.264 with full-size colours (4:4:4). The clock and the sound run over a black screen, without an error. | `reason=noPicture`. `isDecodable` is no proof: it is true for 4:4:4. | Another copy, else unavailable. | `kindsWithoutADecoder_areUnavailable`, `hevc-hev1`, `h264-444` | `vintage-vhs-the-nfl-tv-follies-starring-jonathan-winters`, `tera200211` |
+| Kind without a decoder | HEVC marked `hev1`, or H.264 with full-size colours (4:4:4). The clock and the sound run over a black screen, without an error. | `reason=noPicture`. `isDecodable` is no proof: it is true for 4:4:4. | Another copy, else set aside: loaded once, then left until there is another way to play it. | `kindsWithoutADecoder_areSetAside`, `kindWithoutAMethod_isSetAside_notLoadedAgain`, `hevc-hev1`, `h264-444` | `vintage-vhs-the-nfl-tv-follies-starring-jonathan-winters`, `tera200211` |
 
-Items with nothing but a QuickTime `.mov` (2 of 162 sampled) are not offered either. The app was made to try them once:
+Setting a video aside also frees what it had downloaded, so it costs the others no memory.
+
+Items with nothing but a QuickTime `.mov` (2 of 162 sampled) are set aside without loading anything. The app was made to try them once:
 iOS showed no picture for `trying_new_things_1955` and refused `63414-the-social-security-story-vwr`.
 
 4:4:4 was checked in the simulator only. A phone may differ, and the app decides by the picture, not by the kind.
@@ -127,7 +129,7 @@ would otherwise start over.
 
 ## When a clip breaks
 
-1. Find its lines in the log: `slot_retry`, `slot_slow`, `slot_failed`, `rival_start` and `landed`. Play it alone with
+1. Find its lines in the log: `slot_retry`, `slot_slow`, `slot_failed`, `set_aside`, `rival_start` and `landed`. Play it alone with
    `scripts/swipetest.py run --feed home --ids ID --plan "n*2"`.
 2. Look at `https://archive.org/metadata/ID`: length, size, format and `private` of the file, and the other copies.
 3. If the metadata looks normal, compare the file with `ordinary.mp4` using `ffprobe`: codec and tag, distance of the

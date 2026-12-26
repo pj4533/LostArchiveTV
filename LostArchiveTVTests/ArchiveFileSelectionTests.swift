@@ -230,17 +230,21 @@ struct MetadataAnswerTests {
     private func decode(_ json: String) throws -> ArchiveMetadata { try ArchiveService.decodeMetadata(Data(json.utf8)) }
 
     @Test
-    func removedItems_areUnavailable() {
-        for json in ["{}", #"{"created":1,"d1":"ia1.us.archive.org","dir":"/1/items/a","is_dark":true}"#] {
-            #expect(throws: PlaybackFailure.itemUnavailable) { try decode(json) }
+    func removedItem_isToldFromAnEmptyAnswer() {
+        for dark in ["true", #""true""#] {
+            #expect(throws: PlaybackFailure.itemIsDark) {
+                try decode(#"{"created":1,"d1":"ia1.us.archive.org","dir":"/1/items/a","is_dark":\#(dark)}"#)
+            }
         }
+        // A service in trouble answers like that too
+        for json in ["{}", #"{"created":1,"is_dark":false}"#] { #expect(throws: PlaybackFailure.itemMissing) { try decode(json) } }
     }
 
     @Test
     func unreadableAnswers_areNotTakenForRemovedItems() {
         for json in ["", "<html>Busy</html>", #"{"files":[{"size":"1"}]}"#, #"{"error":"try again"}"#] {
             let error = #expect(throws: (any Error).self) { try decode(json) }
-            #expect(PlaybackFailure(error).recovery == .retry, "\(json)")
+            #expect(PlaybackFailure(error).subject == .trouble, "\(json)")
         }
     }
 

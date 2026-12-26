@@ -158,13 +158,13 @@ struct ClipTypeTests {
     /// iOS has no decoder for these. HEVC marked `hev1`: `vintage-vhs-the-nfl-tv-follies-starring-jonathan-winters`. H.264 with
     /// colours in full size (4:4:4), which AVFoundation even calls decodable: `tera200211`.
     @Test(arguments: ["hevc-hev1", "h264-444"])
-    func kindsWithoutADecoder_areUnavailable(clip: String) async throws {
+    func kindsWithoutADecoder_areSetAside(clip: String) async throws {
         let server = try await TestVideoServer.start(serving: try QueueTestClips.file(clip))
         defer { server.stop() }
         let queue = try await queue(clip, from: server, "ok", start: 10)
         queue.start()
         await eventually("noticed") { queue.next?.isUnavailable == true }
-        #expect(queue.next?.state == .unavailable(.noPicture))
+        #expect(queue.next?.isSetAside == true, "no proof: another way may play them")
         queue.endSession()
     }
 

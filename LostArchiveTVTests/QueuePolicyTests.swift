@@ -81,19 +81,21 @@ struct PlaybackFailureTests {
     }
 
     @Test
-    func lastingFaults_areNotRetriedForever() {
-        #expect(PlaybackFailure(avError(.failedToParse)) == .undecodable)
+    func faultsOfTheFile_areToldFromFaultsOfTheServer() {
+        #expect(PlaybackFailure(avError(.failedToParse)) == .wrongMethod)
+        #expect(PlaybackFailure(avError(.fileFailedToParse)) == .wrongMethod)
+        #expect(PlaybackFailure(avError(.unknown, underlying: status(-8969))) == .wrongMethod)
+        #expect(PlaybackFailure(avError(.serverIncorrectlyConfigured)) == .badAnswer)
+        #expect(PlaybackFailure(avError(.fileFailedToParse, underlying: URLError(.networkConnectionLost) as NSError)) == .offline)
         #expect(PlaybackFailure(avError(.decodeFailed)) == .decodeFailed)
         #expect(PlaybackFailure(avError(.decodeFailed, underlying: status(kVTVideoDecoderBadDataErr))) == .undecodable)
-        #expect(PlaybackFailure(avError(.fileFormatNotRecognized)) == .undecodable)
+        #expect(PlaybackFailure(avError(.fileFormatNotRecognized)) == .wrongMethod)
         #expect(PlaybackFailure(avError(.unknown, underlying: NSError(domain: "CoreMediaErrorDomain", code: -12938))) == .fileMissing)
         #expect(PlaybackFailure(avError(.serverIncorrectlyConfigured,
                                         underlying: NSError(domain: "CoreMediaErrorDomain", code: -12938))) == .fileMissing)
         #expect(PlaybackFailure(NetworkError.serverError(statusCode: 404, message: "")) == .fileMissing)
-        #expect(PlaybackFailure(NetworkError.serverError(statusCode: 403, message: "")) == .itemUnavailable)
-        for failure in [PlaybackFailure.undecodable, .decodeFailed, .fileMissing, .itemUnavailable, .noPlayableFile] {
-            #expect(failure.recovery == .skip)
-        }
+        #expect(PlaybackFailure(NetworkError.serverError(statusCode: 403, message: "")) == .refused(403))
+        for failure in [PlaybackFailure.undecodable, .decodeFailed, .wrongMethod, .noPicture] { #expect(failure.subject == .method) }
     }
 
     private func status(_ code: OSStatus) -> NSError { NSError(domain: NSOSStatusErrorDomain, code: Int(code)) }
@@ -107,7 +109,7 @@ struct PlaybackFailureTests {
             PlaybackFailure(avError(.decodeFailed, underlying: status(kVTVideoDecoderNotAvailableNowErr))),
             PlaybackFailure(avError(.unknown, underlying: status(kVTAllocationFailedErr))),
         ]
-        for failure in failures { #expect(failure == .noResources && failure.recovery == .retry && !failure.isCertain) }
+        for failure in failures { #expect(failure == .noResources && failure.subject == .device) }
     }
 
     @Test
@@ -119,7 +121,7 @@ struct PlaybackFailureTests {
             PlaybackFailure(avError(.unknown, underlying: URLError(.networkConnectionLost) as NSError)),
             PlaybackFailure(avError(.mediaServicesWereReset)), PlaybackFailure(nil),
         ]
-        for failure in failures { #expect(failure.recovery == .retry, "\(failure)") }
+        for failure in failures { #expect([.trouble, .device].contains(failure.subject), "\(failure)") }
     }
 }
 

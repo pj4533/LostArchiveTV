@@ -236,7 +236,7 @@ struct HomeFeedTests {
 
     /// A home feed that offers only these videos. The one named "gone" was removed from the Archive.
     private func makeModel(offering names: [String]) async throws -> VideoPlayerViewModel {
-        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), ["gone": .fails(.itemUnavailable)])
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), ["gone": .fails(.itemIsDark)])
         let source = RandomFeedSource(retryDelay: 0.05) { count, _, _ in
             (0..<count).map { ArchiveIdentifier(identifier: names[$0 % names.count], collection: "test") }
         }
@@ -255,6 +255,9 @@ struct HomeFeedTests {
         }
         await eventually("says so") { saysSo() }
         #expect(!model.isInitializing && model.feedQueue.current == nil)
+        // The proof comes sooner than that second reading
+        try await Task.sleep(for: .seconds(1))
+        await eventually("says so with these settings") { saysSo() }
         await always("stays", for: 1.5) { saysSo() }
 
         // "Try Again" goes back to the loading screen, and then it says so again
@@ -266,6 +269,22 @@ struct HomeFeedTests {
         model.applySettings(HomeFeedPool(presetID: "other", collections: ["test"]))
         #expect(model.errorMessage == nil && model.isInitializing)
         await always("no old message", for: 1.5) { model.errorMessage == nil }
+        model.feedQueue.endSession()
+    }
+
+    /// Set aside is no proof, but for this preset it comes to the same.
+    @Test
+    func presetOfSetAsideVideos_saysItsVideosAreGone() async throws {
+        let odd = Library.Entry.plays([try QueueTestClips.file("h264-444")])
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), ["odd": odd, "mov": .fails(.needs(.method([.packagedCopy])))])
+        let source = RandomFeedSource(retryDelay: 0.05) { count, _, _ in await identifiers((0..<count).map { $0 % 2 == 0 ? "odd" : "mov" }) }
+        let model = VideoPlayerViewModel(favoritesManager: try .isolated(), queue: makeQueue(source, library))
+        let pool = HomeFeedPool(presetID: "test", identifiers: ["odd", "mov"])
+        await eventually("says so") {
+            model.applySettings(pool)
+            return model.errorMessage?.contains("no longer available") == true
+        }
+        #expect(!model.isInitializing && model.feedQueue.unplayable.count == 2)
         model.feedQueue.endSession()
     }
 
@@ -321,7 +340,10 @@ struct HomeFeedTests {
         #expect(state(.ready) == "Paused")
         #expect([.idle, .resolving, .buffering, .waiting].map { state($0) } == Array(repeating: "Loading", count: 4))
         #expect(state(.buffering, offline: true) == "No internet connection")
-        #expect(state(.unavailable(.itemUnavailable), playing: true) == "Not available")
+        if let proof = Proof.from(metadata: MetadataEvidence(answers: [.dark])) {
+            #expect(state(.unavailable(proof), playing: true) == "Not available")
+        }
+        #expect(state(.setAside(.method([.packagedCopy])), playing: true) == "Not available")
     }
 
     /// Issue #77: the settings on the error screen are the way out of a preset without a playable video.

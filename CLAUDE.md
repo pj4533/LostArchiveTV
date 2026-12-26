@@ -88,6 +88,7 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 
 ### Playback
 - **PlaybackQueue**: see above. `QueueSlot` is one place in it
+- **Proof**, **Need**: The only two reasons to stop trying a video, see `PlaybackQueue+Verdicts`
 - **FeedSource**: `RandomFeedSource` for Home, `ListFeedSource` for lists
 - **VideoResolver**: Turns an identifier into a playable video
 - **PlayableFileSelector**: Picks the files of an item that iOS can play

@@ -228,28 +228,30 @@ struct PlaybackQueueFaultTests {
         let good = try await QueueTestClips.shared.clip(seconds: 30)
         let server = try await TestVideoServer.start(serving: good)
         defer { server.stop() }
-        let library = Library(good: good, ["gone": .plays([try server.url("status-404")]), "removed": .fails(.itemUnavailable),
-                                           "empty": .fails(.noPlayableFile)])
+        let library = Library(good: good, ["gone": .plays([try server.url("status-404")]), "removed": .fails(.itemIsDark),
+                                           "empty": .fails(.noVideoInItem)])
         let queue = makeQueue(countingSource(first: ["v0", "gone", "removed", "empty"]), library)
         queue.start()
-        await eventually("proven") { queue.unplayable == ["gone", "removed", "empty"] }
+        await eventually("proven") { Set(queue.unplayable.keys) == ["gone", "removed", "empty"] }
         await eventually("ready") { queue.readyAhead(3) }
-        #expect(queue.allSlots.allSatisfy { !queue.unplayable.contains($0.identifier) })
-        #expect(await library.lookupCount("removed") == 2, "asked twice before giving up")
-        #expect(await library.lookupCount("gone") == 2, "looked up again before giving up")
+        #expect(queue.allSlots.allSatisfy { queue.unplayable[$0.identifier] == nil })
+        #expect(await library.lookupCount("removed") == 1, "the Archive says so itself")
+        #expect(await library.lookupCount("gone") >= 3, "looked up again before each question")
+        #expect(server.requestCount("status-404") >= 4)
         queue.endSession()
     }
 
     @Test
-    func brokenFile_isGivenUpOnlyAfterASecondRound() async throws {
+    func brokenFile_isSetAside_onlyAfterEveryCopyWasTried() async throws {
         let good = try await QueueTestClips.shared.clip(seconds: 30)
         let server = try await TestVideoServer.start(serving: good)
         defer { server.stop() }
         let library = Library(good: good, ["noise": .plays([try server.url("noise"), try server.url("noise", "copy.mp4")])])
         let queue = makeQueue(countingSource(first: ["v0", "noise"]), library)
         queue.start()
-        await eventually("proven") { queue.unplayable == ["noise"] }
-        #expect(await library.lookupCount("noise") >= 3, "looked up again for each round")
+        await eventually("proven") { queue.unplayable["noise"] != nil }
+        if case .proven = queue.unplayable["noise"] { Issue.record("an error of the player is no proof") }
+        #expect(server.requestCount("noise") >= 2)
         queue.endSession()
     }
 
@@ -273,7 +275,7 @@ struct PlaybackQueueFaultTests {
         let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "black"] + (0..<20).map { "b\($0)" }) }), library)
         queue.start()
         await eventually("noticed") { queue.next?.isUnavailable == true }
-        #expect(queue.next?.state == .unavailable(.noPicture))
+        #expect(queue.next?.isSetAside == true)
         #expect(server.behavioursSeen == ["ok"], "the same file from another address is no better")
         #expect(await library.lookupCount("black") == 1)
         queue.endSession()
@@ -317,10 +319,8 @@ struct PlaybackQueueFaultTests {
 
     @Test
     func unplayableVideoOnScreen_isReplacedAtHome() async throws {
-        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), ["v1": .fails(.itemUnavailable), "v2": .never])
-        var configuration = PlaybackQueue.Configuration.quick
-        configuration.backoff = [1]
-        let queue = makeQueue(countingSource(), library, configuration)
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), ["v1": .failsLate(.itemIsDark, seconds: 0.6), "v2": .never])
+        let queue = makeQueue(countingSource(), library)
         queue.start()
         await eventually("started") { queue.isPlayingCurrent }
         for _ in 0..<12 where queue.current?.identifier != "v1" { queue.advance() }
@@ -336,7 +336,7 @@ struct PlaybackQueueFaultTests {
         let good = try await QueueTestClips.shared.clip(seconds: 30)
         let server = try await TestVideoServer.start(serving: good)
         defer { server.stop() }
-        var entries: [String: Library.Entry] = ["v1": .failsLate(.itemUnavailable, seconds: 0.2), "v2": .never]
+        var entries: [String: Library.Entry] = ["v1": .failsLate(.itemIsDark, seconds: 0.2), "v2": .never]
         for index in 3..<30 { entries["v\(index)"] = .plays([try server.url("slow-1", "v\(index).mp4")]) }
         let queue = makeQueue(countingSource(), Library(good: good, entries))
         queue.start()
@@ -353,13 +353,13 @@ struct PlaybackQueueFaultTests {
 
     @Test
     func unplayableVideoInAList_keepsItsPlace_andNeverBlocks() async throws {
-        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), ["b": .fails(.itemUnavailable)])
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), ["b": .fails(.itemIsDark)])
         let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "b", "c", "d"]) }), library)
         queue.start()
         await eventually("known to be gone, and the ones after it ready") {
             queue.isPlayingCurrent && queue.next?.isUnavailable == true && queue.ahead[1].isReady && queue.ahead[2].isReady
         }
-        #expect(queue.advance()?.state == .unavailable(.itemUnavailable), "the user gets to see it")
+        #expect(queue.advance()?.proven == .takenDown, "the user gets to see it")
         await always("stays", for: 0.4) { queue.current?.identifier == "b" }
         #expect(queue.advance()?.identifier == "c" && queue.isPlayingCurrent)
         #expect(queue.goBack()?.identifier == "b")
@@ -393,7 +393,7 @@ struct PlaybackQueueFaultTests {
 
     @Test
     func manyFailuresInARow_slowTheFeedDown_andItRecovers() async throws {
-        let bad = Dictionary(uniqueKeysWithValues: (0..<400).map { ("v\($0)", Library.Entry.fails(.itemUnavailable)) })
+        let bad = Dictionary(uniqueKeysWithValues: (0..<400).map { ("v\($0)", Library.Entry.fails(.itemIsDark)) })
         let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), bad)
         let queue = makeQueue(countingSource(), library)
         queue.start()
@@ -429,7 +429,7 @@ struct PlaybackQueueFaultTests {
 
     @Test
     func brokenAndRemovedVideos_getAnotherChanceAfterTheAppReturns() async throws {
-        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), ["b": .fails(.itemUnavailable)])
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), ["b": .fails(.itemIsDark)])
         let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "b", "c"]) }), library)
         queue.start()
         await eventually("gone") { queue.next?.isUnavailable == true }

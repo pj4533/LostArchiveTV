@@ -21,7 +21,7 @@ struct VideoAccessibility {
 
     static func state(of slot: QueueSlot.State, isPlaying: Bool, isOffline: Bool) -> String {
         switch slot {
-        case .unavailable: "Not available"
+        case .unavailable, .setAside: "Not available"
         case .ready: isPlaying ? "Playing" : "Paused"
         case .idle, .resolving, .buffering, .waiting: isOffline ? "No internet connection" : "Loading"
         }

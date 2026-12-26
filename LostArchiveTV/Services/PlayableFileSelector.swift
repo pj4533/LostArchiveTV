@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import UniformTypeIdentifiers
 
 /// Decides which files of an Internet Archive item are separate videos, and which copy of each to stream.
 ///
@@ -61,6 +62,32 @@ enum PlayableFileSelector {
         if file.isPrivate { return false }
         if file.name.lowercased().hasSuffix(".mp4") { return true }
         return ["h.264 IA", "h.264", "MPEG4"].contains(file.format ?? "")
+    }
+
+    // MARK: - Items without a playable file
+
+    /// Why an item has nothing to offer. Only a list in which every file is known to be something else counts as one without
+    /// a video. Whatever could be a video leaves the question open.
+    static func reasonForNothing(in files: [ArchiveFile], enabled: Set<PlaybackMethod> = [.direct]) -> PlaybackFailure {
+        // Every item has at least its own metadata files
+        guard !files.isEmpty else { return .itemMissing }
+        let videos = files.filter { !isSomethingElse($0) && $0.byteCount != 0 }
+        if videos.isEmpty { return .noVideoInItem }
+        if videos.allSatisfy(\.isPrivate) { return .everyVideoPrivate }
+        return .needs(.method(Set(PlaybackMethod.allCases).subtracting(enabled)))
+    }
+
+    /// Words in the formats of files that the Archive makes itself, or that hold sound, pictures or text.
+    private static let otherFormats = ["metadata", "item tile", "bittorrent", "thumb", "jpeg", "png", "animated gif", "mp3", "flac", "wave",
+                                       "vorbis", "pdf", "text", "djvu", "epub", "spectrogram", "columbia peaks", "subrip", "web video text"]
+
+    private static func isSomethingElse(_ file: ArchiveFile) -> Bool {
+        if isPlayable(file) { return false }
+        let format = (file.format ?? "").lowercased()
+        if otherFormats.contains(where: format.contains) { return true }
+        guard let type = UTType(filenameExtension: (file.name as NSString).pathExtension), !type.isDynamic else { return false }
+        return [UTType.image, .audio, .text, .pdf, .xml, .json, .spreadsheet, .presentation, .font].contains { type.conforms(to: $0) }
+            && !type.conforms(to: .movie)
     }
 
     // MARK: - Grouping

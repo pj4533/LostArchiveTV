@@ -120,7 +120,7 @@ actor QueueTestClips {
 /// Serves files over HTTP with byte ranges. The first path component picks the behaviour, so one server covers
 /// every case: `/ok/x.mp4`, `/status-503/x.mp4`, `/silent/x.mp4`, `/slow-2/x.mp4`, `/stop-20000/x.mp4`, `/noise/x.mp4`. `/cut-20000/x.mp4` stops only while `isCutOff` is true.
 /// `/paced-300000/x.mp4` sends that many bytes a second, and `/begins-10000-23000/x.mp4` does so for the first 23000 bytes of
-/// the file only. `/flaky-70000/x.mp4` is paced, and while `isCutOff` is true it hangs up and answers 503.
+/// the file only. While `isCutOff` is true, `/page/x.mp4` sends a web page, `/refused/x.mp4` answers 403 and `/lost/x.mp4` 404. `/flaky-70000/x.mp4` is paced, and while `isCutOff` is true it hangs up and answers 503.
 final class TestVideoServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "TestVideoServer")
@@ -235,6 +235,11 @@ final class TestVideoServer: @unchecked Sendable {
             sendFile(lines, file, connection, pace: Pace(path: path, bytes: Int(number), isFlaky: true))
         case "begins":
             sendFile(lines, file, connection, pace: Pace(path: path, bytes: Int(number), until: parts.count > 2 ? Int(parts[2]) ?? 0 : 0))
+        case "page" where cutOff:
+            let page = Data("<html><body>The Internet Archive is temporarily offline</body></html>".utf8)
+            send("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \(page.count)\r\nConnection: close\r\n\r\n", page, connection)
+        case "refused" where cutOff, "lost" where cutOff:
+            send("HTTP/1.1 \(parts.first == "lost" ? 404 : 403) Status\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", Data(), connection)
         case "stop":
             sendFile(lines, file, connection, limit: Int(number))
         case "cut":
