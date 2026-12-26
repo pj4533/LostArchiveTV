@@ -53,6 +53,8 @@ actor PackagedFilm: StoredFilm {
     private var recent: [Key] = []
     private var work: Work?
     private var tickets = 0
+    /// The latest wish that waits for its turn. Without this, a piece that made room for it would begin again before it.
+    private var next: Int?
     private var brokenInARow = 0
     private var lastAsked = -1
 
@@ -190,16 +192,25 @@ actor PackagedFilm: StoredFilm {
 
     /// - Parameter ticket: when the piece was asked for. Later wishes go first, because the player has jumped since.
     private func piece(_ key: Key, ticket: Int) async throws -> Data {
+        defer { if next == ticket { next = nil } }
         while true {
             try Task.checkCancellation()
             guard !isClosed else { throw CancellationError() }
             if let data = stored(key) { return data }
             if let work {
                 let isNear = (work.key.piece...work.key.piece + 2).contains(key.piece)
-                if work.ticket < ticket, !isNear { work.task.cancel() }
+                if work.ticket < ticket, !isNear {
+                    next = max(next ?? 0, ticket)
+                    work.task.cancel()
+                }
                 _ = await work.task.result
                 continue
             }
+            if let next, next > ticket {
+                try await Task.sleep(for: .milliseconds(10))
+                continue
+            }
+            if next == ticket { next = nil }
             do {
                 return try await make(key, ticket: ticket)
             } catch is CancellationError where !Task.isCancelled && !isClosed {
