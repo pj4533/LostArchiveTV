@@ -436,7 +436,8 @@ extension PlaybackQueue {
                                           "host": slot.source?.playURL.host ?? ""])
         slot.state = .ready
         slot.isPrimed = false
-        if slot === current, lastMove == 0 { flickHold = nil }
+        // The players of the neighbours can hold up the main thread for half a second, just when this one begins to move
+        if slot === current, lastMove == 0, flickHold != nil { flickHold = now + 0.2 }
         loadSucceeded(slot)
     }
 

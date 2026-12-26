@@ -144,6 +144,23 @@ struct RowLoadTests {
                 "\(primed == nil) \(stopped == nil) \(tapped == nil) \(first == nil)")
     }
 
+    /// Creating the players of the neighbours takes the main thread for a moment, which the first pictures need.
+    @Test
+    func neighboursOfATappedRow_waitUntilItMoves() async throws {
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), startPosition: 12)
+        let model = try list(library, "abcdefghijklmnop")
+        ["a", "b", "c"].map(row).forEach(model.rows.rowAppeared)
+        await eventually("primed") { model.rows.primedRows == ["a", "b", "c"] }
+        model.play(at: 1)
+        let tapped = try #require(model.feedQueue.current)
+        await eventually("ready") { tapped.isReady }
+        let ready = Date()
+        await eventually("the neighbours follow") { model.feedQueue.allSlots.contains { $0 !== tapped && $0.player != nil } }
+        #expect(Date().timeIntervalSince(ready) > 0.1)
+        #expect((tapped.player?.currentTime().seconds ?? 0) > tapped.startTime, "it moves")
+        model.close()
+    }
+
     /// Back in the list, the rows on screen are ready at once.
     @Test
     func rowsBesideAVideoThatWasWatched_doNotLoadAgain() async throws {
