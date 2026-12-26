@@ -119,6 +119,19 @@ extension QueueSuites {
             await clip.film.close()
         }
 
+        /// Old Flash with VP6 and MP3, whole and with its header written over. The app converts the picture.
+        @Test(arguments: [0, 40]) func flashWithVP6_playsConverted(damage: Int) async throws {
+            let whole = try DamagedFilmTests.clip("flv-vp6.flv")
+            let film = Damage.Film(data: DamagedFilmTests.noise.prefix(damage) + whole.dropFirst(damage), seconds: 12)
+            let clip = try await PackagedClip("", type: "", content: film.data, converts: true)
+            try await clip.film.open()
+            let description = try #require(await clip.film.description)
+            #expect(description.picture == "vp6f" && description.sound == "mp3" && description.convertsPicture)
+
+            try await play(clip.film, film, tolerance: 0.05)
+            await clip.film.close()
+        }
+
         /// This clip has a tone all the time, and no flashes.
         @Test func flashWithADamagedHeader_playsPackaged() async throws {
             let whole = try DamagedFilmTests.clip("flv-h264.flv")

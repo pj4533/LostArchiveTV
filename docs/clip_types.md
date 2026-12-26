@@ -78,6 +78,7 @@ For the playback methods that are being built. Most have no test of their own ye
 | `avi-xvid.avi` | AVI with Xvid and MP3 |
 | `flv-h263.flv` | Flash with H.263 (Sorenson) and MP3 |
 | `flv-h264.flv` | Flash with H.264 and AAC |
+| `flv-vp6.flv` | Flash with VP6 and MP3. White after 1 s and then every 2 s, with a tone. FFmpeg has no encoder for VP6: `vp6.py` is a small one. `DamagedPlaybackTests` plays it whole and with its header written over |
 | `vp9-webm.webm` | WebM with VP9 and Opus |
 | `theora-ogv.ogv` | Ogg with Theora and Vorbis |
 | `wmv2.wmv` | Windows Media 8 with WMA. No cover picture: ffmpeg cannot write one into this container |
