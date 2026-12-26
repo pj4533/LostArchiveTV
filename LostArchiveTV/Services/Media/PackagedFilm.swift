@@ -33,7 +33,7 @@ actor PackagedFilm: StoredFilm {
     private let converts: Bool
     private let turns: ConverterTurn
     private var converter: ConverterTurn.Film?
-    private let known: [UnindexedFilm.Settings]
+    private let unindexed: UnindexedFilm.Means
     /// Read from outside too, by whoever loads the parts of a damaged film.
     private let priority: OSAllocatedUnfairLock<StorePriority>
 
@@ -71,17 +71,17 @@ actor PackagedFilm: StoredFilm {
     ///   - statedSeconds: the length by the metadata, for films that do not know their own.
     ///   - priority: who waits for the film. `setPriority(_:)` changes it at any time.
     ///   - converts: whether pictures that iOS does not play are converted. Else such a film throws `notThisWay`.
-    ///   - known: what films without an index can be like, for the tests of that. The app takes the default.
+    ///   - unindexed: what films without an index can be like, and who decodes them, for the tests of that. The app takes the default.
     init(_ file: StoreFile, start: Double = 0, statedSeconds: Double? = nil, store: RangeStore = .shared, priority: StorePriority = .stock,
          copiesAV1: Bool = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1), converts: Bool = false, turns: ConverterTurn = .shared,
-         known: [UnindexedFilm.Settings] = UnindexedFilm.Settings.periscope) {
+         unindexed: UnindexedFilm.Means = UnindexedFilm.Means()) {
         self.file = file
         self.store = store
         self.statedSeconds = statedSeconds
         self.copiesAV1 = copiesAV1
         self.converts = converts
         self.turns = turns
-        self.known = known
+        self.unindexed = unindexed
         self.priority = OSAllocatedUnfairLock(initialState: priority)
         wantedStart = start
     }
@@ -228,7 +228,7 @@ actor PackagedFilm: StoredFilm {
     private func restored(_ size: Int64) async throws -> RestoredFile? {
         let content = StoredFile(store: store, file: file) { [priority] in priority.withLock { $0 } }
         do {
-            return try await DamagedFilm(source: content, content: content, size: size, known: known).restored()
+            return try await DamagedFilm(source: content, content: content, size: size, unindexed: unindexed).restored()
         } catch let error as MP4Error {
             Logger.network.info("A damaged film cannot be restored: \(String(describing: error), privacy: .public)")
             return nil

@@ -24,10 +24,28 @@ struct UnindexedFilm {
         let silentRate: Double
     }
 
+    /// No decoder is to be had now, for example because the app is in the background. Nothing is known against the film.
+    struct NoDecoder: Error, Equatable {
+        let status: OSStatus
+    }
+
+    struct Means: Sendable {
+        var known = Settings.periscope
+        /// Only tests change it, to refuse.
+        var decoder: @Sendable (CMVideoFormatDescription) -> Result<VTDecompressionSession, NoDecoder> = Self.decoder
+
+        static func decoder(for format: CMVideoFormatDescription) -> Result<VTDecompressionSession, NoDecoder> {
+            var session: VTDecompressionSession?
+            let status = VTDecompressionSessionCreate(allocator: nil, formatDescription: format, decoderSpecification: nil, imageBufferAttributes: nil,
+                                                      outputCallback: nil, decompressionSessionOut: &session)
+            return session.map(Result.success) ?? .failure(NoDecoder(status: status))
+        }
+    }
+
     let source: any ByteRangeReader
     let content: any ByteRangeReader
     let size: Int64
-    var known = Settings.periscope
+    var means = Means()
 
     /// More are not looked at. A wrong description was noticed after 24 pictures at the latest.
     static let testedPictures = 100
@@ -121,7 +139,7 @@ struct UnindexedFilm {
     private func settings(for units: ArraySlice<Int64>, end: Int64) async throws -> Settings? {
         let places = units.filter { $0 < end }
         guard let first = places.first, let last = places.last else { return nil }
-        let data = try await content.exactly(first..<last), known = known
+        let data = try await content.exactly(first..<last), means = means
         // Remarks for the decoder stand in front of the picture that they belong to
         var samples: [Data] = [], open = Data()
         for (place, next) in zip(places, places.dropFirst()) {
@@ -131,16 +149,33 @@ struct UnindexedFilm {
             samples.append(open)
             open = Data()
         }
-        return await Task.detached(priority: .userInitiated) { [samples] in known.first { Self.decodes(samples, $0) } }.value
+        return try await Task.detached(priority: .userInitiated) { [samples] in
+            var refusal: NoDecoder?
+            for settings in means.known {
+                do {
+                    if try Self.decodes(samples, settings, means) { return settings }
+                } catch let error as NoDecoder {
+                    refusal = error
+                }
+            }
+            if let refusal { throw refusal }
+            return nil
+        }.value
     }
 
     /// Decoders notice a wrong description, because then the bits of a picture make no sense.
-    private static func decodes(_ samples: [Data], _ settings: Settings) -> Bool {
+    ///
+    /// - Throws: `NoDecoder` when that could not be found out.
+    private static func decodes(_ samples: [Data], _ settings: Settings, _ means: Means) throws -> Bool {
         guard let format = try? CMVideoFormatDescription(h264ParameterSets: [settings.sequence, settings.picture]) else { return false }
-        var session: VTDecompressionSession?
-        VTDecompressionSessionCreate(allocator: nil, formatDescription: format, decoderSpecification: nil, imageBufferAttributes: nil,
-                                     outputCallback: nil, decompressionSessionOut: &session)
-        guard let session else { return false }
+        let session: VTDecompressionSession
+        switch means.decoder(format) {
+        case .success(let opened): session = opened
+        case .failure(let error):
+            // Only these are about the description. In the background there are others
+            if [kVTCouldNotFindVideoDecoderErr, kVTVideoDecoderUnsupportedDataFormatErr].contains(error.status) { return false }
+            throw error
+        }
         defer { VTDecompressionSessionInvalidate(session) }
         let count = Decoded()
         for sample in samples {
@@ -149,18 +184,34 @@ struct UnindexedFilm {
                   let buffer = try? CMSampleBuffer(dataBuffer: bytes, formatDescription: format, numSamples: 1, sampleTimings: [],
                                                    sampleSizes: [sample.count]) else { return false }
             let status = VTDecompressionSessionDecodeFrame(session, sampleBuffer: buffer, flags: [], infoFlagsOut: nil) { status, _, image, _, _ in
-                count.add(status == noErr && image != nil)
+                count.add(status, image != nil)
             }
-            guard status == noErr else { return false }
+            count.failed(status)
+            guard status == noErr else { break }
         }
         VTDecompressionSessionWaitForAsynchronousFrames(session)
+        if let lost = count.lost { throw NoDecoder(status: lost) }
         return count.good == samples.count
     }
 
     private final class Decoded: @unchecked Sendable {
         private let lock = NSLock()
         private var count = 0
-        func add(_ isGood: Bool) { lock.withLock { count += isGood ? 1 : 0 } }
+        private var ended: OSStatus?
+        /// The system took the decoder away. It is not the pictures.
+        private static let losses = [kVTInvalidSessionErr, kVTVideoDecoderNotAvailableNowErr, kVTVideoDecoderMalfunctionErr, kVTAllocationFailedErr]
+
+        func add(_ status: OSStatus, _ hasImage: Bool) {
+            lock.withLock { count += status == noErr && hasImage ? 1 : 0 }
+            failed(status)
+        }
+
+        func failed(_ status: OSStatus) {
+            guard Self.losses.contains(status) else { return }
+            lock.withLock { ended = status }
+        }
+
         var good: Int { lock.withLock { count } }
+        var lost: OSStatus? { lock.withLock { ended } }
     }
 }

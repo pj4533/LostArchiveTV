@@ -5,7 +5,9 @@
 
 import AVFoundation
 import Foundation
+import os
 import Testing
+import VideoToolbox
 @testable import LATV
 
 /// Damaged uploads as intact files. What is restored has to be the same pictures and sounds, at the same moments, as in the whole film.
@@ -200,7 +202,7 @@ struct DamagedFilmTests {
 
         func restored(known: [UnindexedFilm.Settings]? = nil) async throws -> RestoredFile {
             let reader = CountingReader(data)
-            return try await UnindexedFilm(source: reader, content: reader, size: reader.size, known: known ?? [settings]).restored(media)
+            return try await UnindexedFilm(source: reader, content: reader, size: reader.size, means: .init(known: known ?? [settings])).restored(media)
         }
     }
 
@@ -240,6 +242,16 @@ struct DamagedFilmTests {
         #expect(try await clip.restored(known: [other, clip.settings]).size > 0)
     }
 
+    /// An app in the background gets no decoder. That says nothing about the film.
+    @Test func refusedDecoder_isNoVerdict() async throws {
+        let clip = try await Unindexed(), reader = CountingReader(clip.data), isRefused = OSAllocatedUnfairLock(initialState: true)
+        let means = UnindexedFilm.Means(known: [clip.settings]) { isRefused.withLock { $0 } ? .failure(.init(status: kVTInvalidSessionErr)) : UnindexedFilm.Means.decoder(for: $0) }
+        let film = UnindexedFilm(source: reader, content: reader, size: reader.size, means: means)
+        await #expect(throws: UnindexedFilm.NoDecoder(status: kVTInvalidSessionErr)) { try await film.restored(clip.media) }
+        isRefused.withLock { $0 = false }
+        #expect(try await film.restored(clip.media).size > 0)
+    }
+
     /// Sound is never left out without a word.
     @Test func soundBehindThePictures_isNotLostSilently() async throws {
         let sound = try await Self.content(.sound, of: try Self.clip("ordinary.mp4")).map(\.bytes).reduce(Data(), +)
@@ -262,6 +274,44 @@ struct DamagedFilmTests {
 
     // MARK: - More damage
 
+    /// Changes four bytes behind the n-th box of a type. `at` counts from the version of the box.
+    private static func patch(_ data: inout Data, _ type: String, _ number: Int, at place: Int, _ value: UInt32) throws {
+        var from = data.startIndex, found: Range<Data.Index>?
+        for _ in 0...number {
+            found = data.range(of: Data(type.utf8), in: from..<data.endIndex)
+            from = try #require(found).upperBound
+        }
+        let start = from + place
+        data.replaceSubrange(start..<start + 4, with: withUnsafeBytes(of: value.bigEndian) { Data($0) })
+    }
+
+    /// The film's own unit comes from the other tracks. Here it would be larger than any number.
+    @Test func wildLengthOfTheOtherTrack_isRefused() async throws {
+        var clip = try Self.clip("ordinary.mp4")
+        try Self.patch(&clip, "tkhd", 1, at: 20, .max)
+        try Self.patch(&clip, "mdhd", 1, at: 12, .max)
+        try Self.patch(&clip, "mdhd", 1, at: 16, 1)
+        let damaged = Self.page + Data(repeating: 0x20, count: max(0, 360 - Self.page.count))
+        await #expect(throws: MP4Error.damaged("a time is out of range")) { try await Self.restored(damaged.prefix(360) + clip.dropFirst(360)) }
+    }
+
+    /// The picture of a film whose list of edits begins in millions of years.
+    @Test(arguments: [(packets: 900, soundUnit: UInt32?.none), (900, 1), (0, nil)])
+    func wildEdits_areRefused(packets: Int, soundUnit: UInt32?) async throws {
+        let options = MadeUpFilm.Options(packets: packets, hasLongHeaders: true, pictureEdits: [(length: 20_000, start: 1 << 59)]), made = MadeUpFilm(options)
+        var clip = made.wholeFile()
+        try Self.patch(&clip, "mdhd", 0, at: 20, 1)
+        if let soundUnit { try Self.patch(&clip, "mdhd", 1, at: 20, soundUnit) }
+        let source = CountingReader(clip), index = try await MP4Index.open(source, fileBytes: source.size)
+        let writer = IndexWriter(index: index, usable: 0..<source.size, content: source)
+        do {
+            _ = try await writer.restored(.onlyTheEnd)
+            #expect(packets == 0, "Without sound nothing depends on when the picture began")
+        } catch MP4Error.damaged {
+            #expect(packets > 0)
+        }
+    }
+
     /// Pictures are looked at to check the index. One that is larger than any real picture is not loaded for that.
     @Test func hugePicture_isNotLoaded() async throws {
         let made = MadeUpFilm(.init(packets: 0, largePicture: (0, 20 << 20))), source = made.reader()
@@ -280,6 +330,11 @@ struct DamagedFilmTests {
             if round % 3 == 0 { data = Data(data.prefix(random.next(data.count))) }
             if round % 3 == 1 { data = Data(data.dropFirst(random.next(data.count))) }
             for _ in 0..<random.next(12) where !data.isEmpty { data[data.startIndex + random.next(data.count)] = UInt8(random.next(256)) }
+            // The largest number there is, somewhere in the headers
+            if round % 2 == 1, data.count > 8 {
+                let place = data.startIndex + random.next(min(data.count, 6000) - 4)
+                data.replaceSubrange(place..<place + 4, with: Data(repeating: 0xFF, count: 4))
+            }
             do {
                 guard let film = try await Self.restored(data) else { continue }
                 #expect(film.size > 0 && film.size < Int64(data.count) + 100_000)

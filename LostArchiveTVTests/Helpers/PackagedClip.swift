@@ -14,14 +14,14 @@ struct PackagedClip {
     /// - Parameter content: instead of the clip as it is.
     init(_ name: String, type: String, content: Data? = nil, start: Double = 0, statedSeconds: Double? = nil, delay: Double = 0,
          priority: StorePriority = .current, converts: Bool = false, turns: ConverterTurn = ConverterTurn(),
-         known: [UnindexedFilm.Settings] = UnindexedFilm.Settings.periscope,
+         unindexed: UnindexedFilm.Means = UnindexedFilm.Means(),
          script: @escaping RangeServer.Script = { _ in .content }) async throws {
         let bytes = try content ?? Data(contentsOf: QueueTestClips.file(name, type: type))
         web = try await RangeServer(bytes, delay: delay, script: script)
         store = RangeStore(throttle: ArchiveThrottle(), disk: nil, cookie: { nil })
         file = StoreFile(identifier: UUID().uuidString, name: "film", mirrors: [try web.url()])
         film = PackagedFilm(file, start: start, statedSeconds: statedSeconds, store: store, priority: priority, converts: converts, turns: turns,
-                            known: known)
+                            unindexed: unindexed)
     }
 
     /// What the player gets for a name.

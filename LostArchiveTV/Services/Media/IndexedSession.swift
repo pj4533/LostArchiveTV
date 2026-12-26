@@ -116,7 +116,10 @@ actor IndexedSession: StoredFilm {
             return (index, content)
         } catch let error as MP4Error {
             // Without an index there are pictures only, for `PackagedFilm`
-            guard let restored = try await DamagedFilm(source: source, content: content, size: size).restored(), restored.damage != .noIndex else { throw error }
+            let film = DamagedFilm(source: source, content: content, size: size)
+            let restored: RestoredFile?
+            do { restored = try await film.restored() } catch is UnindexedFilm.NoDecoder { restored = nil }
+            guard let restored, restored.damage != .noIndex else { throw error }
             return (try await MP4Index.open(restored, fileBytes: restored.size), restored)
         }
     }

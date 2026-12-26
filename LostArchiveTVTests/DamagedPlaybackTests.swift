@@ -92,10 +92,9 @@ extension QueueSuites {
         @Test(arguments: Damage.allCases)
         func film_playsPackaged(_ damage: Damage) async throws {
             // The metadata state the length of the whole film
-            let film = try await damage.film(), clip = try await PackagedClip("", type: "", content: film.data, statedSeconds: 12, known: film.known)
-            // The player takes the first 2112 samples of copied AAC for the start-up of an encoder. Here they last 132 ms, and in every
-            // other part of the clip the tone is 32 ms early by itself. The branch media/conv corrects the first: then 0.05 is enough
-            try await play(clip.film, film, tolerance: damage == .noIndex ? nil : 0.18)
+            let film = try await damage.film(), clip = try await PackagedClip("", type: "", content: film.data, statedSeconds: 12, unindexed: .init(known: film.known))
+            // In every other part of the clip the tone is 32 ms early by itself, and the tap hears in steps. Without the shift for AAC it is 132 ms
+            try await play(clip.film, film, tolerance: damage == .noIndex ? nil : 0.1)
             await clip.film.close()
         }
 
