@@ -115,7 +115,10 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - **QueuePagerView**: The pages and the swipe gesture. **QueueVideoView** is the video of one page
 - **SearchFeedView**, **FavoritesFeedView**, **SimilarView**: The lists that open a player
 - **VideoTrimView**: Timeline-based trimming
+- **HomeTab**: The home feed under the loading screen
 - **RetroEdgePreloadIndicator**: The coloured screen edge
+
+Never start an endless animation with `withAnimation`: every layout change of the same moment is then repeated for ever too. Use `.animation(_:body:)` on the one modifier. `EndlessAnimationTests` checks this.
 
 ## Testing Requirements
 - **Use Swift Testing framework** (not XCTest)

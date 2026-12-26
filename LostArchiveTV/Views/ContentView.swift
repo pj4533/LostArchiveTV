@@ -20,13 +20,14 @@ struct ContentView: View {
     @State private var selectedTab = 0
     @Environment(\.scenePhase) private var scenePhase
     
-    init() {
+    /// - Parameter homeQueue: the home feed. Tests pass their own.
+    init(homeQueue: PlaybackQueue? = nil) {
         // Create the view model with the same favorites manager that will be used throughout the app
         let favManager = FavoritesManager()
         self._favoritesManager = StateObject(wrappedValue: favManager)
         
         self._videoPlayerViewModel = StateObject(wrappedValue: VideoPlayerViewModel(
-            favoritesManager: favManager
+            favoritesManager: favManager, queue: homeQueue
         ))
         
         // Create feed view models, each with its own player
@@ -53,7 +54,7 @@ struct ContentView: View {
             NavigationStack(path: $similarScreens) {
                 TabView(selection: $selectedTab) {
                     // Home Tab
-                    homeTab
+                    HomeTab(viewModel: videoPlayerViewModel)
                         .tabItem {
                             Label("Home", systemImage: "house.fill")
                         }
@@ -99,26 +100,6 @@ struct ContentView: View {
             }
         }
     }
-    
-    private var homeTab: some View {
-        ZStack {
-            // Black background
-            Color.black.ignoresSafeArea()
-            
-            // Under the loading screen from the start: a player prepares its first picture only while it is in a view
-            SwipeableVideoView(viewModel: videoPlayerViewModel)
-                .allowsHitTesting(!isStarting)
-                .accessibilityHidden(isStarting)
-
-            if isStarting {
-                Color.black.ignoresSafeArea()
-                LoadingView()
-            }
-        }
-    }
-
-    /// No video has been on screen yet.
-    private var isStarting: Bool { videoPlayerViewModel.isInitializing && videoPlayerViewModel.errorMessage == nil }
 }
 
 #Preview {
