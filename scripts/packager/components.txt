@@ -1,0 +1,33 @@
+# The parts of FFmpeg that the app needs. Everything else stays out of the library.
+# One line: the kind as FFmpeg's configure calls it, then names. A name FFmpeg does not know stops the build.
+
+# Containers, including raw streams that somebody named .mpg or .mp4. oma: the sound of PSP discs.
+demuxer mpegps mpegts mpegvideo m4v avi asf flv live_flv ogg matroska mov rm dv h264 hevc aac mp3 ac3 oma
+# Transport streams with private sound are looked at by the readers of its raw kinds
+demuxer dts eac3 loas
+
+parser aac aac_latm ac3 av1 dca dvaudio flac h263 h264 hevc mjpeg mlp mpeg4video mpegaudio mpegvideo opus vc1 vorbis vp3 vp8 vp9
+bsf aac_adtstoasc h264_mp4toannexb hevc_mp4toannexb extract_extradata mpeg4_unpack_bframes vp9_superframe vp9_superframe_split av1_frame_merge h264_metadata hevc_metadata dump_extradata setts
+
+# Sound
+decoder aac aac_latm ac3 eac3 dca mp1 mp2 mp3 vorbis opus flac alac amrnb speex nellymoser gsm gsm_ms truespeech imc dvaudio
+decoder wmav1 wmav2 wmapro wmalossless wmavoice cook ra_144 ra_288 sipr atrac3 atrac3p qdm2 qdmc mace3 mace6
+decoder adpcm_ima_qt adpcm_ima_wav adpcm_ms adpcm_swf adpcm_yamaha
+decoder pcm_s16le pcm_s16be pcm_s8 pcm_u8 pcm_s24le pcm_s24be pcm_s32le pcm_f32le pcm_alaw pcm_mulaw pcm_bluray pcm_dvd
+
+# Picture
+decoder libdav1d h264 hevc mpeg1video mpeg2video mpegvideo mpeg4 msmpeg4v1 msmpeg4v2 msmpeg4v3 wmv1 wmv2 wmv3 vc1
+decoder h261 h263 h263i flv flashsv flashsv2 vp3 vp5 vp6 vp6a vp6f vp7 vp8 vp9 theora rv10 rv20 rv30 rv40
+decoder cinepak svq1 svq3 mjpeg mjpegb dvvideo qtrle rpza smc indeo2 indeo3 indeo4 indeo5 8bps qdraw
+decoder huffyuv ffvhuff ffv1 prores dnxhd png tiff rawvideo v210 msvideo1 msrle tscc cscd
+
+# Decoding in hardware, where the device can
+hwaccel h264_videotoolbox hevc_videotoolbox mpeg4_videotoolbox prores_videotoolbox vp9_videotoolbox
+
+# What comes out: H.264 and AAC from the encoders of the system, in MP4 fragments. FFmpeg 9.1 has an AAC encoder too,
+# but it never comes back from some sound at 8 kHz.
+encoder aac_at h264_videotoolbox
+# Only for silence, where AC-3 that is copied has holes
+encoder ac3 eac3
+muxer mp4
+filter bwdif scale format buffer buffersink

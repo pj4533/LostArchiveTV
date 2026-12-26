@@ -125,4 +125,16 @@ else
     echo "⚠️ Warning: Failed to delete SecretsTemplate.swift."
 fi
 
+# --- Step 8: Build the packager library ---
+# It is not in git. Tests that run on an already built app do not need it.
+
+if [ "$CI_XCODEBUILD_ACTION" != "test-without-building" ]; then
+    echo "📦 Building Packager.xcframework..."
+    if ! ./scripts/packager/build.sh || [ ! -d "./${PROJECT_DIR}/Packager.xcframework" ]; then
+        echo "❌ ERROR: Packager.xcframework could not be built. Stopping build."
+        exit 1
+    fi
+    echo "✅ Packager.xcframework is ready."
+fi
+
 echo "🎉 [END] ci_pre_xcodebuild.sh completed successfully."

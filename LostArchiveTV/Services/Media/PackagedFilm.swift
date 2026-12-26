@@ -1,0 +1,273 @@
+//
+//  PackagedFilm.swift
+//  LostArchiveTV
+//
+
+#if canImport(Packager)
+import Foundation
+import OSLog
+import Packager
+import VideoToolbox
+
+/// A film in a container that iOS does not read, or with sound that it does not play there. FFmpeg reads it from
+/// `RangeStore`, and the player gets it as fragments of MP4. Pictures stay as they are.
+///
+/// Pieces are made one after the other, in the order in which they are needed. A piece that the player asks for after a jump
+/// goes before everything else. See `scripts/packager/include/Packager.h` for what a piece is.
+///
+/// Whoever made the film must call `close()` in the end, or a film whose bytes never come waits for ever.
+actor PackagedFilm: StoredFilm {
+    /// Kept beside the first two pieces of the film's start, for a player that asks again or goes back a little.
+    private static let keptBytes = 16_000_000
+    /// So many pieces without content in a row are not a hole but a film that cannot be played like this.
+    private static let mostBroken = 3
+
+    nonisolated let ledger = PieceLedger()
+    private let file: StoreFile
+    private let store: RangeStore
+    private let wantedStart: Double
+    private let statedSeconds: Double?
+    private let copiesAV1: Bool
+
+    private var opening: Task<Void, Error>?
+    private var session: PackagerSession?
+    private var source: PackagerSource?
+    private var header = Data()
+    private var isClosed = false
+    private(set) var description: PackagerSession.Description?
+    /// The real end of the film. Nil until it was seen: many containers state a wrong length.
+    private(set) var end: Double?
+    /// Where the next player begins.
+    private var entry = 0.0
+
+    private struct Key: Hashable {
+        let piece: Int
+        let alone: Bool
+    }
+    private struct Work {
+        let key: Key
+        let ticket: Int
+        let task: Task<PackagerSession.Piece, Error>
+    }
+    private var pieces: [Key: Data] = [:]
+    private var recent: [Key] = []
+    private var work: Work?
+    private var tickets = 0
+    /// The latest wish that waits for its turn. Without this, a piece that made room for it would begin again before it.
+    private var next: Int?
+    private var brokenInARow = 0
+    private var lastAsked = -1
+
+    /// - Parameters:
+    ///   - start: where playing is to begin. The film moves it to a keyframe near it: see `description`.
+    ///   - statedSeconds: the length by the metadata, for films that do not know their own.
+    init(_ file: StoreFile, start: Double = 0, statedSeconds: Double? = nil, store: RangeStore = .shared,
+         copiesAV1: Bool = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)) {
+        self.file = file
+        self.store = store
+        self.statedSeconds = statedSeconds
+        self.copiesAV1 = copiesAV1
+        wantedStart = start
+    }
+
+    // MARK: - StoredFilm
+
+    /// - Throws: `PackagerError` when the film cannot be played this way, else the error of the store.
+    func open() async throws {
+        while description == nil {
+            guard !isClosed else { throw CancellationError() }
+            let task = opening ?? Task { try await self.openSession() }
+            opening = task
+            let result = await Self.result(of: task)
+            if opening == task { opening = nil }        // after a failure the next call tries again
+            do {
+                try result.get()
+            } catch is CancellationError where !Task.isCancelled {
+                continue        // somebody else who waited for it has given up
+            }
+        }
+    }
+
+    func build(from seconds: Double) async throws {
+        try await open()
+        entry = seconds
+        let first = ledger.piece(at: seconds) ?? 0
+        while !ledger.stretch(from: seconds).isEnough {
+            try Task.checkCancellation()
+            let next = first + ledger.stretch(from: seconds).pieces
+            _ = try await piece(Key(piece: next, alone: next == first), ticket: takeTicket())
+        }
+    }
+
+    func answer(for name: String) -> MediaAnswer? {
+        guard let description else { return nil }
+        if name == FragmentPlaylist.name { return .playlist(playlist(description)) }
+        if name == FragmentPlaylist.headerName { return MediaAnswer(header, type: MediaAnswer.fragmentType) }
+        guard let piece = FragmentPlaylist.piece(named: name), piece < description.pieces else { return nil }
+
+        ledger.ask(piece)
+        // The player also begins anew when it asks for the same piece twice
+        let key = Key(piece: piece, alone: piece != lastAsked + 1)
+        lastAsked = piece
+        if let data = stored(key) { return MediaAnswer(data, type: MediaAnswer.fragmentType) }
+        let ticket = takeTicket(), once = OSAllocatedUnfairLock(initialState: false)
+        // The length is unknown until the piece is made. AVPlayer accepts that
+        return MediaAnswer(type: MediaAnswer.fragmentType, length: nil) {
+            guard !once.withLock({ let before = $0; $0 = true; return before }) else { return nil }
+            return try await self.piece(key, ticket: ticket)
+        }
+    }
+
+    // MARK: - Around the player
+
+    /// Whether the film is on screen, next to it or further away. Its bytes come before those of lower films.
+    func setPriority(_ priority: StorePriority) { source?.setPriority(priority) }
+
+    /// Where a jump may go. AVPlayer waits for ever when it jumps to where it was already told that nothing is.
+    func reachable(_ seconds: Double) -> Double {
+        guard let end else { return seconds }
+        return max(0, min(seconds, end - 0.2))
+    }
+
+    /// Ends all loading. The film cannot be used any more.
+    func close() {
+        isClosed = true
+        opening?.cancel()
+        work?.task.cancel()
+        dropMemory()
+    }
+
+    /// Pieces can be made again, mostly from bytes on disk.
+    func dropMemory() {
+        pieces = [:]
+        recent = []
+    }
+
+    // MARK: - Opening
+
+    private func openSession() async throws {
+        let size = try await store.size(of: file, priority: .current)
+        let source = PackagerSource(file, size: size, store: store), session = PackagerSession(source)
+        let (description, header) = try await session.open(start: wantedStart, statedSeconds: statedSeconds, copiesAV1: copiesAV1)
+        guard !isClosed else { throw CancellationError() }
+        self.source = source
+        self.session = session
+        self.header = header
+        self.description = description
+        entry = description.start
+        ledger.open(seconds: zip(description.marks.dropFirst(), description.marks).map { $0 - $1 })
+        if description.hasExactEnd { end = description.seconds }
+        Logger.network.info("""
+            Packaging \(description.container, privacy: .public): \(description.picture, privacy: .public), \
+            \(description.sound ?? "no sound", privacy: .public) \(description.copiesSound ? "copied" : "converted", privacy: .public), \
+            \(description.pieces) pieces by \(description.places, privacy: .public)
+            """)
+    }
+
+    private func playlist(_ description: PackagerSession.Description) -> String {
+        var marks = description.marks
+        // A new player need not learn again that the film ends early
+        if let end, let first = marks.firstIndex(where: { $0 >= end - 0.05 }), first > 0 { marks = marks[..<first] + [end] }
+        let text = FragmentPlaylist.text(seconds: zip(marks.dropFirst(), marks).map { $0 - $1 })
+        // Else the player loads the beginning of the film before it goes where it is sent
+        let start = String(format: "#EXT-X-START:TIME-OFFSET=%.5f,PRECISE=YES", locale: Locale(identifier: "en_US_POSIX"), entry)
+        return text.replacingOccurrences(of: "#EXT-X-PLAYLIST-TYPE:VOD", with: "#EXT-X-PLAYLIST-TYPE:VOD\n\(start)")
+    }
+
+    /// Whoever gives up while waiting ends the work. Others who wait for it start it again.
+    private static func result<Value>(of task: Task<Value, Error>) async -> Result<Value, Error> {
+        await withTaskCancellationHandler { await task.result } onCancel: { task.cancel() }
+    }
+
+    // MARK: - Pieces
+
+    private func takeTicket() -> Int {
+        tickets += 1
+        return tickets
+    }
+
+    private func stored(_ key: Key) -> Data? {
+        pieces[key]
+    }
+
+    /// - Parameter ticket: when the piece was asked for. Later wishes go first, because the player has jumped since.
+    private func piece(_ key: Key, ticket: Int) async throws -> Data {
+        defer { if next == ticket { next = nil } }
+        while true {
+            try Task.checkCancellation()
+            guard !isClosed else { throw CancellationError() }
+            if let data = stored(key) { return data }
+            if let work {
+                let isNear = (work.key.piece...work.key.piece + 2).contains(key.piece)
+                if work.ticket < ticket, !isNear {
+                    next = max(next ?? 0, ticket)
+                    work.task.cancel()
+                }
+                _ = await work.task.result
+                continue
+            }
+            if let next, next > ticket {
+                try await Task.sleep(for: .milliseconds(10))
+                continue
+            }
+            if next == ticket { next = nil }
+            do {
+                return try await make(key, ticket: ticket)
+            } catch is CancellationError where !Task.isCancelled && !isClosed {
+                continue        // it had to wait for a piece that was needed more
+            }
+        }
+    }
+
+    private func make(_ key: Key, ticket: Int) async throws -> Data {
+        guard let session else { throw PackagerError.broken("the film is not open") }
+        ledger.ask(key.piece)
+        let task = Task { try await session.piece(key.piece, alone: key.alone) }
+        work = Work(key: key, ticket: ticket, task: task)
+        let result = await Self.result(of: task)
+        work = nil
+
+        let piece: PackagerSession.Piece
+        do {
+            piece = try result.get()
+            brokenInARow = 0
+        } catch PackagerError.broken(let reason) where brokenInARow < Self.mostBroken {
+            // The player passes over an empty piece
+            brokenInARow += 1
+            Logger.network.notice("Piece \(key.piece) has nothing to play: \(reason, privacy: .public)")
+            piece = PackagerSession.Piece(data: Data(), pictures: 0, sounds: 0, beginsWithKeyframe: false, end: nil)
+        }
+        if let found = piece.end { learnEnd(found) }
+        keep(piece, as: key)
+        ledger.built(key.piece)
+        return piece.data
+    }
+
+    private func learnEnd(_ found: Double) {
+        guard end != found, let description else { return }
+        end = found
+        for (piece, start) in description.marks.dropLast().enumerated() where start >= found { ledger.built(piece) }
+    }
+
+    private func keep(_ piece: PackagerSession.Piece, as key: Key) {
+        let first = description?.firstPiece ?? 0
+        // Pieces that begin with a keyframe serve both ways. What lies behind the end is only for a player that jumps there
+        let isBehind = end.map { (description?.marks[key.piece] ?? 0) >= $0 } ?? false
+        let keys = piece.beginsWithKeyframe && !isBehind ? [Key(piece: key.piece, alone: true), Key(piece: key.piece, alone: false)] : [key]
+        for key in keys where pieces[key] == nil {
+            pieces[key] = piece.data
+            recent.append(key)
+        }
+        var bytes = Set(recent.map(\.piece)).reduce(0) { sum, piece in
+            sum + max(pieces[Key(piece: piece, alone: true)]?.count ?? 0, pieces[Key(piece: piece, alone: false)]?.count ?? 0)
+        }
+        while bytes > Self.keptBytes, let oldest = recent.firstIndex(where: { !(first...first + 1).contains($0.piece) && $0.piece != key.piece }) {
+            let gone = recent[oldest].piece
+            bytes -= max(pieces[Key(piece: gone, alone: true)]?.count ?? 0, pieces[Key(piece: gone, alone: false)]?.count ?? 0)
+            recent.removeAll { $0.piece == gone }
+            pieces[Key(piece: gone, alone: true)] = nil
+            pieces[Key(piece: gone, alone: false)] = nil
+        }
+    }
+}
+#endif
