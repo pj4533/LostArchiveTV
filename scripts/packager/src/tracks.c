@@ -155,7 +155,7 @@ static packager_result open_filter(packager_session *s, const AVStream *stream) 
     return error < 0 ? fail_av(s, error, PACKAGER_NOT_THIS_WAY, "sound filter") : PACKAGER_OK;
 }
 
-static packager_result use_sound(packager_session *s, int index) {
+packager_result tracks_use_sound(packager_session *s, int index) {
     AVStream *stream = s->reader->streams[index];
     packager_result result = PACKAGER_OK;
     s->converts_sound = !copies_sound(stream->codecpar);
@@ -190,8 +190,13 @@ static packager_result choose_sound(packager_session *s) {
         const AVStream *stream = s->reader->streams[index];
         if (stream->codecpar->codec_type != AVMEDIA_TYPE_AUDIO) continue;
         s->sound_tracks++;
-        if (s->sound.index >= 0 || !has_content(stream, picture)) continue;
-        packager_result result = use_sound(s, index);
+        if (s->sound.index >= 0) continue;
+        if (!has_content(stream, picture)) {
+            // Those that are unknown are looked for later
+            s->lacks_sound = s->lacks_sound || !late_is_unknown(stream);
+            continue;
+        }
+        packager_result result = tracks_use_sound(s, index);
         if (result == PACKAGER_NO_MEMORY) return result;
         if (result != PACKAGER_OK) refused = index;
     }
@@ -202,37 +207,6 @@ static packager_result choose_sound(packager_session *s) {
         return fail(s, PACKAGER_NOT_THIS_WAY, "no way for its sound, %s: %s",
                     avcodec_get_name(s->reader->streams[refused]->codecpar->codec_id), reason);
     }
-    return PACKAGER_OK;
-}
-
-/// What a packet of sound says about its track, where the reader never looked at one.
-static bool describe_sound(AVStream *stream, const AVPacket *packet) {
-    AVCodecParameters *track = stream->codecpar;
-    if (track->sample_rate > 0 && track->ch_layout.nb_channels > 0) return true;
-    const AVCodec *codec = avcodec_find_decoder(track->codec_id);
-    AVCodecContext *decoder = codec ? avcodec_alloc_context3(codec) : NULL;
-    AVFrame *frame = av_frame_alloc();
-    bool is_known = decoder && frame && avcodec_parameters_to_context(decoder, track) >= 0 && avcodec_open2(decoder, codec, NULL) >= 0
-        && avcodec_send_packet(decoder, packet) >= 0 && avcodec_receive_frame(decoder, frame) >= 0
-        && avcodec_parameters_from_context(track, decoder) >= 0 && track->sample_rate > 0 && track->ch_layout.nb_channels > 0;
-    av_frame_free(&frame);
-    avcodec_free_context(&decoder);
-    return is_known;
-}
-
-packager_result tracks_add_late_sound(packager_session *s) {
-    AVPacket *packet = s->late_sound;
-    if (!packet || s->sound.index >= 0) return PACKAGER_OK;
-    int index = packet->stream_index;
-    bool is_known = describe_sound(s->reader->streams[index], packet);
-    av_packet_free(&s->late_sound);
-    if (!is_known) return PACKAGER_OK;
-    packager_result result = use_sound(s, index);
-    if (result != PACKAGER_OK) return result;
-    s->has_late_sound = true;
-    s->sound_tracks++;
-    s->sound.origin = av_rescale_q(s->picture.origin, s->picture.out, s->sound.out);
-    s->reader->streams[index]->discard = AVDISCARD_DEFAULT;
     return PACKAGER_OK;
 }
 
@@ -299,7 +273,8 @@ static packager_result use_picture(packager_session *s) {
 
 static void leave_out_others(packager_session *s) {
     for (int i = 0; i < (int)s->reader->nb_streams; i++)
-        if (i != s->picture.index && i != s->sound.index) s->reader->streams[i]->discard = AVDISCARD_ALL;
+        if (i != s->picture.index && i != s->sound.index && !(s->sound.index < 0 && late_is_unknown(s->reader->streams[i])))
+            s->reader->streams[i]->discard = AVDISCARD_ALL;
 }
 
 /// The film begins with its first picture, unless sound comes clearly before it. The few milliseconds by which
@@ -353,4 +328,6 @@ void tracks_close(packager_session *s) {
     avcodec_free_context(&s->order_context);
     sound_close(&s->converter);
     av_packet_free(&s->late_sound);
+    av_packet_free(&s->header_sound);
+    avcodec_parameters_free(&s->late_track);
 }

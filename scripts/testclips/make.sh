@@ -74,6 +74,19 @@ ff -f lavfi -i "testsrc=size=128x96:rate=5:duration=6" -f lavfi -i "$s6" -c:v pr
 ff "${mux[@]}" "${h264[@]}" "${aac[@]}" -fflags +bitexact mkv-h264.mkv
 # Not named .ts: Xcode takes that for TypeScript and leaves it out of the test bundle
 ff "${mux[@]}" -c:v libx265 -x265-params log-level=error:pools=1:frame-threads=1 -crf 36 -g 20 -flags:v +bitexact "${aac[@]}" -mpegts_flags +latm -f mpegts ts-hevc-latm.m2ts
+# Sound that begins long after the picture, for its last 10 s. At the beginning of these films nobody can tell what it is like.
+late() { local from="$1"; shift; ff -f lavfi -i "$(picture $((from + 10)))" -itsoffset "$from" -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=10" "${h264[@]}" -ac 1 -flags:a +bitexact "$@"; }
+late 20 -c:a aac -b:a 16k -mpegts_m2ts_mode 0 -f mpegts ts-late-aac.m2ts
+late 35 -c:a ac3 -b:a 64k -mpegts_m2ts_mode 0 -f mpegts ts-late-ac3.m2ts
+# As on Blu-ray discs, where the list of tracks calls it "private data"
+late 35 -c:a mp2 -b:a 64k -mpegts_m2ts_mode 1 -f mpegts ts-late-mp2.m2ts
+late 20 -c:a eac3 -b:a 64k -fflags +bitexact mkv-late-eac3.mkv
+late 35 -c:a ac3 -b:a 64k -fflags +bitexact mkv-late-ac3.mkv
+# The same with pictures that must be converted
+late 20 -c:v mpeg2video -r 25 -q:v 31 -g 50 -flags:v +bitexact -c:a ac3 -b:a 64k -mpegts_m2ts_mode 0 -f mpegts ts-late-ac3-mpeg2.m2ts
+late 35 -c:v mpeg4 -q:v 20 -g 20 -flags:v +bitexact -c:a ac3 -b:a 64k -fflags +bitexact mkv-late-ac3-mpeg4.mkv
+# The sound is announced and never comes
+ff -f lavfi -i "$p6" -itsoffset 20 -f lavfi -i "$s6" "${h264[@]}" "${aac[@]}" -t 6 -mpegts_m2ts_mode 0 -f mpegts ts-no-sound.m2ts
 ff -f lavfi -i "testsrc=size=128x96:rate=50:duration=6,tinterlace=interleave_top,format=yuv420p" -f lavfi -i "$s6" -c:v mpeg2video -b:v 150k -g 12 -bf 2 -flags:v +ildct+ilme+bitexact -c:a mp2 -ar 22050 -b:a 16k -flags:a +bitexact -f vob mpeg2-ps.mpg
 ff "${mux[@]}" -c:v libxvid -q:v 15 -g 20 -bf 2 -flags:v +bitexact -c:a libmp3lame -ar 22050 -b:a 16k -flags:a +bitexact avi-xvid.avi
 ff "${mux[@]}" -c:v flv1 -q:v 15 -g 20 -flags:v +bitexact -c:a libmp3lame -ar 22050 -b:a 16k -flags:a +bitexact flv-h263.flv
@@ -107,4 +120,37 @@ python3 "$here/relayout.py" "$tmp/film.mov" start-overwritten.mov --error-page 3
 python3 "$here/relayout.py" ordinary.mp4 no-index.mp4 --index none
 # The index says 5 % more than the data holds
 python3 "$here/relayout.py" ordinary.mp4 wrong-length.mp4 --length 1.05
+# ---- What the app may hand to AVPlayer in fragments ----
+# A grey picture that turns white after 1 and after 3 s for a fifth of a second, with a tone at the same moments
+flash="color=gray:size=128x96:rate=10:duration=4,format=yuv420p,drawbox=enable='between(t,1,1.19)+between(t,3,3.19)':color=white:t=fill"
+tone() { echo "aevalsrc='(between(t,1,1.2)+between(t,3,3.2))*0.5*sin(2*PI*1000*t)':s=$1:d=4"; }
+carriedsound() { n="$1"; r="$2"; shift 2; ff -f lavfi -i "$flash" -f lavfi -i "$(tone "$r")" "${h264[@]}" "$@" -flags:a +bitexact "${index[@]}" "carried-$n"; }
+carriedpicture() { n="$1"; shift; ff -f lavfi -i "$flash" -f lavfi -i "$(tone 16000)" "$@" -flags:v +bitexact -c:a aac -b:a 16k -flags:a +bitexact "${index[@]}" "carried-$n"; }
+carriedsound aac.mp4 16000 -c:a aac -b:a 16k
+carriedsound aac-surround.mp4 48000 -c:a aac -ac 6 -b:a 48k
+carriedsound aac.mov 16000 -c:a aac -b:a 16k
+carriedsound ac3.mp4 32000 -c:a ac3 -b:a 32k
+carriedsound eac3.mp4 32000 -c:a eac3 -b:a 32k
+carriedsound mp3.mp4 44100 -c:a libmp3lame -b:a 32k
+carriedsound mp3-half.mp4 22050 -c:a libmp3lame -b:a 16k
+carriedsound mp3.mov 44100 -c:a libmp3lame -b:a 32k
+carriedsound mp2.mp4 32000 -c:a mp2 -b:a 32k
+carriedsound alac.mp4 8000 -c:a alac
+carriedsound opus.mp4 48000 -c:a libopus -b:a 16k -strict -2
+carriedsound flac.mp4 8000 -c:a flac -strict -2
+carriedsound little.mov 8000 -c:a pcm_s16le
+carriedsound big.mov 8000 -c:a pcm_s16be
+carriedsound ulaw.mov 8000 -c:a pcm_mulaw
+carriedsound alaw.mov 8000 -c:a pcm_alaw
+carriedsound ima.mov 8000 -c:a adpcm_ima_qt
+carriedsound none.mp4 8000 -an
+# The same sound twice as long as the picture, half as long, and without the edit list that says where it begins
+ff -f lavfi -i "$flash" -f lavfi -i "$(tone 16000),apad=whole_dur=16" "${h264[@]}" -c:a aac -b:a 16k -flags:a +bitexact "${index[@]}" carried-long-sound.mp4
+ff -f lavfi -i "$flash,tpad=stop_mode=clone:stop_duration=12" -f lavfi -i "$(tone 16000)" "${h264[@]}" -c:a aac -b:a 16k -flags:a +bitexact "${index[@]}" carried-short-sound.mp4
+ff -f lavfi -i "$flash,tpad=stop_mode=clone:stop_duration=12" -f lavfi -i "$(tone 32000)" "${h264[@]}" -c:a ac3 -b:a 32k -flags:a +bitexact "${index[@]}" carried-short-ac3.mp4
+ff -f lavfi -i "$flash" -f lavfi -i "$(tone 16000)" "${h264[@]}" -bf 0 -c:a aac -b:a 16k -flags:a +bitexact -use_editlist 0 "${index[@]}" carried-no-edit.mp4
+carriedpicture hevc.mp4 -c:v libx265 -x265-params log-level=error:pools=1:frame-threads=1 -crf 36 -g 20 -tag:v hvc1
+carriedpicture mpeg4.mp4 -c:v mpeg4 -q:v 10 -g 20
+carriedpicture mjpeg.mov -c:v mjpeg -q:v 10 -pix_fmt yuvj420p
+carriedpicture mjpeg.mp4 -c:v mjpeg -q:v 10 -pix_fmt yuvj420p
 ls -l -- *.* | awk '{print $5, $NF; s += $5} END {print s, "in total"}'

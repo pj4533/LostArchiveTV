@@ -102,31 +102,41 @@ static size_t box_at(const packager_session *s, uint32_t kind) {
 
 // ---- The header -----------------------------------------------------------------------------------------
 
-packager_result pieces_make_header(packager_session *s) {
+const struct queue *pieces_pictures(const packager_session *s) { return s->converts_picture ? &s->run.coded : &s->pictures; }
+
+packager_result pieces_find_sound(packager_session *s) {
+    bool needs_packet = s->sound.index >= 0 && (s->sound_filter || s->sound.output->codec_id == AV_CODEC_ID_AC3
+                                                || s->sound.output->codec_id == AV_CODEC_ID_EAC3);
+    const struct queue *pictures = pieces_pictures(s);
     packager_result result = PACKAGER_OK;
-    while (result == PACKAGER_OK && (!s->pictures.count || (s->sound.index >= 0 && !s->sounds.count))) {
-        const struct queue *pictures = s->converts_picture ? &s->run.coded : &s->pictures;
+    while (result == PACKAGER_OK && (!pictures->count || (needs_packet && !s->sounds.count))) {
         struct entry *last = queue_at(pictures, pictures->count - 1);
         struct entry *first = queue_at(pictures, 0);
-        // A track that is only announced. Those that need no packet for their header stay.
-        if (last && seconds_of(last->place - first->place, s->picture.out) > 5 * PATIENCE_SECONDS) break;
+        if (last && seconds_of(last->place - first->place, s->picture.out) > 2 * PATIENCE_SECONDS) break;
+        if (pictures->bytes > MOST_AHEAD_BYTES) break;
         result = run_read(s);
     }
     if (result < 0) return result;
-    if (!s->pictures.count) return fail(s, PACKAGER_BROKEN, "no picture in the film");
-    bool needs_packet = s->sound.index >= 0 && (s->sound_filter || s->sound.output->codec_id == AV_CODEC_ID_AC3
-                                                || s->sound.output->codec_id == AV_CODEC_ID_EAC3);
-    if (needs_packet && !s->sounds.count) s->sound.index = -1;
+    if (!pictures->count) return fail(s, PACKAGER_BROKEN, "no picture in the film");
+    if (needs_packet && !s->sounds.count && (result = late_find_packet(s)) != PACKAGER_OK) return result;
+    struct entry *sound = queue_at(&s->sounds, 0);
+    if (!s->converts_picture || !needs_packet || !sound || s->header_sound) return PACKAGER_OK;
+    // By the time the first picture is converted, the film may have been read from its beginning again
+    s->header_sound = av_packet_clone(sound->packet);
+    return s->header_sound ? PACKAGER_OK : fail(s, PACKAGER_NO_MEMORY, "no memory for a sound");
+}
 
+packager_result pieces_make_header(packager_session *s) {
+    if (!s->pictures.count) return fail(s, PACKAGER_BROKEN, "no picture in the film");
     AVFormatContext *writer;
-    result = open_writer(s, &writer, s->sound.index >= 0, 1);
+    packager_result result = open_writer(s, &writer, s->sound.index >= 0, 1);
     if (result != PACKAGER_OK) return result;
     int error = 0;
-    struct queue *queues[] = {&s->pictures, &s->sounds};
+    const struct entry *sound = s->sound.index >= 0 ? queue_at(&s->sounds, 0) : NULL;
+    const AVPacket *firsts[] = {queue_at(&s->pictures, 0)->packet, s->sound.index < 0 ? NULL : sound ? sound->packet : s->header_sound};
     for (int i = 0; i < 2 && error >= 0; i++) {
-        struct entry *first = queue_at(queues[i], 0);
-        if (!first || (i && s->sound.index < 0)) continue;
-        AVPacket *packet = av_packet_clone(first->packet);
+        if (!firsts[i]) continue;
+        AVPacket *packet = av_packet_clone(firsts[i]);
         error = packet ? write_packet(s, writer, packet) : AVERROR(ENOMEM);
         av_packet_free(&packet);
     }

@@ -99,6 +99,41 @@ extension QueueSuites {
             #expect(await clip.film.answer(for: "3.m4s") == nil)
         }
 
+        // MARK: - Sound that is not there at the beginning
+
+        /// At first nobody can tell what this sound is like, or even that there is any. Such films played silently.
+        @Test(arguments: [
+            ("ts-late-aac", "m2ts", "aac", 20.0), ("ts-late-ac3", "m2ts", "ac3", 35), ("ts-late-mp2", "m2ts", "mp2", 35),
+            ("mkv-late-eac3", "mkv", "eac3", 20), ("mkv-late-ac3", "mkv", "ac3", 35),
+        ])
+        func soundThatBeginsLate_isHeard(name: String, type: String, sound: String, from: Double) async throws {
+            let clip = try await PackagedClip(name, type: type)
+
+            try await clip.film.open()
+
+            let film = try #require(await clip.film.description), first = try #require(film.marks.firstIndex { $0 > from - 2 && $0 <= from })
+            #expect(film.sound == sound && !film.lacksSound)
+            #expect(try await DecodedFile(clip.file(of: [0])).pictures.count == 20, "The film begins at its beginning")
+            #expect(try await DecodedFile(clip.file(of: [first - 2])).loudness < -60, "Before it there is silence")
+            for piece in [first, film.pieces - 1] {
+                let decoded = try await DecodedFile(clip.file(of: [piece]))
+                #expect(decoded.loudness > -40, "\(decoded.loudness) dB in piece \(piece)")
+                #expect(abs(decoded.soundFrom - film.marks[piece]) < 0.15)
+            }
+        }
+
+        /// A track without anything in it is no reason to refuse the film, but somebody has to be told.
+        @Test func soundThatNeverComes_isNoted() async throws {
+            let silent = try await PackagedClip("ts-no-sound", type: "m2ts"), usual = try await PackagedClip("mkv-h264", type: "mkv")
+            try await silent.film.open()
+            try await usual.film.open()
+
+            let film = try #require(await silent.film.description)
+            #expect(film.lacksSound && film.sound == nil)
+            #expect(try await DecodedFile(silent.file(of: Array(0..<film.pieces))).pictures.count == 60)
+            #expect(await usual.film.description?.lacksSound == false)
+        }
+
         // MARK: - Errors, told apart
 
         @Test func filmWithOtherPictures_needsAnotherWay() async throws {
@@ -226,15 +261,99 @@ extension QueueSuites {
             #expect(try await !clip.served("0.m4s").isEmpty)
         }
 
-        /// A jump must not wait for a piece that nobody wants any more, whose bytes may never come.
-        @Test func jump_goesBeforeWhatWasBegun() async throws {
-            // Packets that every reader passes over make the clip larger than what the store loads at once
+        /// The server says nothing any more, and what was in memory is gone. Nobody may take such a film for ready, or for broken.
+        @MainActor @Test func droppedPieces_areMissing_untilTheyAreMadeAgain() async throws {
+            let isSilent = OSAllocatedUnfairLock(initialState: false)
+            let clip = try await PackagedClip("", type: "", content: Self.padded(), script: { _ in isSilent.withLock { $0 } ? .silence : .content })
+            let playback = StoredFilmPlayback(clip.film, server: MediaServer())
+            try await clip.film.build(from: 0)
+            try await clip.film.build(from: 20)
+            isSilent.withLock { $0 = true }
+            await clip.film.dropMemory()
+            await clip.store.dropMemory()
+            #expect(clip.film.ledger.stretch(from: 0).isEnough, "A player can still have it")
+
+            let asking = Task { try await clip.served("0.m4s") }
+
+            #expect(await eventually { playback.isStarved(at: 0) })
+            #expect(!clip.film.ledger.stretch(from: 0).isEnough)
+            isSilent.withLock { $0 = false }
+            await clip.store.suspend()
+            await clip.store.resume()
+            _ = try await asking.value
+            // Without a player it is made as well
+            await clip.film.dropMemory()
+            try await clip.film.build(from: 0)
+            for piece in 0...1 { #expect(await clip.film.answer(for: FragmentPlaylist.pieceName(piece))?.length != nil) }
+        }
+
+        // MARK: - Whose turn it is
+
+        /// The store lets one request go at a time. - Returns: who came first after the place became free.
+        private static func first(film: StorePriority, before opening: StorePriority? = nil, reader: StorePriority) async throws -> String? {
+            let web = try await RangeServer(Data(contentsOf: QueueTestClips.file("mkv-h264", type: "mkv"))) { $0.path.contains("held") ? .silence : .content }
+            let store = RangeStore(throttle: ArchiveThrottle(limits: .init(perHost: 1, total: 1)), disk: nil, cookie: { nil })
+            func file(_ name: String) throws -> StoreFile { StoreFile(identifier: name, name: "film", mirrors: [try web.url("download/\(name)/film")]) }
+            let held = try file("held"), film = PackagedFilm(try file("packaged"), store: store, priority: film), other = try file("other")
+            if let opening { await film.setPriority(opening) }
+            let blocker = Task { try await store.bytes(0..<10, of: held, priority: .current) }
+            try await Task.sleep(for: .milliseconds(200))
+            let one: @Sendable () async throws -> Void = { try await film.open() }
+            let two: @Sendable () async throws -> Void = { _ = try await store.bytes(0..<10, of: other, priority: reader) }
+            // The more important one comes last
+            let isFilmFirst = (opening ?? .stock) < reader
+            let early = Task { try await (isFilmFirst ? one : two)() }
+            try await Task.sleep(for: .milliseconds(200))
+            let late = Task { try await (isFilmFirst ? two : one)() }
+            try await Task.sleep(for: .milliseconds(200))
+            blocker.cancel()
+            try await early.value
+            try await late.value
+            await film.close()
+            return web.requests.map(\.path).first { !$0.contains("held") }
+        }
+
+        /// A film that only might be watched soon once took the place of the one on screen.
+        @Test func filmOfTheStock_waitsForTheOneOnScreen() async throws {
+            #expect(try await Self.first(film: .stock, reader: .current)?.contains("other") == true)
+            #expect(try await Self.first(film: .stock, before: .current, reader: .stock)?.contains("packaged") == true)
+        }
+
+        /// Loading ahead goes on in parts, and each used to forget the one before it. That one then went on after the end.
+        @Test func closedFilm_loadsNothingMore() async throws {
+            let content = try Self.padded(), quiet = 900_000..<content.count - 1_500_000
+            let clip = try await PackagedClip("", type: "", content: content, script: { request in
+                guard request.range.upperBound > quiet.lowerBound, request.range.lowerBound < quiet.upperBound else { return .content }
+                return .stop(max(0, quiet.lowerBound - request.range.lowerBound))
+            })
+            let reading = Task {
+                try await clip.film.open()
+                for piece in 0..<8 { _ = try await clip.served(FragmentPlaylist.pieceName(piece)) }
+            }
+            #expect(await eventually { clip.web.sentBytes >= 900_000 })
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(clip.web.openCount > 0, "Nobody waits, so this proves nothing")
+
+            await clip.film.close()
+
+            #expect(await eventually(timeout: .seconds(3)) { clip.web.openCount == 0 })
+            #expect(await clip.store.counts(of: clip.file).missing == 0)
+            await #expect(throws: CancellationError.self) { try await reading.value }
+        }
+
+        /// Packets that every reader passes over make the clip larger than what the store loads at once. It lasts 30 s.
+        private static func padded() throws -> Data {
             let packet = 188, clip = try Data(contentsOf: QueueTestClips.file("ts-keyframes-10s", type: "mp4"))
             let nothing = Data([0x47, 0x1f, 0xff, 0x10]) + Data(repeating: 0xff, count: packet - 4)
             let padding = (0..<40).reduce(into: Data()) { all, _ in all += nothing }
             var content = Data()
             for start in stride(from: 0, to: clip.count - packet + 1, by: packet) { content += clip[start..<start + packet] + padding }
-            let isHeld = OSAllocatedUnfairLock(initialState: false), held = content.count * 6 / 10..<content.count * 9 / 10
+            return content
+        }
+
+        /// A jump must not wait for a piece that nobody wants any more, whose bytes may never come.
+        @Test func jump_goesBeforeWhatWasBegun() async throws {
+            let content = try Self.padded(), isHeld = OSAllocatedUnfairLock(initialState: false), held = content.count * 6 / 10..<content.count * 9 / 10
             let film = try await PackagedClip("", type: "", content: content, script: { request in
                 isHeld.withLock { $0 } && held.contains(request.range.lowerBound) ? .stop(0) : .content
             })

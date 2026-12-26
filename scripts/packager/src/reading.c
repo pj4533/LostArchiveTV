@@ -341,6 +341,7 @@ packager_result run_read(packager_session *s) {
         if (packet->stream_index == s->picture.index) result = add_picture(s, packet);
         // While the first picture is to get a time of our own, sound before it has none
         else if (packet->stream_index == s->sound.index && isnan(s->run.anchor)) result = add_sound(s, packet);
+        else if (packet->stream_index != s->sound.index) late_note(s, packet);
     }
     av_packet_unref(packet);
     return result;

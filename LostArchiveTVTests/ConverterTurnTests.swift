@@ -124,6 +124,33 @@ struct ConverterTurnTests {
         #expect(diary.all.suffix(2) == ["one begins", "one ends"])
     }
 
+    /// The app comes back while a film still lets go of its decoder, and another one gets the turn. That one must rest as well
+    /// when a third one comes, or two films hold a decoder and an encoder.
+    @Test func filmThatRestsSlowly_doesNotMakeTheNextOneForgotten() async throws {
+        let center = NotificationCenter(), turns = ConverterTurn(center: center), diary = Diary()
+        let (gate, open) = AsyncStream.makeStream(of: Void.self)
+        let slow = ConverterTurn.Film(priority: .neighbour) {
+            diary.write("slow rests")
+            for await _ in gate { break }
+        }
+        let next = await film("next", .neighbour, turns, diary), third = await film("third", .neighbour, turns, diary)
+        let first = Task { try await turns.run(slow, work("slow", .seconds(30), diary)) }
+        try await diary.wait(for: "slow begins")
+        let second = Task { try await turns.run(next, work("next", .milliseconds(300), diary)) }
+        center.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        try await diary.wait(for: "slow rests")
+        first.cancel()
+        center.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+        // The next film first makes sure that the slow one has let go, so both wait for the same
+        while diary.all.filter({ $0 == "slow rests" }).count < 2 { try await Task.sleep(for: .milliseconds(5)) }
+        open.finish()
+        try await second.value
+
+        try await turns.run(third, work("third", .milliseconds(1), diary))
+
+        #expect(diary.all.suffix(5) == ["next begins", "next ends", "next rests", "third begins", "third ends"], "\(diary.all)")
+    }
+
     /// Each time both notes come at once, also before anybody could have listened.
     @Test func appThatComesBackAtOnce_goesOnConverting() async throws {
         for _ in 0..<200 {

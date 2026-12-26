@@ -30,6 +30,8 @@ final class PackagerSession: @unchecked Sendable {
         let sound: String?
         let copiesSound: Bool
         let soundTracks: Int
+        /// There is a sound track, and nothing was found in it. The film plays without sound.
+        let lacksSound: Bool
         /// The pictures become H.264. Only one film at a time should do that, see `ConverterTurn`.
         let convertsPicture: Bool
         /// Of the pictures in the film. Those of converted films can come out smaller, turned, or with another shape.
@@ -188,7 +190,7 @@ final class PackagerSession: @unchecked Sendable {
         let sound = String(cString: film.sound)
         return Description(container: String(cString: film.container), picture: String(cString: film.picture),
                            sound: sound.isEmpty ? nil : sound, copiesSound: film.copies_sound, soundTracks: Int(film.sound_tracks),
-                           convertsPicture: film.converts_picture,
+                           lacksSound: film.lacks_sound, convertsPicture: film.converts_picture,
                            width: Int(film.width), height: Int(film.height), places: String(cString: film.places),
                            start: film.start, firstPiece: Int(film.first_piece),
                            marks: (0...max(0, film.pieces)).map { packager_piece_start(session, $0) }, hasExactEnd: film.has_exact_end)

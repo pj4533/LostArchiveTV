@@ -141,7 +141,7 @@ extension RangeStore {
         // A connection that broke in the middle can happen to any server
         if !hadProgress {
             load.tries[mirror, default: 0] += 1
-            troubled[Self.host(address(mirror))] = now + configuration.trouble
+            noteTrouble(host: Self.host(address(mirror)))
         }
         // The permanent address may name a better server the next time
         redirects[mirror] = nil
@@ -169,21 +169,30 @@ extension RangeStore {
         if load.refused.count < mirrors.count {
             load.refused = load.refused.filter { now - $0.value.at < configuration.refusal }
         }
-        var best: (mirror: URL, key: [Double])?
-        for (index, mirror) in mirrors.enumerated() where load.refused[mirror] == nil {
-            let host = Self.host(address(mirror))
-            let outlook = await throttle.outlook(host: host, priority: load.priority)
-            let isTroubled = troubled[host] ?? 0 > now
-            let key = [load.others[mirror] == nil ? 0 : 1, isTroubled || outlook.pause > 0 ? 1 : 0, outlook.pause,
-                       Double(load.tries[mirror] ?? 0), outlook.isFull ? 1 : 0, Double(index)]
-            if best.map({ key.lexicographicallyPrecedes($0.key) }) ?? true { best = (mirror, key) }
-        }
-        return best?.mirror
+        return await best(of: mirrors.filter { load.refused[$0] == nil }, priority: load.priority, others: load.others,
+                          tries: load.tries)?.mirror
     }
 
-    private func address(_ mirror: URL) -> URL { redirects[mirror] ?? mirror }
+    /// - Returns: `isReady` is false when even the best address is in trouble or has to be left alone for now.
+    func best(of mirrors: [URL], priority: StorePriority, others: [URL: Int64] = [:],
+              tries: [URL: Int] = [:]) async -> (mirror: URL, isReady: Bool)? {
+        var best: (mirror: URL, isReady: Bool, key: [Double])?
+        for (index, mirror) in mirrors.enumerated() {
+            let host = Self.host(address(mirror))
+            let outlook = await throttle.outlook(host: host, priority: priority)
+            let isReady = troubled[host] ?? 0 <= now && outlook.pause <= 0
+            let key = [others[mirror] == nil ? 0 : 1, isReady ? 0 : 1, outlook.pause, Double(tries[mirror] ?? 0),
+                       outlook.isFull ? 1 : 0, Double(index)]
+            if best.map({ key.lexicographicallyPrecedes($0.key) }) ?? true { best = (mirror, isReady, key) }
+        }
+        return best.map { ($0.mirror, $0.isReady) }
+    }
 
-    private static func host(_ url: URL) -> String { "\(url.host ?? "")\(url.port.map { ":\($0)" } ?? "")" }
+    func noteTrouble(host: String) { troubled[host] = now + configuration.trouble }
+
+    func address(_ mirror: URL) -> URL { redirects[mirror] ?? mirror }
+
+    static func host(_ url: URL) -> String { "\(url.host ?? "")\(url.port.map { ":\($0)" } ?? "")" }
 
     // MARK: - One request
 
@@ -298,6 +307,8 @@ extension RangeStore {
                 return // More than the file holds
             }
         }
+        // Blocks that are still loading count too, and with several readers they are many
+        memory.shrink(unfinishedBytes)
         for reader in film.readers.values where reader.block == load.block {
             let needed = min(reader.range.upperBound, film.size ?? .max, Int64(load.block + 1) * Self.blockBytes)
             if load.position >= needed { reader.wake() }

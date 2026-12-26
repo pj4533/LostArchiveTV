@@ -42,6 +42,7 @@ packager_result packager_open(const packager_source *source, const packager_opti
     else if (!(s->packet = av_packet_alloc())) result = fail(s, PACKAGER_NO_MEMORY, "no memory");
     if (result == PACKAGER_OK) result = tracks_open(s);
     if (result == PACKAGER_OK) result = places_find(s);
+    if (result == PACKAGER_OK) result = pieces_find_sound(s);
     // Converting is another matter: the caller decides when there is room for it
     if (result == PACKAGER_OK && !s->converts_picture) result = pieces_make_header(s);
     if (result != PACKAGER_OK) {
@@ -80,6 +81,7 @@ packager_description packager_describe(const packager_session *s) {
         .converts_picture = s->converts_picture,
         .pictures_per_second = s->rate.num > 0 && s->rate.den > 0 ? av_q2d(s->rate) : 0,
         .sound_tracks = s->sound_tracks,
+        .lacks_sound = s->sound.index < 0 && s->lacks_sound,
         .copies_sound = s->sound.index >= 0 && !s->converts_sound,
         .seconds = s->seconds,
         .has_exact_end = s->has_exact_end,

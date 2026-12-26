@@ -22,7 +22,10 @@ final class PackagerSource: @unchecked Sendable {
         var job: Job?
         /// What the queue is waiting for.
         var waiting: Task<Void, Never>?
-        var priority = StorePriority.current
+        var priority: StorePriority
+        /// Loading ahead that has not ended yet, also what was replaced by something further on.
+        var ahead: [UUID: Task<Void, Never>] = [:]
+        var isOver = false
     }
 
     /// Bytes are asked for in parts of this size. The store loads whole blocks, but gives a part as soon as it is here.
@@ -34,23 +37,24 @@ final class PackagerSource: @unchecked Sendable {
     let file: StoreFile
     let size: Int64
     private let store: RangeStore
-    private let state = OSAllocatedUnfairLock(initialState: State())
+    private let state: OSAllocatedUnfairLock<State>
 
     // The rest is only touched on the queue of the session.
     private var parts: [Int64: Data] = [:]
     private var recent: [Int64] = []
     /// Places where the film is being read in order. Sound and picture can be two of them.
-    private var streams: [(next: Int64, loadsTo: Int64, task: Task<Void, Never>)] = []
+    private var streams: [(next: Int64, loadsTo: Int64, id: UUID)] = []
     /// Why the last job got no bytes.
     private(set) var failure: Error?
 
-    init(_ file: StoreFile, size: Int64, store: RangeStore) {
+    init(_ file: StoreFile, size: Int64, store: RangeStore, priority: StorePriority) {
         self.file = file
         self.size = size
         self.store = store
+        state = OSAllocatedUnfairLock(initialState: State(priority: priority))
     }
 
-    deinit { streams.forEach { $0.task.cancel() } }
+    deinit { stopLoadingAhead() }
 
     /// Who the next bytes are for.
     func setPriority(_ priority: StorePriority) { state.withLock { $0.priority = priority } }
@@ -75,10 +79,14 @@ final class PackagerSource: @unchecked Sendable {
         task?.cancel()
     }
 
-    /// Nobody will read here for now.
+    /// Nobody will read here any more. From any thread.
     func stopLoadingAhead() {
-        streams.forEach { $0.task.cancel() }
-        streams = []
+        let tasks = state.withLock { state in
+            state.isOver = true
+            defer { state.ahead = [:] }
+            return Array(state.ahead.values)
+        }
+        tasks.forEach { $0.cancel() }
     }
 
     // MARK: - What the library calls
@@ -148,14 +156,20 @@ final class PackagerSource: @unchecked Sendable {
             // A jump. The block that is being loaded for it is worth having whole
             loadsTo = min(size, (range.lowerBound / RangeStore.blockBytes + 1) * RangeStore.blockBytes)
         }
-        while streams.count > 2 { streams.removeFirst().task.cancel() }
+        while streams.count > 2 { stopAhead(streams.removeFirst().id) }
         let rest = range.upperBound..<max(range.upperBound, loadsTo)
-        let priority = state.withLock { $0.priority }
-        let task = Task.detached { [store, file] in
-            guard !rest.isEmpty else { return }
-            _ = try? await store.bytes(rest, of: file, priority: priority)
+        let id = UUID()
+        streams.append((range.upperBound, loadsTo, id))
+        guard !rest.isEmpty else { return }
+        state.withLock { [store, file, state] now in
+            guard !now.isOver else { return }
+            now.ahead[id] = Task.detached { [priority = now.priority] in
+                _ = try? await store.bytes(rest, of: file, priority: priority)
+                state.withLock { $0.ahead[id] = nil }
+            }
         }
-        streams.append((range.upperBound, loadsTo, task))
     }
+
+    private func stopAhead(_ id: UUID) { state.withLock { $0.ahead.removeValue(forKey: id) }?.cancel() }
 }
 #endif

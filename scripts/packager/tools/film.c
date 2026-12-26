@@ -45,7 +45,7 @@ int main(int argc, char **argv) {
     packager_description d = packager_describe(s);
     printf("%s: %s %s %dx%d %.3g/s, sound %s (%s, %d tracks), %.3f s%s, start %.3f, piece %d of %d, by %s; opened in %.3f s, %lld kB, %d jumps\n",
            strrchr(argv[1], '/') ? strrchr(argv[1], '/') + 1 : argv[1], d.container, d.picture, d.width, d.height, d.pictures_per_second,
-           d.sound, d.copies_sound ? "copied" : "converted", d.sound_tracks, d.seconds, d.has_exact_end ? " exactly" : "", d.start,
+           *d.sound ? d.sound : d.lacks_sound ? "MISSING" : "none", d.copies_sound ? "copied" : "converted", d.sound_tracks, d.seconds, d.has_exact_end ? " exactly" : "", d.start,
            d.first_piece, d.pieces, d.places, now() - begun, f.bytes / 1000, f.jumps);
     const char *folder = argc > 3 ? argv[3] : NULL;
     packager_bytes bytes;

@@ -19,11 +19,14 @@ actor ConverterTurn {
 
     /// One film that wants turns.
     final class Film: Sendable {
-        private let rank = OSAllocatedUnfairLock(initialState: StorePriority.current)
+        private let rank: OSAllocatedUnfairLock<StorePriority>
         /// Lets go of the memory for converting, once another film has the turn.
         let rest: @Sendable () async -> Void
 
-        init(rest: @escaping @Sendable () async -> Void) { self.rest = rest }
+        init(priority: StorePriority = .current, rest: @escaping @Sendable () async -> Void) {
+            rank = OSAllocatedUnfairLock(initialState: priority)
+            self.rest = rest
+        }
 
         fileprivate(set) var priority: StorePriority {
             get { rank.withLock { $0 } }
@@ -113,10 +116,7 @@ actor ConverterTurn {
             let result = await withTaskCancellationHandler { await task.result } onCancel: { task.cancel() }
             let wasStopped = running?.isStopped == true
             running = nil
-            if isSuspended {
-                await film.rest()
-                last = nil
-            }
+            if isSuspended { await letGo(of: film) }
             next()
             if wasStopped, !Task.isCancelled, case .failure = result { continue }
             if case .success = result { patience[ObjectIdentifier(film)] = nil }
@@ -200,8 +200,14 @@ actor ConverterTurn {
     private func suspend() async {
         isSuspended = true
         if running != nil { return stop() }     // it lets go of its memory when it ends
-        await last?.rest()
-        last = nil
+        if let last { await letGo(of: last) }
+    }
+
+    /// The app can come back before the film has let go. Then another film may have its turn by now, and that one must not be
+    /// forgotten: it would keep its decoder and encoder beside the next one.
+    private func letGo(of film: Film) async {
+        await film.rest()
+        if last === film, running == nil { last = nil }
     }
 
     private func resume() {

@@ -30,33 +30,13 @@ struct AVCPictureOrder: Sendable {
         lengthBytes = (try config.u8(4) & 3) + 1
         guard try config.u8(5) & 31 == 1 else { throw ShortcutRefusal("not one parameter set") }
         let length = try config.u16(6)
-        var bits = BitReader(try config.part(9..<max(9, 8 + length)))
-        let profile = try bits.number(8)
-        try bits.skip(16)
-        _ = try bits.exp()
-        var hasPlanes = false
-        if [44, 83, 86, 100, 110, 118, 122, 128, 134, 135, 138, 139, 244].contains(profile) {
-            let chroma = try bits.exp()
-            if chroma == 3 { hasPlanes = try bits.flag() }
-            _ = try bits.exp()
-            _ = try bits.exp()
-            try bits.skip(1)
-            if try bits.flag() {
-                for list in 0..<(chroma == 3 ? 12 : 8) where try bits.flag() { try bits.skipScaling(list < 6 ? 16 : 64) }
-            }
-        }
-        frameNumberBits = try bits.exp() + 4
-        let type = try bits.exp()
-        guard type == 0 || type == 2 else { throw ShortcutRefusal("picture order of type \(type)") }
-        isInOrder = type == 2
-        countBits = type == 0 ? try bits.exp() + 4 : 0
-        guard frameNumberBits <= 16, countBits <= 16 else { throw ShortcutRefusal("a parameter set that makes no sense") }
-        _ = try bits.exp()
-        try bits.skip(1)
-        _ = try bits.exp()
-        _ = try bits.exp()
-        framesOnly = try bits.flag()
-        self.hasPlanes = hasPlanes
+        guard let set = AVCSequence(try config.part(8..<max(8, 8 + length))) else { throw ShortcutRefusal("a parameter set that makes no sense") }
+        guard set.orderType == 0 || set.orderType == 2 else { throw ShortcutRefusal("picture order of type \(set.orderType)") }
+        frameNumberBits = set.frameNumberBits
+        isInOrder = set.orderType == 2
+        countBits = set.countBits
+        framesOnly = set.framesOnly
+        hasPlanes = set.hasPlanes
     }
 
     /// The box `avcC` in the description of the pictures.
@@ -87,12 +67,14 @@ struct AVCPictureOrder: Sendable {
             let start = at + lengthBytes + 1
             // A slice that begins with fewer bytes than this is padded: what is read of it lies in front.
             var bits = BitReader(try bytes.part(start..<min(sample.count, start + 40)))
-            for _ in 0..<3 { _ = try bits.exp() }
-            if hasPlanes { try bits.skip(2) }
-            try bits.skip(frameNumberBits)
-            if !framesOnly, try bits.flag() { try bits.skip(1) }
-            if type == 5 { _ = try bits.exp() }
-            return Picture(isIDR: type == 5, isReference: header >> 5 & 3 != 0, count: isInOrder ? nil : try bits.number(countBits))
+            for _ in 0..<3 { _ = bits.exp() }
+            if hasPlanes { bits.skip(2) }
+            bits.skip(frameNumberBits)
+            if !framesOnly, bits.flag() { bits.skip(1) }
+            if type == 5 { _ = bits.exp() }
+            let count = isInOrder ? nil : bits.number(countBits)
+            guard !bits.isOver else { throw ShortcutRefusal("a header that ends too early") }
+            return Picture(isIDR: type == 5, isReference: header >> 5 & 3 != 0, count: count)
         }
         throw ShortcutRefusal("a sample without a picture")
     }
@@ -128,60 +110,6 @@ struct AVCPictureOrder: Sendable {
             if count < low, low - count >= range / 2 { top += range } else if count > low, count - low > range / 2 { top -= range }
             if picture.isReference { (low, high) = (count, top) }
             return top + count
-        }
-    }
-}
-
-/// Reads single bits, and the numbers of variable length in H.264.
-private struct BitReader {
-    private let bytes: [UInt8]
-    private var place = 0
-
-    /// Leaves out the bytes that only keep a start code from appearing.
-    init(_ data: Data) {
-        var bytes: [UInt8] = [], zeros = 0
-        for byte in data {
-            if zeros >= 2, byte == 3 {
-                zeros = 0
-                continue
-            }
-            zeros = byte == 0 ? zeros + 1 : 0
-            bytes.append(byte)
-        }
-        self.bytes = bytes
-    }
-
-    mutating func number(_ count: Int) throws -> Int {
-        guard count <= bytes.count * 8 - place else { throw ShortcutRefusal("a header that ends too early") }
-        var value = 0
-        for _ in 0..<count {
-            value = value << 1 | Int(bytes[place >> 3] >> (7 - UInt8(place & 7)) & 1)
-            place += 1
-        }
-        return value
-    }
-
-    mutating func flag() throws -> Bool { try number(1) == 1 }
-
-    mutating func skip(_ count: Int) throws { _ = try number(count) }
-
-    mutating func exp() throws -> Int {
-        var zeros = 0
-        while try number(1) == 0 {
-            zeros += 1
-            guard zeros <= 32 else { throw ShortcutRefusal("a number that makes no sense") }
-        }
-        return (1 << zeros) - 1 + (try number(zeros))
-    }
-
-    mutating func skipScaling(_ count: Int) throws {
-        var last = 8, next = 8
-        for _ in 0..<count {
-            if next != 0 {
-                let value = try exp()
-                next = (last + (value % 2 == 1 ? (value + 1) / 2 : -(value / 2)) + 256 * 256) & 255
-            }
-            if next != 0 { last = next }
         }
     }
 }

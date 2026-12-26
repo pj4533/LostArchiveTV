@@ -65,6 +65,14 @@ For the playback methods that are being built. Most have no test of their own ye
 | `prores.mov` | ProRes LT (`apcs`) with PCM sound |
 | `mkv-h264.mkv` | Matroska with H.264 and AAC |
 | `ts-hevc-latm.m2ts` | Transport stream with HEVC and AAC in LATM |
+| `ts-late-aac.m2ts` | Transport stream whose AAC begins after 20 s. Until then its list of tracks says only that there is some |
+| `ts-late-ac3.m2ts` | The same with AC-3 after 35 s |
+| `ts-late-mp2.m2ts` | The same with MP2 after 35 s, called "private data" as on Blu-ray discs |
+| `mkv-late-eac3.mkv` | Matroska whose E-AC-3 begins after 20 s. The header of its fragments needs a packet of the sound |
+| `mkv-late-ac3.mkv` | The same with AC-3 after 35 s |
+| `ts-late-ac3-mpeg2.m2ts` | Transport stream with MPEG-2 pictures, which are converted, and AC-3 after 20 s |
+| `mkv-late-ac3-mpeg4.mkv` | The same in Matroska, with MPEG-4 pictures and after 35 s |
+| `ts-no-sound.m2ts` | Transport stream that announces AAC and has none |
 | `mpeg2-ps.mpg` | Interlaced MPEG-2 and MP2 in a program stream |
 | `dvd-image.iso` | ISO 9660 disc image with `VIDEO_TS/VTS_01_1.VOB` (MPEG-2, MP2) |
 | `avi-xvid.avi` | AVI with Xvid and MP3 |
@@ -86,6 +94,13 @@ For the playback methods that are being built. Most have no test of their own ye
 | `start-overwritten.mov` | A web page over the first 325 bytes, index at the end and whole |
 | `no-index.mp4` | The data of `ordinary.mp4` without its index |
 | `wrong-length.mp4` | `ordinary.mp4` with an index that states 42 s for 40 s of data |
+
+### Kinds that AVPlayer plays in fragments
+
+`carried-*` are 4 s of a grey picture that turns white after 1 and 3 s, with a tone at the same moments. Each has another kind of
+picture or sound. `CarriedFormatTests` plays them through `IndexedSession`, looks for the white and listens for the tone.
+`CarriedFormats` holds exactly the kinds that pass. To allow one more, add a clip to `make.sh`, its name to the test, and the kind to
+the list. `carried-long-sound`, `carried-short-sound` and `carried-short-ac3` have sound that is longer or shorter than the picture.
 
 The disc image holds the date it was made, so it alone differs from one run of `make.sh` to the next.
 

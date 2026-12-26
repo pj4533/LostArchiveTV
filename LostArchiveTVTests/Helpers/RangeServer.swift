@@ -85,6 +85,7 @@ final class RangeServer: @unchecked Sendable {
     var requests: [Request] { queue.sync { log } }
     /// Most connections that were open at the same time.
     var mostOpen: Int { queue.sync { most } }
+    var openCount: Int { queue.sync { open.count } }
     /// Bytes of content that went out.
     var sentBytes: Int { queue.sync { sent } }
     /// Connections that the client closed before it had everything.

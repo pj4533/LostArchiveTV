@@ -16,6 +16,7 @@
 #define MOST_PIECE_BYTES (160 << 20)
 /// How far to read on for a track that has nothing at this place.
 #define PATIENCE_SECONDS 6
+#define MOST_AHEAD_BYTES (32 << 20)
 
 // ---- source.c: the bytes of the film --------------------------------------------------------------------
 
@@ -185,8 +186,12 @@ struct packager_session {
     bool looks_long;                // a little was not enough to describe the tracks
     struct track picture, sound;
     int sound_tracks;
-    AVPacket *late_sound;           // from a track of which there was no sign at the beginning of the film
+    AVPacket *late_sound;           // the first one of a track that nothing was known about at the beginning, see late.c
+    AVCodecParameters *late_track;  // what it is like
+    int late_tries;                 // packets of such tracks that were looked at
     bool has_late_sound;
+    bool lacks_sound;               // there is a sound track, and nothing was found in it
+    AVPacket *header_sound;         // the first one, for the header of a converted film
     int busiest_picture, busiest_sound;     // the tracks with the most packets, where these were counted, else -1
     enum AVCodecID picture_codec, sound_codec;      // before they are converted
     bool converts_picture;
@@ -223,12 +228,24 @@ packager_result fail_av(packager_session *s, int error, packager_result otherwis
 // tracks.c
 packager_result tracks_open(packager_session *s);
 packager_result tracks_reopen(packager_session *s);
-/// Uses a sound track that was only met at the end of the film.
-packager_result tracks_add_late_sound(packager_session *s);
+/// Takes a sound track for the film.
+packager_result tracks_use_sound(packager_session *s, int index);
 void tracks_close(packager_session *s);
+
+// late.c
+/// Whether nothing is known about this sound track yet, not even how many samples it has in a second.
+bool late_is_unknown(const AVStream *stream);
+/// Looks at a packet that belongs to neither the picture nor the sound of the film.
+void late_note(packager_session *s, const AVPacket *packet);
+/// Takes the track that was noted, or looks for one further on in the film. Needs the length of the film.
+packager_result late_find(packager_session *s);
+/// Goes on until there is a packet of the sound, for headers that are made from one.
+packager_result late_find_packet(packager_session *s);
 
 // places.c
 packager_result places_find(packager_session *s);
+/// Goes to any keyframe near a time.
+packager_result places_go_near(packager_session *s, double time);
 /// Begins a run at a keyframe from which the pictures of a piece can be decoded.
 packager_result places_go(packager_session *s, int piece);
 /// How far a keyframe may lie behind the beginning of its piece. An index can hold times of decoding.
@@ -308,7 +325,12 @@ void pieces_count(const packager_session *s, int piece, int *pictures, int *soun
 void pieces_drop_sound_before(packager_session *s, double start);
 /// Writes the packets at the front of the queues, and notes what follows from this for the film.
 packager_result pieces_write(packager_session *s, int piece, double shown_to, int pictures, int sounds, packager_piece_facts *facts);
-/// Reads until every track has something, because some headers need that.
+/// The pictures in the order in which they were read, before they are converted.
+const struct queue *pieces_pictures(const packager_session *s);
+/// Reads until there is what the header needs of every track. Afterwards the film can be anywhere. In a converted film
+/// this comes before the first picture is encoded, or a search for late sound would throw that away.
+packager_result pieces_find_sound(packager_session *s);
+/// Needs a picture as it goes into the pieces.
 packager_result pieces_make_header(packager_session *s);
 
 #endif

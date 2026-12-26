@@ -60,9 +60,7 @@ static packager_result look_at_end(packager_session *s, double *end) {
                                            is_picture ? &s->picture : &s->sound);
                 if (!isnan(time) && time < most) *end = fmax(isnan(*end) ? time : *end, time + (is_picture ? s->frame : 0));
             }
-            const AVStream *stream = error >= 0 ? s->reader->streams[s->packet->stream_index] : NULL;
-            if (stream && stream->codecpar->codec_type == AVMEDIA_TYPE_AUDIO && s->sound.index < 0 && !s->late_sound && s->packet->size > 0)
-                s->late_sound = av_packet_clone(s->packet);
+            else late_note(s, s->packet);
             av_packet_unref(s->packet);
         }
         if (size - back <= 0 || back > (8 << 20)) break;
@@ -232,7 +230,7 @@ static packager_result look_for_sound(packager_session *s, double time, bool *is
     *is_deaf = false;
     if (s->sound.index < 0) return PACKAGER_OK;
     packager_result result = PACKAGER_OK;
-    const struct queue *pictures = s->converts_picture ? &s->run.coded : &s->pictures;
+    const struct queue *pictures = pieces_pictures(s);
     while (result == PACKAGER_OK && !s->sounds.count && pictures->count) {
         double ahead = seconds_of(queue_at(pictures, pictures->count - 1)->place, s->picture.out) - time;
         if (ahead > 6 || pictures->bytes > (8 << 20)) return PACKAGER_OK;     // a part without sound
@@ -288,6 +286,10 @@ static packager_result go(packager_session *s, double time, double tolerance, bo
     if (result < 0) return result;
     if (s->run.keyframe == NONE) return fail(s, PACKAGER_BROKEN, "no keyframe from %.1f s on", time);
     return PACKAGER_OK;
+}
+
+packager_result places_go_near(packager_session *s, double time) {
+    return go(s, time, FFMIN(0.02, s->frame / 2), true);
 }
 
 packager_result places_go(packager_session *s, int piece) {
@@ -374,13 +376,13 @@ static bool lay_out_evenly(packager_session *s, double shown, double piece) {
 packager_result places_find(packager_session *s) {
     double piece = s->options.piece_seconds > 0 ? av_clipd(s->options.piece_seconds, 0.5, 30) : 2;
     packager_result result = look_at_index(s);
-    if (result == PACKAGER_OK) result = tracks_add_late_sound(s);
     if (result != PACKAGER_OK) return result;
     if (!(s->seconds > 0)) s->seconds = piece;
     s->seconds = fmin(s->seconds, MOST_SECONDS);
+    if ((result = late_find(s)) != PACKAGER_OK) return result;
 
     double wanted = av_clipd(isfinite(s->options.start) ? s->options.start : 0, 0, s->seconds * 0.98);
-    result = go(s, wanted, FFMIN(0.02, s->frame / 2), true);
+    result = places_go_near(s, wanted);
     // A place without keyframes behind it, for example at the end of a damaged film
     if (result == PACKAGER_BROKEN && wanted > 0) result = go(s, 0, 0.02, true);
     if (result != PACKAGER_OK) return result;

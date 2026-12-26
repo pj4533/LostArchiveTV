@@ -108,6 +108,29 @@ extension QueueSuites {
             #expect(clip.film.ledger.stretch(from: film.start).pieces == 2)
         }
 
+        /// The search for the sound reads on in the film, and must be over before the first picture is converted. Such films were
+        /// refused as if they had no picture.
+        @Test(arguments: [("ts-late-ac3-mpeg2", "m2ts", "mpeg2video", 20.0), ("mkv-late-ac3-mpeg4", "mkv", "mpeg4", 35)])
+        func soundThatBeginsLate_isHeard(name: String, type: String, picture: String, from: Double) async throws {
+            let clip = try await PackagedClip(name, type: type, converts: true)
+
+            try await clip.film.open()
+
+            let film = try #require(await clip.film.description), first = try #require(film.marks.firstIndex { $0 > from - 2 && $0 <= from })
+            #expect(film.convertsPicture && film.picture == picture)
+            #expect(film.sound == "ac3" && film.copiesSound && !film.lacksSound)
+            let begin = try await DecodedFile(clip.file(of: [0]))
+            #expect(abs(try #require(begin.pictures.first)) < 0.002, "The film begins at its beginning")
+            #expect(begin.pictures.count >= 11 && begin.loudness < -60, "Before the sound there is silence")
+            #expect(try await DecodedFile(clip.file(of: [first - 2])).loudness < -60)
+            // The piece in which it begins, with the silence before it
+            let around = try await DecodedFile(clip.file(of: [first]))
+            #expect(abs(try #require(around.beeps.first) - from) < 0.05, "\(around.beeps)")
+            let last = try await DecodedFile(clip.file(of: [film.pieces - 1]))
+            #expect(last.loudness > -40, "\(last.loudness) dB in the last piece")
+            #expect(!last.pictures.isEmpty)
+        }
+
         // MARK: - Picture and sound together
 
         /// A white picture and a beep at each full second.

@@ -7,11 +7,11 @@ import Testing
 struct RangeStoreTests {
     private static let block = Int(RangeStore.blockBytes)
 
-    /// Impatient, so that the tests are quick.
+    /// Impatient, so that the tests are quick. Not too much: while the whole suite starts, an answer can take over a second.
     private static var quick: RangeStore.Configuration {
         var configuration = RangeStore.Configuration()
-        configuration.silence = 1
-        configuration.silenceAlone = 1
+        configuration.silence = 3
+        configuration.silenceAlone = 3
         configuration.delays = [0, 0.1, 0.2, 0.4]
         return configuration
     }
@@ -125,7 +125,7 @@ struct RangeStoreTests {
         let file = Self.file([try silent.url(), try good.url()], size: content.count)
         let began = ProcessInfo.processInfo.systemUptime
         #expect(try await store.bytes(0..<Int64(content.count), of: file) == content)
-        #expect(ProcessInfo.processInfo.systemUptime - began < 8, "It waits for a second of silence, and not for the system's minute")
+        #expect(ProcessInfo.processInfo.systemUptime - began < 8, "It waits for three seconds of silence, and not for the system's minute")
         #expect(silent.requests.count == 1)
         #expect(good.requests.map(\.range) == [100_000..<content.count])
     }
@@ -162,6 +162,37 @@ struct RangeStoreTests {
         let next = try #require(server.requests.dropFirst().first)
         #expect(next.at - told > 0.8, "Nobody asks before the time the server named")
         #expect(server.mostOpen == 1, "After it, one at a time")
+    }
+
+    /// The index of a long film is hundreds of small reads.
+    @Test func smallReads_goToTheOtherServer_whileTheFirstWantsAPause() async throws {
+        let content = RangeServer.content(3_000_000)
+        let first = try await RangeServer(content) { _ in .status(503, ["Retry-After": "40"]) }
+        let second = try await RangeServer(content)
+        let store = Self.store(), file = Self.file([try first.url(), try second.url()], size: content.count)
+
+        let began = ProcessInfo.processInfo.systemUptime
+        for start in stride(from: 0, to: 2_800_000, by: 200_000) {
+            let range = start..<(start + 700)
+            #expect(try await store.exactBytes(Int64(start)..<Int64(start + 700), of: file, priority: .stock) == content.subdata(in: range))
+        }
+        #expect(ProcessInfo.processInfo.systemUptime - began < 10)
+        #expect(first.requests.count == 1, "It is left alone")
+        #expect(second.sentBytes < 1_000_000, "Only the read that found the trouble may load blocks")
+    }
+
+    /// Without an answer it takes the time limit to see that something is wrong. Once has to be enough.
+    @Test func smallReads_findASilentServerOnlyOnce() async throws {
+        let content = RangeServer.content(3_000_000)
+        let first = try await RangeServer(content) { _ in .silence }
+        let second = try await RangeServer(content)
+        var configuration = Self.quick
+        configuration.silence = 1
+        let store = Self.store(configuration), file = Self.file([try first.url(), try second.url()], size: content.count)
+        for start in stride(from: 0, to: 2_800_000, by: 400_000) {
+            _ = try await store.exactBytes(Int64(start)..<Int64(start + 700), of: file, priority: .stock)
+        }
+        #expect(first.requests.count == 1)
     }
 
     @Test func pageAboutTrouble_isNotTakenForTheFilm() async throws {
@@ -422,13 +453,62 @@ struct RangeStoreTests {
         #expect(try await store.bytes(0..<Int64(content.count), of: file) == content)
         #expect(try await store.bytes(0..<Int64(content.count), of: file) == content)
         watcher.cancel()
-        // Up to six unfinished blocks come on top for a moment
-        #expect(await watcher.value <= configuration.memoryBytes + 6 * Self.block)
+        #expect(await watcher.value <= configuration.memoryBytes, "Blocks that are still loading count too")
         #expect(await store.memoryBytes <= configuration.memoryBytes)
         #expect(server.sentBytes == content.count, "What memory let go comes from the disk")
         await store.dropMemory()
         #expect(await store.counts(of: file).held == 0)
         #expect(await store.counts(of: file).stored == Int64(content.count))
+    }
+
+    /// A reader was once left with a film that the store no longer knew, and then neither data nor giving up reached it.
+    @Test func filmThatIsClosedWhileAReaderOpensIt_canStillBeGivenUp() async throws {
+        let server = try await RangeServer(RangeServer.content(1000)) { _ in .silence }
+        let url = try server.url()
+        for round in 0..<30 {
+            let store = Self.store(), file = Self.file([url], item: "item \(round)")
+            let reader = Task { try await store.bytes(0..<100, of: file) }
+            for _ in 0..<round { await store.close(file) }
+            try await Task.sleep(for: .milliseconds(2))
+            await store.close(file)
+            reader.cancel()
+            let isOver = await withTaskGroup(of: Bool.self) { group in
+                group.addTask {
+                    // Not `reader.value` alone: that would wait for as long as the reader does
+                    let end = AsyncStream<Void> { continuation in
+                        Task {
+                            _ = await reader.result
+                            continuation.finish()
+                        }
+                    }
+                    for await _ in end {}
+                    return !Task.isCancelled
+                }
+                group.addTask {
+                    try? await Task.sleep(for: .seconds(3))
+                    return false
+                }
+                defer { group.cancelAll() }
+                return await group.next() ?? false
+            }
+            try #require(isOver, "Round \(round)")
+        }
+    }
+
+    /// Finished blocks have to make room as soon as others grow, not when those are finished.
+    @Test func blocksThatAreStillLoading_pushOthersOut() async throws {
+        let server = try await RangeServer(RangeServer.content(4 * Self.block)) { $0.path.contains("slow") ? .stop(200_000) : .content }
+        var configuration = Self.quick
+        configuration.memoryBytes = 4 * Self.block
+        let store = Self.store(configuration), full = Self.file([try server.url()]), slow = Self.file([try server.url("slow")], item: "slow")
+        _ = try await store.bytes(0..<Int64(4 * Self.block), of: full)
+        #expect(await store.memoryBytes == 4 * Self.block)
+
+        let reader = Task { try await store.bytes(0..<Int64(Self.block), of: slow) }
+
+        #expect(try await Self.until { await store.counts(of: slow).held == 200_000 })
+        #expect(await store.memoryBytes == 3 * Self.block + 200_000)
+        reader.cancel()
     }
 
     @Test func nextLaunch_findsTheFilmOnDisk() async throws {
