@@ -78,7 +78,10 @@ extension PlaybackQueue {
         // The nearest first. Where data costs money, only the next one, and one that shows that it needs another way.
         let near = [current, ahead.first].compactMap { $0 }
         let candidates = network.isGenerous ? near + ahead.dropFirst() + behind.reversed() : near
-        guard let slot = candidates.first(where: { $0.probe == .wanted && $0.video != nil && !$0.isUnavailable }),
+        let wanted = candidates.filter { $0.probe == .wanted && $0.video != nil && !$0.isUnavailable }
+        // One that has shown nothing yet can still change its way. For the others the look only serves the next failure, and
+        // a look that hangs would keep the first kind waiting.
+        guard let slot = wanted.first(where: { !$0.hadPicture && !$0.isPrimed }) ?? wanted.first,
               network.isGenerous || slot === ahead.first || showsDistantSound(slot) else { return }
         // Everything else near the screen has what it needs. The video itself may be the one that does not come.
         let others = allSlots.filter { $0 !== slot && ($0 === current || liveIDs.contains($0.id)) }

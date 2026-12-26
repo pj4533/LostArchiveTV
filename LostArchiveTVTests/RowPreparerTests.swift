@@ -430,19 +430,21 @@ struct RowPreparerTests {
         await eventually("its picture") { picture != nil }
     }
 
-    /// A film that waits for bytes is late, and its primer does not give up on it: all its deadlines are two or three seconds here.
+    /// A film that waits for bytes is late, and its primer does not give up on it: all its deadlines are a second or two here.
     @Test func primerOfAStarvedFilm_doesNotGiveUp() async throws {
-        // 40 seconds in 83 kB, from a server that sends 1 kB each second
-        let films = try await FilmScene("ordinary.mp4", pace: 1000), session = try films.session()
+        // 40 seconds in 83 kB, from a server that sends little more each second than the film plays
+        let films = try await FilmScene("ordinary.mp4", pace: 2500), session = try films.session()
         session.retain()
         defer { session.release() }
         let url = try films.web.url(), file = ArchiveFile(name: "film.mp4", format: "h.264", size: nil, length: nil)
         let video = Self.film(file, url)
         // The player comes before the film has anything, as it would after a renewal
-        let primer = AssetPrimer(video, patience: AssetPrimer.Patience(stall: 2, picture: 2, longest: 3), film: (session, try await session.asset()))
+        let primer = AssetPrimer(video, patience: AssetPrimer.Patience(stall: 1, picture: 1, longest: 1.5), film: (session, try await session.asset()))
         let building = Task { _ = try? await session.reopened(at: 0) }
         defer { building.cancel() }
+        let began = ProcessInfo.processInfo.systemUptime
         let primed = try #require(await primer.run())
+        #expect(ProcessInfo.processInfo.systemUptime - began > 2.5, "The source was too fast to test anything")
         #expect(!primer.gaveUp && !primer.hasFailed && session.stretch(from: primed.time).isEnough)
     }
 

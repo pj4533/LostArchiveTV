@@ -316,7 +316,7 @@ struct StoredPrimingTests {
         let films = try await FilmScene("ordinary.mp4") { Self.isPlayer($0) ? .content : .silence }
         let (scene, probe) = try await routedScene(films, names: ["odd"] + Self.good, kinds: kinds, settings: settings)
         defer { scene.end() }
-        probe.probe.patience = 4
+        probe.probe.patience = 6
         scene.queue.start()
         var early = 0
         await eventually("the first video plays") {
@@ -327,15 +327,17 @@ struct StoredPrimingTests {
         #expect(odd.identifier == "odd" && odd.source?.method == .direct && odd.probe != .none)
         #expect(early == 0, "A look began while the first video of the launch was loading")
 
-        await eventually("the look begins") { probe.count == 1 && probe.isBusy }
-        #expect(scene.web.requests.contains { !Self.isPlayer($0) }, "Nobody asked for the first bytes")
+        // Videos that have shown nothing yet are looked at first, and they answer. Then this one, which does not.
+        await eventually("the look at the first video begins", within: 40) { scene.web.requests.contains { !Self.isPlayer($0) } }
+        let looks = probe.count
+        #expect(probe.isBusy && looks >= 1)
         // It hangs, and the queue goes on
         await eventually("the next one is ready") { scene.queue.readyAhead(1) }
         scene.queue.advance()
         await eventually("the next one plays") { scene.queue.current?.isReady == true && Self.time(of: scene.queue.current) > 0.3 }
-        #expect(probe.isBusy && scene.queue.current !== odd)
-        // The next video is looked at after that
-        await eventually("the look gives up", within: 10) { !probe.isBusy || probe.count > 1 }
+        #expect(probe.isBusy && probe.count == looks, "The look ended too soon to show anything")
+        #expect(scene.queue.current !== odd)
+        await eventually("the look gives up", within: 15) { !probe.isBusy || probe.count > looks }
         #expect(odd.source?.method == .direct && odd.attempts == 0 && odd.sources.first?.method == .direct)
         #expect(await kinds.kind(of: FilmSource(file: try #require(odd.source?.file), method: .indexed, mirrors: []).stored(identifier: "odd")) == nil)
     }
