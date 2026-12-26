@@ -187,9 +187,9 @@ struct StoredQueueTests {
         var slot: QueueSlot? = QueueSlot(descriptor: FeedDescriptor(identifier: ArchiveIdentifier(identifier: "odd", collection: "test")))
         let url = try scene.films.web.url()
         if let slot { scene.queue.setSource(slot, .stored(file: Self.file, method: .indexed, mirrors: [url], download: url)) }
-        #expect(scene.films.films.count == 1 && slot != nil)
+        let session = try #require(slot?.session)
         slot = nil
-        await eventually("the film is gone") { scene.films.films.count == 0 }
+        await eventually("the film is let go") { session.isEnded && scene.films.films.count == 0 }
     }
 
     // MARK: - The trim screen
