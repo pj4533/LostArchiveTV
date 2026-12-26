@@ -35,7 +35,10 @@ extension PlaybackQueue {
         if slot.isReady, let reading = slot.lastReading, reading.isBufferFull || SlotReadiness.isBuffered(reading) {
             markPrimed(slot, at: reading.time)
         }
+        // The asset still holds it, and the buffer display says so
+        let buffered = slot.holdsData ? slot.lastReading?.bufferedAhead : nil
         slot.releasePlayer()
+        if let buffered, buffered > 0 { slot.bufferedAhead = buffered }
         if slot.state != .waiting, !slot.isUnavailable { slot.state = .idle }
     }
 

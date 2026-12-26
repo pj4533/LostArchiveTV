@@ -179,6 +179,7 @@ final class QueueSlot: ObservableObject, Identifiable {
         holdsData = false
         isSlim = false
         heldBytes = 0
+        if player == nil, bufferedAhead != 0 { bufferedAhead = 0 }
         primedTime = nil
         if picture != nil { picture = nil }
         if isPrimed { isPrimed = false }
