@@ -12,7 +12,7 @@ struct BlockMemory {
         var lastUse: Int
     }
 
-    let limit: Int
+    private(set) var limit: Int
     private(set) var bytes = 0
     private var files: [String: [Int: Block]] = [:]
     private var uses = 0
@@ -35,6 +35,15 @@ struct BlockMemory {
         uses += 1
         bytes += data.count - (files[key]?[index]?.data.count ?? 0)
         files[key, default: [:]][index] = Block(data: data, lastUse: uses)
+        shrink(beside)
+    }
+
+    mutating func setLimit(_ limit: Int, beside: Int = 0) {
+        self.limit = limit
+        shrink(beside)
+    }
+
+    private mutating func shrink(_ beside: Int) {
         while bytes + beside > limit, let oldest = oldest() { remove(oldest.index, of: oldest.key) }
     }
 

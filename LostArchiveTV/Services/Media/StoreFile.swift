@@ -18,20 +18,25 @@ struct StoreFile: Hashable, Sendable {
     /// Anything that changes with the content, such as the modification time in the metadata.
     let version: String?
 
-    init(identifier: String, name: String, mirrors: [URL], size: Int64? = nil, version: String? = nil) {
+    /// Where to ask for an address. J0: `ArchiveAddress.loadable`, which sends everything to a server on this Mac in a test of the
+    /// swiping. Until that function is on the same branch, every address is asked as it is.
+    static let loadable: @Sendable (URL) -> URL = { $0 }
+
+    init(identifier: String, name: String, mirrors: [URL], size: Int64? = nil, version: String? = nil, loadable: (URL) -> URL = Self.loadable) {
         self.identifier = identifier
         self.name = name
-        self.mirrors = mirrors
+        // On that one server, all mirrors can be the same place
+        self.mirrors = mirrors.map(loadable).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
         self.size = size
         self.version = version
     }
 
     /// Every server that the metadata names, then the permanent address, which finds the file after a move.
-    init(identifier: String, file: ArchiveFile, metadata: ArchiveMetadata) {
+    init(identifier: String, file: ArchiveFile, metadata: ArchiveMetadata, loadable: (URL) -> URL = Self.loadable) {
         let permanent = ArchiveAddress.download(identifier: identifier, file: file.name)
         self.init(identifier: identifier, name: file.name,
                   mirrors: ArchiveAddress.allDirect(metadata: metadata, file: file.name) + [permanent].compactMap { $0 },
-                  size: file.byteCount)
+                  size: file.byteCount, loadable: loadable)
     }
 
     /// The same file with the size that the servers state.

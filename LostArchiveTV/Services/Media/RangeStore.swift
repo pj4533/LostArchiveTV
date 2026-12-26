@@ -139,6 +139,9 @@ actor RangeStore {
         interruptLoads()
     }
 
+    /// How much the blocks of all films may take from now on, instead of `Configuration.memoryBytes`.
+    func setMemoryLimit(_ bytes: Int) { memory.setLimit(bytes, beside: unfinishedBytes) }
+
     /// After a memory warning. What is on disk stays there.
     func dropMemory() { memory.removeAll() }
 
