@@ -18,7 +18,8 @@ All figures are from files of the Internet Archive that were looked at in Decemb
 
 The index names positions in the whole film. The last sample ended where the index began, so what is missing is the difference. The
 lengths inside three pictures are compared with the index before anything is believed. `IndexWriter` writes a new index of what is there.
-Sound before the first picture is left out. Less than two seconds of picture are refused: in four files only the sound and the last
+Sound before the first picture is left out, and sound
+that begins after it keeps its distance: many films store their sound a little ahead, so the first of it did not arrive. Less than two seconds of picture are refused: in four files only the sound and the last
 40 black pictures are there.
 
 ## Start overwritten
@@ -49,3 +50,9 @@ where the pictures end.
   reading all 14 MB of the sound from its beginning before a jump.
 - **Pictures of an unknown kind without an index**, such as `tobacco_ffkg0343`. Nothing in the file says how to decode them.
 - **Files of zeros**, such as 37 of `g4tv.com`. Nothing arrived.
+
+## Tests
+
+`DamagedFilmTests` compares what is restored with the whole film, sample by sample. `PackagedDamageTests` and `IndexedDamageTests` look at
+the fragments. `DamagedPlaybackTests` plays every kind in AVPlayer from its start, with a jump, to its end, packaged and, where that is
+possible, from its index. Its films turn white and sound a tone at the same moments, so a picture or a sound in the wrong place is noticed.

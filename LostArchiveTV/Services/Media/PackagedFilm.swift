@@ -28,6 +28,7 @@ actor PackagedFilm: StoredFilm {
     private let wantedStart: Double
     private let statedSeconds: Double?
     private let copiesAV1: Bool
+    private let known: [UnindexedFilm.Settings]
     /// Read from outside too, by whoever loads the parts of a damaged film.
     private let priority: OSAllocatedUnfairLock<StorePriority>
 
@@ -64,12 +65,15 @@ actor PackagedFilm: StoredFilm {
     ///   - start: where playing is to begin. The film moves it to a keyframe near it: see `description`.
     ///   - statedSeconds: the length by the metadata, for films that do not know their own.
     ///   - priority: who waits for the film. `setPriority(_:)` changes it at any time.
+    ///   - known: what films without an index can be like, for the tests of that. The app takes the default.
     init(_ file: StoreFile, start: Double = 0, statedSeconds: Double? = nil, store: RangeStore = .shared, priority: StorePriority = .stock,
-         copiesAV1: Bool = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)) {
+         copiesAV1: Bool = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1),
+         known: [UnindexedFilm.Settings] = UnindexedFilm.Settings.periscope) {
         self.file = file
         self.store = store
         self.statedSeconds = statedSeconds
         self.copiesAV1 = copiesAV1
+        self.known = known
         self.priority = OSAllocatedUnfairLock(initialState: priority)
         wantedStart = start
     }
@@ -190,7 +194,7 @@ actor PackagedFilm: StoredFilm {
     private func restored(_ size: Int64) async throws -> RestoredFile? {
         let content = StoredFile(store: store, file: file) { [priority] in priority.withLock { $0 } }
         do {
-            return try await DamagedFilm(source: content, content: content, size: size).restored()
+            return try await DamagedFilm(source: content, content: content, size: size, known: known).restored()
         } catch let error as MP4Error {
             Logger.network.info("A damaged film cannot be restored: \(String(describing: error), privacy: .public)")
             return nil

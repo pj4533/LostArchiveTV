@@ -3,6 +3,7 @@
 //  LostArchiveTVTests
 //
 
+import AVFoundation
 import Foundation
 import Testing
 @testable import LATV
@@ -77,6 +78,31 @@ struct DamagedFilmTests {
         #expect(try #require(heard.first).seconds <= 0, "No silence at the start")
     }
 
+    /// Many films store their sound a little ahead of the pictures. Of such a film, the sound that belongs to the first pictures is lost.
+    @Test func soundThatBeginsAfterThePicture_keepsItsPlace() async throws {
+        // Arrange: ten packets of 64 ms before their pictures
+        let whole = try await RepeatedFilm(times: 3, hasIndexAtEnd: true, soundAhead: 10)
+
+        // Act: the film breaks in with its second keyframe
+        let film = try #require(try await Self.restored(Data(whole.data.dropFirst(whole.keyframes[1]))))
+
+        // Assert
+        #expect(film.damage == .onlyTheEnd)
+        let pictures = try await Self.content(.picture, of: whole.data), left = try await Self.content(.picture, of: film, film.size)
+        #expect(left == pictures.suffix(100).map { Content(bytes: $0.bytes, seconds: $0.seconds - 2) })
+        let sounds = try await Self.content(.sound, of: whole.data), heard = try await Self.content(.sound, of: film, film.size)
+        #expect(heard == sounds.suffix(heard.count).map { Content(bytes: $0.bytes, seconds: $0.seconds - 2) })
+        #expect(abs(try #require(heard.first).seconds - 0.6) < 0.1, "\(heard.first?.seconds ?? -1)")
+
+        // Apple's reader understands it in the same way: first nothing, then the sound
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
+        try await film.exactly(0..<film.size).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let track = try #require(try await AVURLAsset(url: url).loadTracks(withMediaType: .audio).first), parts = try await track.load(.segments)
+        #expect(parts.map(\.isEmpty) == [true, false])
+        #expect(abs(try #require(parts.first).timeMapping.target.duration.seconds - (heard.first?.seconds ?? 0)) < 0.002)
+    }
+
     /// Real uploads exist of which only the sound and the last black pictures arrived.
     @Test func noKeyframeLeft_isRefused() async throws {
         let clip = try Self.clip("end-only.mov"), index = try #require(clip.range(of: Data("moov".utf8), options: .backwards)).lowerBound - 4
@@ -128,8 +154,11 @@ struct DamagedFilmTests {
         }
     }
 
+    /// What stands over the start of a Flash file.
+    static let noise = Data((0..<40).map { UInt8(truncatingIfNeeded: $0 * 73 + 5) | 0x80 })
+
     @Test func flashWithADamagedHeader_beginsAtItsFirstWholeTag() async throws {
-        let whole = try Self.clip("flv-h264.flv"), noise = Data((0..<40).map { UInt8(truncatingIfNeeded: $0 * 73 + 5) | 0x80 })
+        let whole = try Self.clip("flv-h264.flv"), noise = Self.noise
         let film = try #require(try await Self.restored(noise + whole.dropFirst(40)))
         #expect(film.damage == .startOverwritten)
         let restored = try await film.exactly(0..<film.size)
@@ -150,7 +179,11 @@ struct DamagedFilmTests {
         var media: Range<Int64>
 
         init(_ name: String = "ordinary.mp4", behind: Data = Data(), zeros: Int = 100_000, cut: Int = 0) async throws {
-            let film = try DamagedFilmTests.clip(name), index = try await MP4Index.open(CountingReader(film), fileBytes: Int64(film.count))
+            try await self.init(of: try DamagedFilmTests.clip(name), behind: behind, zeros: zeros, cut: cut)
+        }
+
+        init(of film: Data, behind: Data = Data(), zeros: Int = 100_000, cut: Int = 0) async throws {
+            let index = try await MP4Index.open(CountingReader(film), fileBytes: Int64(film.count))
             let track = try #require(index.tracks.first { $0.kind == .picture })
             let config = try #require(track.descriptions.range(of: Data("avcC".utf8))), sets = [UInt8](track.descriptions[config.upperBound...])
             let length = Int(sets[6]) << 8 | Int(sets[7]), next = 8 + length + 1, last = Int(sets[next]) << 8 | Int(sets[next + 1])
@@ -228,6 +261,14 @@ struct DamagedFilmTests {
     }
 
     // MARK: - More damage
+
+    /// Pictures are looked at to check the index. One that is larger than any real picture is not loaded for that.
+    @Test func hugePicture_isNotLoaded() async throws {
+        let made = MadeUpFilm(.init(packets: 0, largePicture: (0, 20 << 20))), source = made.reader()
+        let writer = IndexWriter(index: try await MP4Index.open(source, fileBytes: made.size), usable: 0..<made.size, content: source)
+        await #expect(throws: MP4Error.tooLarge("picture 0 with \(20 << 20) bytes")) { try await writer.restored(.onlyTheEnd) }
+        #expect(await source.bytesRead < 1_000_000)
+    }
 
     /// Reading has to end, with a film or with an `MP4Error`, and never asks for bytes outside the file. A crash ends the whole run.
     @Test(arguments: ["end-only.mov", "start-overwritten.mov", "ordinary.mp4", "flv-h264.flv", "no-index.mp4"])

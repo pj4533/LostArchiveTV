@@ -17,6 +17,8 @@ struct DamagedFilm {
     /// For pictures and sound.
     let content: any ByteRangeReader
     let size: Int64
+    /// What films without an index can be like.
+    var known = UnindexedFilm.Settings.periscope
 
     /// The film as an intact file. Nil when the file is not damaged in one of these ways, which costs one small read.
     ///
@@ -105,6 +107,6 @@ struct DamagedFilm {
         }
         try Task.checkCancellation()
         guard let media else { return nil }
-        return try await UnindexedFilm(source: source, content: content, size: size).restored(media.body)
+        return try await UnindexedFilm(source: source, content: content, size: size, known: known).restored(media.body)
     }
 }

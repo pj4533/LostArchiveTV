@@ -32,7 +32,7 @@ struct PackagedDamageTests {
     }
 
     @Test func flashWithADamagedHeader_plays() async throws {
-        let whole = try DamagedFilmTests.clip("flv-h264.flv"), noise = Data((0..<40).map { UInt8(truncatingIfNeeded: $0 * 73 + 5) | 0x80 })
+        let whole = try DamagedFilmTests.clip("flv-h264.flv"), noise = DamagedFilmTests.noise
         let clip = try await PackagedClip("flv-h264", type: "flv", content: noise + whole.dropFirst(40))
 
         try await clip.film.open()
