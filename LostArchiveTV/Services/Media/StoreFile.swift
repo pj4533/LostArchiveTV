@@ -18,9 +18,8 @@ struct StoreFile: Hashable, Sendable {
     /// Anything that changes with the content, such as the modification time in the metadata.
     let version: String?
 
-    /// Where to ask for an address. J0: `ArchiveAddress.loadable`, which sends everything to a server on this Mac in a test of the
-    /// swiping. Until that function is on the same branch, every address is asked as it is.
-    static let loadable: @Sendable (URL) -> URL = { $0 }
+    /// Where to ask for an address. In a test of the swiping that is a server on this Mac.
+    static let loadable: @Sendable (URL) -> URL = { ArchiveAddress.loadable($0) }
 
     init(identifier: String, name: String, mirrors: [URL], size: Int64? = nil, version: String? = nil, loadable: (URL) -> URL = Self.loadable) {
         self.identifier = identifier

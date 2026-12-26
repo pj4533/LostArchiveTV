@@ -177,8 +177,8 @@ struct ClipFileTests {
     // MARK: - Packaged films
 
     #if canImport(Packager)
-    @Test(arguments: PackagedFilmTests.kinds)
-    func packagedFilm_hasItsPicturesAndSound(_ kind: PackagedFilmTests.Kind) async throws {
+    @Test(arguments: QueueSuites.PackagedFilmTests.kinds)
+    func packagedFilm_hasItsPicturesAndSound(_ kind: QueueSuites.PackagedFilmTests.Kind) async throws {
         let original = try await SeenFile(try MP4Suites.MP4IndexTests.clip("ordinary.mp4"))
         let clip = try await PackagedClip(kind.name, type: kind.type)
 

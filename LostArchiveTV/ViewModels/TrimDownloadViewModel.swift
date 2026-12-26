@@ -68,9 +68,9 @@ final class TrimDownloadViewModel: ObservableObject {
         let release = clip.hold()
         defer { release() }
         do {
-            return try await ClipFile.write(clip.film, around: clip.place) { [weak self] fraction in
+            return try await ClipFile.write(clip.film, around: clip.place, progress: { [weak self] fraction in
                 Task { @MainActor in self?.progress = Float(fraction) }
-            }
+            })
         } catch let error where error is CocoaError || error is CancellationError || (error as NSError).domain == NSPOSIXErrorDomain {
             throw error
         } catch {
