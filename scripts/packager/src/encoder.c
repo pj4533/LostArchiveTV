@@ -59,6 +59,7 @@ static void keep_parameters(struct encoder *e, CMFormatDescriptionRef format) {
     e->parameters_count = (size_t)CFDataGetLength(box);
     e->parameters = av_mallocz(e->parameters_count + AV_INPUT_BUFFER_PADDING_SIZE);
     if (e->parameters) memcpy(e->parameters, CFDataGetBytePtr(box), e->parameters_count);
+    else e->has_no_memory = true;       // without them nobody could tell whether the header fits
 }
 
 static bool is_keyframe(CMSampleBufferRef sample) {
