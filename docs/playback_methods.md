@@ -86,7 +86,10 @@ No error of a film, the store or the server in the app is proof against a video.
 - **AirPlay.** An Apple TV cannot reach a server inside the app, so a stored film keeps its picture on the phone
   (`allowsExternalPlayback = false`) and sends the sound to the route. While AirPlay is in use, the router puts direct first where
   it can (`ExternalRoute`), for videos looked up from then on.
-- **Now Playing.** A list of pieces carries no title, so a stored item gets the video's title as `externalMetadata`.
+- **Now Playing.** Here the two differ today. In the simulator (iOS 27.2, 26 December 2026) the system had no title for a direct
+  MP4, also when the file carries one of its own. A stored item gets the video's title as `externalMetadata`, and the system has
+  that. Read from the log of `mediaremoted`; `MPNowPlayingInfoCenter.default()` stays empty for both, and the simulator's lock
+  screen showed no player for either. Not checked on a phone.
 - **VoiceOver** says the same for both: Loading, Playing, Paused, Not available. `PlayerAccessibilityTests` compares them.
 
 ## The switches
