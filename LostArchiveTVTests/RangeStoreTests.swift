@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import LATV
 
+extension QueueSuites {
 /// The byte store against real servers on this machine that misbehave.
 @Suite(.timeLimit(.minutes(1)))
 struct RangeStoreTests {
@@ -609,4 +610,5 @@ struct RangeStoreTests {
         let mirror = try server.url("download/film0/a.mp4")
         #expect(try await store.bytes(0..<1000, of: Self.file([mirror], item: "film0")) == content, "Asking again works as before")
     }
+}
 }

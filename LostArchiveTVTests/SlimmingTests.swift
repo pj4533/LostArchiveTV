@@ -16,17 +16,17 @@ extension QueueSuites {
 @Suite(.serialized)
 struct SlimmingTests {
     /// Fast enough to hold a lot after a few seconds, and slow enough that a small copy is small.
-    private static let pace = "paced-400000"
+    fileprivate static let pace = "paced-400000"
 
-    private func library(_ server: TestVideoServer, _ behaviour: String = pace, start: Double = 0) async throws -> Library {
+    fileprivate func library(_ server: TestVideoServer, _ behaviour: String = pace, start: Double = 0) async throws -> Library {
         var entries: [String: Library.Entry] = [:]
         for index in 0..<40 { entries["p\(index)"] = .plays([try server.url(behaviour, "p\(index).mp4")]) }
         return Library(good: try await QueueTestClips.shared.clip(seconds: 30), entries, startPosition: start)
     }
 
-    private func list(_ count: Int = 40) -> ListFeedSource { ListFeedSource(items: { identifiers((0..<count).map { "p\($0)" }) }) }
+    fileprivate func list(_ count: Int = 40) -> ListFeedSource { ListFeedSource(items: { identifiers((0..<count).map { "p\($0)" }) }) }
 
-    private var watching: PlaybackQueue.Configuration {
+    fileprivate var watching: PlaybackQueue.Configuration {
         var configuration = PlaybackQueue.Configuration.quick
         configuration.slowAfter = 10
         configuration.stallDeadline = 5
@@ -36,7 +36,7 @@ struct SlimmingTests {
         return configuration
     }
 
-    private func cellular() -> AsyncStream<NetworkConditions> { AsyncStream { $0.yield(NetworkConditions(isExpensive: true)) } }
+    fileprivate func cellular() -> AsyncStream<NetworkConditions> { AsyncStream { $0.yield(NetworkConditions(isExpensive: true)) } }
 
     // MARK: - Small copies
 
@@ -84,19 +84,6 @@ struct SlimmingTests {
         await eventually("given up", within: 1) { queue.slimming == nil }
         await always("plays on", for: 1) { queue.current === watched && watched.video?.asset === asset && queue.isPlayingCurrent }
         #expect(watched.attempts == 0)
-        queue.endSession()
-    }
-
-    @Test
-    func cellular_makesNoCopies() async throws {
-        let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 120))
-        defer { server.stop() }
-        let queue = makeQueue(list(), try await library(server), watching, connectivity: cellular())
-        await eventually("network known") { queue.network.isExpensive }
-        queue.start()
-        await eventually("watched", within: 20) { (queue.current?.heldBytes ?? 0) > 1_500_000 && queue.next?.isSwipeReady == true }
-        queue.advance()
-        await always("no copy", for: 3) { queue.slimming == nil }
         queue.endSession()
     }
 
@@ -372,6 +359,26 @@ struct SlimmingTests {
         server.isCutOff = false
         await eventually("goes on", within: 5) { slot.stalledSince == nil && player?.timeControlStatus == .playing }
         #expect(slot.player === player && slot.attempts == 0)
+        queue.endSession()
+    }
+}
+}
+
+extension WaitingSuites {
+@MainActor
+struct SlimmingWaitTests {
+    private let base = QueueSuites.SlimmingTests()
+
+    @Test
+    func cellular_makesNoCopies() async throws {
+        let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 120))
+        defer { server.stop() }
+        let queue = makeQueue(base.list(), try await base.library(server), base.watching, connectivity: base.cellular())
+        await eventually("network known") { queue.network.isExpensive }
+        queue.start()
+        await eventually("watched", within: 20) { (queue.current?.heldBytes ?? 0) > 1_500_000 && queue.next?.isSwipeReady == true }
+        queue.advance()
+        await always("no copy", for: 3) { queue.slimming == nil }
         queue.endSession()
     }
 }

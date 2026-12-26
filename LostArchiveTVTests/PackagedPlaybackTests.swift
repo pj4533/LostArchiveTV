@@ -72,7 +72,7 @@ extension QueueSuites {
 
         // MARK: - Playing
 
-        @Test(arguments: PackagedFilmTests.kinds + ConvertedFilmTests.kinds)
+        @Test(arguments: PackagedFilmTests.kinds + WaitingSuites.ConvertedFilmTests.kinds)
         func film_playsJumpsAndEnds(_ kind: PackagedFilmTests.Kind) async throws {
             try await withScene(PackagedClip(kind.name, type: kind.type, converts: kind.converts)) { scene in
                 scene.player.play()
@@ -155,7 +155,7 @@ extension QueueSuites {
         /// All of them, one after the other as when somebody swipes. None may wait for memory that an earlier one kept.
         @Test func manyConvertedFilms_oneAfterTheOther_startSoon_andLeaveNothingBehind() async throws {
             var starts: [Double] = [], memory: [Int] = []
-            for kind in ConvertedFilmTests.kinds {
+            for kind in WaitingSuites.ConvertedFilmTests.kinds {
                 try await withScene(PackagedClip(kind.name, type: kind.type, converts: true)) { scene in
                     let began = ProcessInfo.processInfo.systemUptime
                     scene.player.play()

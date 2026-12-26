@@ -8,10 +8,6 @@ import Foundation
 import Testing
 @testable import LATV
 
-/// Holds every suite that uses real players. They run one after another, so that they do not slow each other down.
-@Suite(.serialized)
-enum QueueSuites {}
-
 /// Waits for something that happens on its own. Fails the test when it does not happen.
 @MainActor
 func eventually(_ what: Comment, within seconds: Double = 15, sourceLocation: SourceLocation = #_sourceLocation,

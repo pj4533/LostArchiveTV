@@ -3,6 +3,7 @@
 //  LostArchiveTVTests
 //
 
+import Accelerate
 import AVKit
 import OSLog
 import SwiftUI
@@ -11,11 +12,13 @@ import UIKit
 import os
 @testable import LATV
 
-extension QueueSuites {
+extension WaitingSuites {
 /// On one launch in ten, the home page slid to its place over and over. The coloured edge had begun its endless animation
 /// with `withAnimation` at the moment in which the page got its size, so that change was repeated for ever too.
+///
+/// One after the other, because all borders of the app report to the same place where they are drawn, also those of the home page.
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .goesFirst)
 struct EndlessAnimationTests {
     /// When the screen gets its real size.
     enum Moment: CaseIterable {
@@ -120,8 +123,8 @@ struct EndlessAnimationTests {
         let window = try await open(RetroEdgePreloadIndicator(state: .preloading), first: first, moment: moment)
         defer { close(window) }
         let (pictures, drawn) = try await filmBorders(window)
-        let brightness = pictures.map { picture in picture.pixels.reduce(0) { $0 + Int($1) } }
-        #expect(Double(try #require(brightness.max())) > Double(try #require(brightness.min())) * 1.3, "pulses")
+        let brightness = pictures.map(\.brightness)
+        #expect(try #require(brightness.max()) > (try #require(brightness.min())) * 1.3, "pulses")
         expectOnScreenEdge(pictures, in: window)
         #expect(drawn == [window.bounds.size], "a border of an earlier size goes on")
     }
@@ -195,13 +198,17 @@ struct EndlessAnimationTests {
     /// CoreGraphics reports each invalid number. The border drew itself without a size, for ever.
     @Test(arguments: Moment.allCases)
     func edge_withoutASizeDrawsNothing(moment: Moment) async throws {
-        let start = Date.now
+        // The dates in the log can be slightly behind the clock, so the messages after this line count
+        let marker = "Border without a size \(UUID())"
+        Logger(subsystem: "LATVTests", category: "border").error("\(marker, privacy: .public)")
         let window = try await open(RetroEdgePreloadIndicator(state: .preloading), first: 0, moment: moment)
         defer { close(window) }
-        let store = try OSLogStore(scope: .currentProcessIdentifier)
-        let messages = try store.getEntries(at: store.position(date: start)).filter {
-            $0.date >= start && $0.composedMessage.contains("invalid numeric value")
-        }
+        // Away from the main thread, and only the lines in question: this process has written very many by now
+        let messages = try await Task.detached {
+            let wanted = NSPredicate(format: "composedMessage CONTAINS 'invalid numeric value' OR composedMessage == %@", marker)
+            let lines = try OSLogStore(scope: .currentProcessIdentifier).getEntries(matching: wanted).map(\.composedMessage)
+            return lines[try #require(lines.firstIndex(of: marker))...].dropFirst()
+        }.value
         #expect(messages.isEmpty)
     }
 
@@ -224,6 +231,8 @@ struct EndlessAnimationTests {
         let pixels: [UInt8]
         /// The part in which anything is visible.
         let lit: CGRect
+        /// The mean of all pixels.
+        let brightness: Float
     }
 
     /// What is on screen, 30 times within about two seconds.
@@ -240,11 +249,19 @@ struct EndlessAnimationTests {
             let context = try #require(CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
                                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
             context.draw(try #require(image.cgImage), in: window.bounds)
-            let lit = pixels.indices.filter { pixels[$0] > 24 }
-            let columns = lit.map { $0 % width }
-            let left = try #require(columns.min(), "nothing on screen"), right = try #require(columns.max())
-            let top = try #require(lit.first) / width, bottom = try #require(lit.last) / width
-            pictures.append(Picture(pixels: pixels, lit: CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1)))
+            // Going through the pixels in Swift took longer than the pause between two pictures
+            let levels = vDSP.integerToFloatingPoint(pixels, floatingPointType: Float.self)
+            func isLit(from first: Int, step: Int, count: Int) -> Bool {
+                var most: Float = 0
+                levels.withUnsafeBufferPointer { if let base = $0.baseAddress { vDSP_maxv(base + first, step, &most, vDSP_Length(count)) } }
+                return most > 24
+            }
+            let columns = (0..<width).filter { isLit(from: $0, step: width, count: height) }
+            let rows = (0..<height).filter { isLit(from: $0 * width, step: 1, count: width) }
+            let left = try #require(columns.first, "nothing on screen"), right = try #require(columns.last)
+            let top = try #require(rows.first), bottom = try #require(rows.last)
+            pictures.append(Picture(pixels: pixels, lit: CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1),
+                                    brightness: vDSP.mean(levels)))
             try await Task.sleep(for: .milliseconds(60))
         }
         return pictures

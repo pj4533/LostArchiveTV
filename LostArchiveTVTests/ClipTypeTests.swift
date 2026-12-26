@@ -15,7 +15,7 @@ extension QueueSuites {
 @Suite(.serialized)
 struct ClipTypeTests {
     /// A list whose second entry is the clip in question. The others are ordinary.
-    private func queue(_ clip: String, from server: TestVideoServer, _ behaviour: String, start: Double, seconds: Double? = nil,
+    fileprivate func queue(_ clip: String, from server: TestVideoServer, _ behaviour: String, start: Double, seconds: Double? = nil,
                        _ change: (inout PlaybackQueue.Configuration) -> Void = { _ in }) async throws -> PlaybackQueue {
         let url = try server.url(behaviour, "\(clip).mp4")
         let entry = seconds.map { Library.Entry.film(url, seconds: $0) } ?? .plays([url])
@@ -155,19 +155,6 @@ struct ClipTypeTests {
         queue.endSession()
     }
 
-    /// iOS has no decoder for these. HEVC marked `hev1`: `vintage-vhs-the-nfl-tv-follies-starring-jonathan-winters`. H.264 with
-    /// colours in full size (4:4:4), which AVFoundation even calls decodable: `tera200211`.
-    @Test(arguments: ["hevc-hev1", "h264-444"])
-    func kindsWithoutADecoder_areSetAside(clip: String) async throws {
-        let server = try await TestVideoServer.start(serving: try QueueTestClips.file(clip))
-        defer { server.stop() }
-        let queue = try await queue(clip, from: server, "ok", start: 10)
-        queue.start()
-        await eventually("noticed") { queue.next?.isUnavailable == true }
-        #expect(queue.next?.isSetAside == true, "no proof: another way may play them")
-        queue.endSession()
-    }
-
     /// The same for a video that is primed: what is released has to have shown a picture.
     @Test(arguments: ["cut-off", "one-keyframe"])
     func primedVideo_hasShownAPicture(clip: String) async throws {
@@ -214,6 +201,27 @@ struct ClipTypeTests {
             player.replaceCurrentItem(with: nil)
         }
         #expect(finished == 30)
+    }
+}
+}
+
+extension WaitingSuites {
+/// It takes a while until a missing picture is certain.
+@MainActor
+struct ClipTypeWaitTests {
+    private let base = QueueSuites.ClipTypeTests()
+
+    /// iOS has no decoder for these. HEVC marked `hev1`: `vintage-vhs-the-nfl-tv-follies-starring-jonathan-winters`. H.264 with
+    /// colours in full size (4:4:4), which AVFoundation even calls decodable: `tera200211`.
+    @Test(arguments: ["hevc-hev1", "h264-444"])
+    func kindsWithoutADecoder_areSetAside(clip: String) async throws {
+        let server = try await TestVideoServer.start(serving: try QueueTestClips.file(clip))
+        defer { server.stop() }
+        let queue = try await base.queue(clip, from: server, "ok", start: 10)
+        queue.start()
+        await eventually("noticed") { queue.next?.isUnavailable == true }
+        #expect(queue.next?.isSetAside == true, "no proof: another way may play them")
+        queue.endSession()
     }
 }
 }

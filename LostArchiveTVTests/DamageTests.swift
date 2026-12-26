@@ -14,9 +14,9 @@ extension QueueSuites {
 @MainActor
 @Suite(.serialized)
 struct DamageTests {
-    private func list(_ names: [String]) -> ListFeedSource { ListFeedSource(items: { identifiers(names) }) }
+    fileprivate func list(_ names: [String]) -> ListFeedSource { ListFeedSource(items: { identifiers(names) }) }
 
-    private var configuration: PlaybackQueue.Configuration {
+    fileprivate var configuration: PlaybackQueue.Configuration {
         var configuration = PlaybackQueue.Configuration.quick
         configuration.slowAfter = 20
         configuration.stallDeadline = 5
@@ -158,13 +158,22 @@ struct DamageTests {
         queue.endSession()
     }
 
+}
+}
+
+extension WaitingSuites {
+/// It takes a while until a missing picture is certain.
+@MainActor
+struct DamageWaitTests {
+    private let base = QueueSuites.DamageTests()
+
     /// No picture and no error either. While nothing else shows a picture that can be the device, so it is found out as soon as another does.
     @Test
     func videoWithoutAPicture_isTriedOnceMore_whenAnotherShowsOne() async throws {
         let strange = try await TestVideoServer.start(serving: try QueueTestClips.file("h264-444"))
         defer { strange.stop() }
         let library = Library(good: try QueueTestClips.file("ordinary"), ["odd": .plays([try strange.url("ok")]), "b": .never])
-        let queue = makeQueue(list(["odd", "b"]), library, configuration)
+        let queue = makeQueue(base.list(["odd", "b"]), library, base.configuration)
         queue.start()
         await eventually("set aside") { queue.current?.isSetAside == true }
         let first = strange.requestCount("ok")

@@ -133,7 +133,8 @@ Never start an endless animation with `withAnimation`: every layout change of th
 - Follow `[ServiceName]Tests.swift` naming convention
 - Structure tests with clear Arrange/Act/Assert pattern
 - Never use `UserDefaults.standard` in a test. `TestDefaults` gives each test an empty domain of its own
-- Suites that play videos go into `extension QueueSuites`, which runs them one at a time
+- A suite that plays videos or measures time goes into `extension QueueSuites` (`Helpers/TestGroups.swift`), which runs its tests one at a time. Only tests that mainly wait go into `extension WaitingSuites`, which runs two at a time, before the others. They must not check how long something takes, how often a player waited, where it is in the film, or anything that the whole app shares. When in doubt, use `QueueSuites`
+- Every second that a test waits is a second of the full run. Wait with `eventually` for what has to happen, and use a fixed time, with `always`, only for what must not happen
 - Test media is generated, and `TestVideoServer` and `LocalServer` stand in for slow or failing servers. Tests must not need the internet
 
 ## Code Style Rules
