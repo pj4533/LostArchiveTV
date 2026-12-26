@@ -12,7 +12,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 WORK="${PACKAGER_WORK:-$ROOT/.build/packager}"
 JOBS="${PACKAGER_JOBS:-$(sysctl -n hw.ncpu)}"
 RESULT="$ROOT/LostArchiveTV/Packager.xcframework"
-MIN_IOS=18.0
+MIN_IOS=26.0
 MIN_MAC=15.0
 case "${1:-}" in "") MAC=0 ;; --mac) MAC=1 ;; *) echo "usage: $0 [--mac]" >&2; exit 2 ;; esac
 
