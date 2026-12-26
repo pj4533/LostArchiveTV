@@ -1,5 +1,9 @@
-"""Rewrites an MP4 without touching its pictures: order of index and data, and how sound and picture chunks are mixed.
-relayout.py in out [--index front|end] [--chunks keep|split|soundfirst|SECONDS]"""
+"""Rewrites an MP4 or MOV without touching its pictures: order of index and data, how sound and picture chunks are mixed,
+and the kinds of damage that real uploads have.
+relayout.py in out [--index front|end|none] [--chunks keep|split|soundfirst|SECONDS]
+relayout.py in out --keep-end SHARE     only the last part of the file arrived
+relayout.py in out --error-page BYTES   a web page was written over the start
+relayout.py in out --length FACTOR      the index states another length than the data holds"""
 import sys,struct,array
 def boxes(b,o=0,e=None):
     e=len(b) if e is None else e
@@ -44,6 +48,33 @@ def relayout(src,dst,index='front',chunks='keep'):
     for _,_,o,n,p in T:
         struct.pack_into('>I',moov,p,base+len(data)); data+=b[o:o+n]
     mdat=struct.pack('>I4s',len(data)+8,b'mdat')+data
-    open(dst,'wb').write(ft+(bytes(moov)+mdat if index=='front' else mdat+bytes(moov)))
+    open(dst,'wb').write(ft+{'front':bytes(moov)+mdat,'end':mdat+bytes(moov),'none':mdat}[index])
+def keep_end(src,dst,share):
+    """The index is at the end and survives. Its positions still count from the start of the whole file."""
+    b=open(src,'rb').read(); index=b.rindex(b'moov')-4; assert b.index(b'mdat')<index
+    open(dst,'wb').write(b[int(index*(1-share)):])
+def error_page(src,dst,count):
+    b=open(src,'rb').read(); assert b.rindex(b'moov')>count
+    page=b'<!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML 2.0//EN">\n<html><head><title>503 Service Unavailable</title></head><body>\n'
+    open(dst,'wb').write(page.ljust(count,b' ')[:count]+b[count:])
+def length(src,dst,factor):
+    """Only the headers of the film and of its tracks. The samples and their times stay as they are."""
+    b=bytearray(open(src,'rb').read()); m=find(b,['moov'])
+    def stretch(s,at32,at64):
+        wide=b[s]==1; at=s+(at64 if wide else at32); kind='>Q' if wide else '>I'
+        struct.pack_into(kind,b,at,round(struct.unpack_from(kind,b,at)[0]*factor))
+    stretch(find(b,['mvhd'],*m)[0],16,24)
+    for k,s,e,_ in list(boxes(b,*m)):
+        if k!='trak': continue
+        stretch(find(b,['tkhd'],s,e)[0],20,28); stretch(find(b,['mdia','mdhd'],s,e)[0],16,24)
+        edits=find(b,['edts','elst'],s,e)
+        if edits:
+            assert b[edits[0]]==0 and struct.unpack_from('>I',b,edits[0]+4)[0]==1
+            struct.pack_into('>I',b,edits[0]+8,round(struct.unpack_from('>I',b,edits[0]+8)[0]*factor))
+    open(dst,'wb').write(b)
 if __name__=='__main__':
-    o=dict(zip(sys.argv[3::2],sys.argv[4::2])); relayout(sys.argv[1],sys.argv[2],o.get('--index','front'),o.get('--chunks','keep'))
+    o=dict(zip(sys.argv[3::2],sys.argv[4::2])); src,dst=sys.argv[1],sys.argv[2]
+    if '--keep-end' in o: keep_end(src,dst,float(o['--keep-end']))
+    elif '--error-page' in o: error_page(src,dst,int(o['--error-page']))
+    elif '--length' in o: length(src,dst,float(o['--length']))
+    else: relayout(src,dst,o.get('--index','front'),o.get('--chunks','keep'))
