@@ -181,13 +181,15 @@ static packager_result choose_sound(packager_session *s) {
 static packager_result use_picture(packager_session *s) {
     AVStream *stream = s->reader->streams[s->picture.index];
     AVCodecParameters *picture = stream->codecpar;
-    if (!copies_picture(s, picture)) {
+    s->picture_codec = picture->codec_id;
+    s->converts_picture = s->options.converts && (!copies_picture(s, picture) || picture->extradata_size <= 0);
+    if (!s->converts_picture && !copies_picture(s, picture)) {
         const char *profile = avcodec_profile_name(picture->codec_id, picture->profile);
         const char *format = av_get_pix_fmt_name(picture->format);
         return fail(s, PACKAGER_NOT_THIS_WAY, "its pictures must be converted: %s %s %s", avcodec_get_name(picture->codec_id),
                     profile ? profile : "", format ? format : "");
     }
-    if (picture->extradata_size <= 0)
+    if (!s->converts_picture && picture->extradata_size <= 0)
         return fail(s, PACKAGER_NOT_THIS_WAY, "%s without its parameters", avcodec_get_name(picture->codec_id));
 
     AVCodecParameters *output = s->picture.output = avcodec_parameters_alloc();
@@ -208,6 +210,7 @@ static packager_result use_picture(packager_session *s) {
 
     // Some containers, such as AVI, know when a picture is decoded, not when it is shown
     s->counts_pictures = !strcmp(s->reader->iformat->name, "avi");
+    if (s->converts_picture) return painter_open(s);
     if (picture->codec_id == AV_CODEC_ID_H264 && picture->video_delay > 0) {
         s->order_parser = av_parser_init(picture->codec_id);
         s->order_context = avcodec_alloc_context3(avcodec_find_decoder(picture->codec_id));
@@ -258,7 +261,7 @@ packager_result tracks_reopen(packager_session *s) {
     if ((result = describe_tracks(s)) != PACKAGER_OK) return result;
     int most = FFMAX(s->picture.index, s->sound.index);
     if (most >= (int)s->reader->nb_streams
-        || s->reader->streams[s->picture.index]->codecpar->codec_id != s->picture.output->codec_id)
+        || s->reader->streams[s->picture.index]->codecpar->codec_id != s->picture_codec)
         return fail(s, PACKAGER_BROKEN, "the film changed while it was read");
     leave_out_others(s);
     return PACKAGER_OK;

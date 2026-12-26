@@ -36,7 +36,7 @@ int main(int argc, char **argv) {
     if (!f.file || stat(argv[1], &about)) { perror(argv[1]); return 2; }
     packager_source source = {.context = &f, .size = about.st_size, .read = read_file};
     packager_options options = {.start = argc > 2 ? atof(argv[2]) : 0, .stated_seconds = getenv("STATED") ? atof(getenv("STATED")) : 0,
-                                .copies_av1 = true};
+                                .copies_av1 = !getenv("NO_AV1"), .converts = !getenv("COPY")};
     char message[200];
     packager_session *s;
     double begun = now();

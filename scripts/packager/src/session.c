@@ -42,7 +42,8 @@ packager_result packager_open(const packager_source *source, const packager_opti
     else if (!(s->packet = av_packet_alloc())) result = fail(s, PACKAGER_NO_MEMORY, "no memory");
     if (result == PACKAGER_OK) result = tracks_open(s);
     if (result == PACKAGER_OK) result = places_find(s);
-    if (result == PACKAGER_OK) result = pieces_make_header(s);
+    // Converting is another matter: the caller decides when there is room for it
+    if (result == PACKAGER_OK && !s->converts_picture) result = pieces_make_header(s);
     if (result != PACKAGER_OK) {
         if (message && message_size) snprintf(message, message_size, "%s", s->message);
         packager_close(s);
@@ -54,11 +55,13 @@ packager_result packager_open(const packager_source *source, const packager_opti
 
 void packager_close(packager_session *s) {
     if (!s) return;
+    painter_close(s);
     tracks_close(s);
     places_free(&s->places);
     queue_free(&s->pictures);
     queue_free(&s->sounds);
     queue_free(&s->run.early);
+    queue_free(&s->run.coded);
     av_packet_free(&s->packet);
     av_packet_free(&s->silence);
     free(s->written);
@@ -70,10 +73,11 @@ packager_description packager_describe(const packager_session *s) {
     static const char *const ways[] = {[BY_INDEX] = "index", [BY_READER] = "reader", [BY_SEARCH] = "search", [BY_SHARE] = "share"};
     return (packager_description){
         .container = s->reader ? s->reader->iformat->name : "",
-        .picture = avcodec_get_name(s->picture.output->codec_id),
+        .picture = avcodec_get_name(s->picture_codec),
         .sound = s->sound.index >= 0 ? avcodec_get_name(s->sound_codec) : "",
         .width = s->picture.output->width,
         .height = s->picture.output->height,
+        .converts_picture = s->converts_picture,
         .pictures_per_second = s->rate.num > 0 && s->rate.den > 0 ? av_q2d(s->rate) : 0,
         .sound_tracks = s->sound_tracks,
         .copies_sound = s->sound.index >= 0 && !s->converts_sound,
@@ -89,6 +93,17 @@ packager_description packager_describe(const packager_session *s) {
 double packager_piece_start(const packager_session *s, int piece) {
     if (piece < 0) return 0;
     return piece < s->places.count ? s->places.starts[piece].time : s->seconds;
+}
+
+void packager_rest(packager_session *s) {
+    if (!s->converts_picture || !s->painter.decoder) return;
+    painter_rest(s);
+    s->run.is_open = false;
+}
+
+int64_t packager_memory(const packager_session *s) {
+    if (!s->converts_picture) return 0;
+    return painter_bytes(s) + s->run.coded.bytes + s->pictures.bytes + s->sounds.bytes;
 }
 
 const char *packager_message(const packager_session *s) { return s->message; }

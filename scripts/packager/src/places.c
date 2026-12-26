@@ -217,9 +217,10 @@ static packager_result look_for_sound(packager_session *s, double time, bool *is
     *is_deaf = false;
     if (s->sound.index < 0) return PACKAGER_OK;
     packager_result result = PACKAGER_OK;
-    while (result == PACKAGER_OK && !s->sounds.count && s->pictures.count) {
-        double ahead = seconds_of(queue_at(&s->pictures, s->pictures.count - 1)->place, s->picture.out) - time;
-        if (ahead > 6 || s->pictures.bytes > (8 << 20)) return PACKAGER_OK;     // a part without sound
+    const struct queue *pictures = s->converts_picture ? &s->run.coded : &s->pictures;
+    while (result == PACKAGER_OK && !s->sounds.count && pictures->count) {
+        double ahead = seconds_of(queue_at(pictures, pictures->count - 1)->place, s->picture.out) - time;
+        if (ahead > 6 || pictures->bytes > (8 << 20)) return PACKAGER_OK;     // a part without sound
         result = run_read(s);
     }
     if (result < 0 || !s->sounds.count) return FFMIN(result, PACKAGER_OK);
@@ -348,6 +349,27 @@ static bool lay_out_evenly(packager_session *s, double shown, double piece) {
     return true;
 }
 
+/// Every piece of a converted film begins with a keyframe, so pieces can be of one length. Only the first one is shorter:
+/// the sooner it is done, the sooner there is a picture.
+static bool even_out(struct places *places, double end, double piece) {
+    struct places old = *places;
+    places->starts = NULL;
+    places->count = places->room = 0;
+    bool is_done = true;
+    for (int i = 0; i < old.count && is_done; i++) {
+        double begin = old.starts[i].time, next = i + 1 < old.count ? old.starts[i + 1].time : end;
+        if (i == old.first) places->first = places->count;
+        is_done = add_start(places, begin, false);
+        if (i == old.first && next - begin > piece * 0.75) {
+            begin += piece / 2;
+            is_done = is_done && add_start(places, begin, false);
+        }
+        if (next - begin > piece * 1.5) is_done = is_done && divide(places, next, (next - begin) / lrint((next - begin) / piece));
+    }
+    free(old.starts);
+    return is_done;
+}
+
 packager_result places_find(packager_session *s) {
     double piece = s->options.piece_seconds > 0 ? av_clipd(s->options.piece_seconds, 0.5, 30) : 2;
     packager_result result = look_at_index(s);
@@ -366,6 +388,7 @@ packager_result places_find(packager_session *s) {
     // The first piece is the one that is shown first, whatever lies before its first picture
     bool is_done = add_start(&s->places, 0, false)
         && (s->places.way == BY_INDEX ? lay_out_by_index(s, shown, piece) : lay_out_evenly(s, shown, piece));
+    if (is_done && s->converts_picture) is_done = even_out(&s->places, s->seconds, piece);
     if (!is_done) return fail(s, PACKAGER_NO_MEMORY, "no memory for the list of pieces");
     s->run.next = s->places.first;
     // It was read before anybody knew where the piece begins
