@@ -178,6 +178,10 @@ that uses most when the device runs short. So `MemoryBudget` is a rule without s
   let go of counts as held for 5 more seconds, because the memory comes back a moment after the count.
 - The queue lets its videos hold up to a quarter more than it plans with, so the rest is divided by 1.25.
 - The result is between 48 and 320 MB, in steps of 8. It falls at once and rises by 8 MB a second.
+- So at 320 MB they really hold up to 400 MB, and the whole app takes 600 to 690 MB in the simulator. With the fixed 165 MB of
+  before it was 400 to 440 MB. What that buys: after 25 seconds of rest and 45 quick flicks ahead, 1 landing found a video that was
+  still loading. With 160 and with 136 MB it was 10 and 11. Fewer videos are loaded a second time, too: about 5 in 240 swipes
+  both ways, not 20.
 - With 230 MB or more there is "room to spare": next and previous keep their players, and four more videos are primed ahead.
   It ends below 198 MB, so that it does not come and go with the memory that those players take. For each queue this is measured by its
   own share: a list beside a Home that holds 100 MB may have no room although the app has.
