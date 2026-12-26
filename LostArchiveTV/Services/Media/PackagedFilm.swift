@@ -274,6 +274,17 @@ actor PackagedFilm: StoredFilm {
         await withTaskCancellationHandler { await task.result } onCancel: { task.cancel() }
     }
 
+    /// Waits until the task has ended, or the caller is cancelled. The task goes on in that case.
+    private static func end<Value>(of task: Task<Value, Error>) async {
+        let (ended, gate) = AsyncStream<Void>.makeStream()
+        let watcher = Task {
+            _ = await task.result
+            gate.finish()
+        }
+        defer { withExtendedLifetime(watcher) {} }
+        await withTaskCancellationHandler { for await _ in ended {} } onCancel: { gate.finish() }
+    }
+
     // MARK: - Pieces
 
     private func takeTicket() -> Int {
@@ -312,7 +323,8 @@ actor PackagedFilm: StoredFilm {
                 } else {
                     source?.setPriority(priority.withLock { $0 })
                 }
-                _ = await work.task.result
+                // Whoever stops waiting must not be held by a piece that is made for somebody else, or ahead of the player
+                await Self.end(of: work.task)
                 continue
             }
             if let next, next > ticket {

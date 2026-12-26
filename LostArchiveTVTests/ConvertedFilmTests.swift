@@ -236,6 +236,8 @@ extension QueueSuites {
                 return isMissing ? .stop(max(0, held.lowerBound - request.range.lowerBound)) : .content
             })
             try await clip.film.open()
+            // Each piece is to be made by the one who asks for it, so that it ends when that one stops waiting
+            await clip.film.keep(ahead: 0)
             let film = try #require(await clip.film.description)
             isHeld.withLock { $0 = true }
             await clip.store.dropMemory()
