@@ -90,6 +90,7 @@ struct IndexWriter {
     private func check(_ samples: [MP4Sample], of track: MP4Track) async throws {
         guard let lengthBytes = try Self.lengthBytes(track) else { throw MP4Error.unsupported("pictures whose place cannot be checked") }
         for sample in [samples.first, samples[samples.count / 2], samples.last].compactMap({ $0 }) where sample.size > 0 {
+            guard sample.size <= IndexedFilm.mostSample else { throw MP4Error.tooLarge("picture \(sample.number) with \(sample.size) bytes") }
             let data = MP4Bytes(try await content.exactly(sample.place..<sample.place + Int64(sample.size)))
             var place = 0
             while place < data.count {
