@@ -70,8 +70,8 @@ struct DamagedFilm {
         var end: Int64 = 0
         for track in promised.tracks where track.sampleCount > 0 {
             // In chunks that a file writes one after the other, the last sample need not be the one that ends last
-            for sample in try await promised.reader(for: track, limits: MP4Limits(usesShortcuts: false)).samples(0..<track.sampleCount) {
-                end = max(end, try Checked.sum(sample.place, Int64(sample.size)))
+            for stretch in try await promised.reader(for: track, limits: MP4Limits(usesShortcuts: false)).stretches() {
+                end = max(end, try Checked.sum(stretch.place, Checked.product(Int64(stretch.count), Int64(stretch.first.size))))
             }
         }
         let missing = max(0, end - place)

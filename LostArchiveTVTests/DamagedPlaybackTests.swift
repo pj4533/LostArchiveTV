@@ -13,7 +13,7 @@ extension QueueSuites {
     /// Damaged films in a real AVPlayer, from their first picture to their end, through a web server, the byte store and the server in the app.
     @MainActor @Suite(.timeLimit(.minutes(3))) struct DamagedPlaybackTests {
         enum Damage: String, CaseIterable, Sendable {
-            case onlyTheEnd, onlyTheEndWithLateSound, startOverwritten, indexOverwritten, noIndex
+            case onlyTheEnd, onlyTheEndWithLateSound, onlyTheEndUncompressed, startOverwritten, indexOverwritten, noIndex
 
             /// The film turns white after one second and then every two seconds, and a tone sounds at the same moment. The damage
             /// takes away the first two seconds, or nothing, so that this stays true.
@@ -25,10 +25,15 @@ extension QueueSuites {
 
             func film() async throws -> Film {
                 let isInFront = self == .indexOverwritten
+                if self == .onlyTheEndUncompressed {
+                    // The last ten seconds of a minute
+                    let whole = try await RepeatedFilm(times: 15, hasIndexAtEnd: true, isPlain: true)
+                    return Film(data: Data(whole.data.dropFirst(whole.keyframes[25])), seconds: 10)
+                }
                 let whole = try await RepeatedFilm(times: 3, hasIndexAtEnd: !isInFront, soundAhead: self == .onlyTheEndWithLateSound ? 10 : 0)
                 let page = DamagedFilmTests.page.prefix(325)
                 switch self {
-                case .onlyTheEnd, .onlyTheEndWithLateSound: return Film(data: Data(whole.data.dropFirst(whole.keyframes[1])), seconds: 10)
+                case .onlyTheEnd, .onlyTheEndWithLateSound, .onlyTheEndUncompressed: return Film(data: Data(whole.data.dropFirst(whole.keyframes[1])), seconds: 10)
                 case .startOverwritten: return Film(data: page + whole.data.dropFirst(page.count), seconds: 10)
                 case .indexOverwritten: return Film(data: page + whole.data.dropFirst(page.count), seconds: 12)
                 case .noIndex:
@@ -82,8 +87,7 @@ extension QueueSuites {
         @Test(arguments: Damage.allCases.filter { $0 != .noIndex })
         func film_playsFromItsIndex(_ damage: Damage) async throws {
             let film = try await damage.film(), (session, web) = try await IndexedSession.serving(film.data)
-            // The silence before late sound is made of whole packets, and the player closes the gap behind them. Here a packet lasts 64 ms
-            try await play(session, film, tolerance: damage == .onlyTheEndWithLateSound ? 0.12 : 0.05)
+            try await play(session, film, tolerance: 0.05)
             await session.end()
             withExtendedLifetime(web) {}
         }
