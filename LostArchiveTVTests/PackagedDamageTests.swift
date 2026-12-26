@@ -86,7 +86,6 @@ struct PackagedDamageTests {
         }
     }
 }
-#endif
 
 /// The same films in fragments that are made from the index.
 @Suite(.timeLimit(.minutes(2)))
@@ -110,3 +109,4 @@ struct IndexedDamageTests {
         await session.end()
     }
 }
+#endif
