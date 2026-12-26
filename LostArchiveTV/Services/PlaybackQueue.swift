@@ -75,6 +75,8 @@ final class PlaybackQueue: ObservableObject {
         var ledger: MemoryLedger?
         /// This many more are primed in the direction of travel while there is room to spare.
         var roomyExtra = 4
+        /// How long next and previous wait before they decode their first pictures again, see `refreshPreroll`.
+        var prerollAge = 20.0
         /// A paused player goes on downloading, whatever its forward buffer is set to. With this much, a video that is not
         /// next or previous gives its player up.
         var fullBytes: Int64 = 16_000_000
@@ -742,6 +744,7 @@ final class PlaybackQueue: ObservableObject {
         if gap > 1 { shiftDeadlines(by: gap) }
         guard isRunning else { return }
         checkMemory()
+        refreshPreroll(olderThan: configuration.prerollAge)
         if memory != .normal {
             let before = memory
             updateMemory()

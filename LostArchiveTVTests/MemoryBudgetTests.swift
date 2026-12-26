@@ -265,5 +265,27 @@ struct MemoryLedgerTests {
         }
         queue.endSession()
     }
+
+    /// A player that waits does not keep its first pictures decoded, and then starts as slowly as one without them. Next
+    /// and previous decode them again while they wait.
+    @Test
+    func nextAndPrevious_decodeTheirFirstPicturesAgain_whileTheyWait() async throws {
+        let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 120))
+        defer { server.stop() }
+        var configuration = settings(makeLedger(bytes: 400_000_000, roomy: 300_000_000))
+        configuration.prerollAge = 0.6
+        let queue = makeQueue(list(), try await library(server, seconds: 120), configuration)
+        queue.start()
+        await eventually("loaded") { queue.readyAhead(1) }
+        queue.advance()
+        await eventually("both do it", within: 20) {
+            queue.next?.isReady == true && queue.previous?.isReady == true
+                && queue.next?.prerollRefreshed != nil && queue.previous?.prerollRefreshed != nil
+        }
+        let first = queue.next?.prerollRefreshed ?? .infinity
+        await eventually("and again") { (queue.next?.prerollRefreshed ?? 0) > first }
+        #expect(queue.next?.isReady == true && queue.next?.player?.rate == 0, "it stays ready, and does not play")
+        queue.endSession()
+    }
 }
 }

@@ -346,6 +346,7 @@ extension PlaybackQueue {
     func wakeNeighbours() {
         guard isRunning, !isPaused, shortageBegan == nil else { return }
         for slot in [ahead.first, behind.last].compactMap({ $0 }) where slot.isPrimed && slot.state == .idle { startLoading(slot) }
+        refreshPreroll(olderThan: min(5, configuration.prerollAge))
         publish()
     }
 

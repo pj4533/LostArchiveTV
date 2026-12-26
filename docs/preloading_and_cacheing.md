@@ -98,6 +98,9 @@ A paused player goes on downloading, up to about 33 MB for each asset. `preferre
   theirs until nobody has swiped or touched the video for 10 seconds (`settledAfter`), and for good while there is memory to
   spare (`isRoomy`): getting a player back takes a few tenths of a second, and the swipe after a minute on one video waited
   for exactly that.
+- A player that waits loses its decoded first pictures: after a minute, a ready neighbour took 450 to 950 ms to start, not
+  150. So next and previous decode them again every 20 seconds (`prerollAge`) and when a finger comes down
+  (`refreshPreroll`). It needs no data from the server.
 - While the user flicks, of the videos further away than next and previous none gets a new player. It would have half a second,
   and take the connection and the memory from the primed stock. Those that have one keep it, unless all
   10 places are taken and a video waits for one: then videos far away that have loaded enough give theirs up (`freePlace()`).

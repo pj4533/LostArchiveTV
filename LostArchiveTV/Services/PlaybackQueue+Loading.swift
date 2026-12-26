@@ -392,6 +392,23 @@ extension PlaybackQueue {
     }
 
     private static let prerollPatience = 2.0
+
+    /// A player that waits for a minute does not keep its first pictures decoded: next and previous were ready, and still
+    /// took 450 to 800 ms to start after a minute on one video, where one that became ready seconds ago takes 150. So the
+    /// two that a swipe can reach decode them again from time to time, and when a finger comes down.
+    func refreshPreroll(olderThan age: Double) {
+        guard isRunning, !isPaused else { return }
+        for slot in [ahead.first, behind.last].compactMap({ $0 }) where slot.state == .ready {
+            guard let player = slot.player, player.status == .readyToPlay, player.rate == 0,
+                  now - (slot.prerollRefreshed ?? slot.prerollStarted ?? slot.loadStarted) > age else { continue }
+            let started = now
+            slot.prerollRefreshed = started
+            player.preroll(atRate: 1) { [identifier = slot.identifier] isFinished in
+                let took = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
+                SwipeMetrics.event("slot_prerolled", ["id": identifier, "ms": "\(took)", "finished": "\(isFinished)"])
+            }
+        }
+    }
     /// A video that can play but gets no more data is as good as it will be.
     private static let primingPatience = 2.0
 

@@ -114,6 +114,8 @@ final class QueueSlot: ObservableObject, Identifiable {
     var slimmedAt: Double?
     /// When the player began to decode the first pictures.
     var prerollStarted: Double?
+    /// When it last did that again, see `PlaybackQueue.refreshPreroll`.
+    var prerollRefreshed: Double?
     /// What had arrived when progress was last noticed.
     var progressBytes: Int64 = 0
     /// The player knows the video's length and tracks.
@@ -226,6 +228,7 @@ final class QueueSlot: ObservableObject, Identifiable {
         stalledSince = nil
         pictureDue = nil
         prerollStarted = nil
+        prerollRefreshed = nil
         lastReading = nil
         isOpened = false
     }
