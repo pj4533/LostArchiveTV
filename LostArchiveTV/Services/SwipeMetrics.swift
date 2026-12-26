@@ -32,10 +32,12 @@ enum SwipeMetrics {
 
     /// Records that `slot` became the one on screen, then when its playhead first advances. That can be much later
     /// for a slot that is not ready. Then counts how often it stops again, see `LandingWatch`. Ends when the user moves on.
-    /// - Parameter isWanted: whether it should be playing now.
+    /// - Parameters:
+    ///   - films: whose sessions and ports are counted.
+    ///   - isWanted: whether it should be playing now.
     @MainActor
-    static func landed(_ slot: QueueSlot, how: String, feed: String, isOnScreen: @escaping @MainActor () -> Bool,
-                       isWanted: @escaping @MainActor () -> Bool) {
+    static func landed(_ slot: QueueSlot, how: String, feed: String, films: FilmSessions = .shared,
+                       isOnScreen: @escaping @MainActor () -> Bool, isWanted: @escaping @MainActor () -> Bool) {
         let start = ProcessInfo.processInfo.systemUptime
         landings += 1
         let landing = "\(landings)"
@@ -45,7 +47,10 @@ enum SwipeMetrics {
                          "host": slot.source?.host ?? "",
                          "buffered": String(format: "%.1f", slot.bufferedAhead),
                          "itemStatus": "\(slot.lastReading?.status.rawValue ?? -1)",
-                         "landing": landing, "kind": slot.kindName, "method": slot.methodName, "prepared": "\(slot.isSwipeReady)"])
+                         "landing": landing, "kind": slot.kindName, "method": slot.methodName, "prepared": "\(slot.isSwipeReady)",
+                         // One that is prepared without a player gets it only now, which is the slower case
+                         "player": "\(slot.player != nil)", "starved": "\(isStarved(slot))",
+                         "sessions": "\(films.count)", "ports": "\(films.ports)"])
         let id = slot.identifier
         Task { @MainActor [weak slot] in
             var watch = LandingWatch()
@@ -100,6 +105,15 @@ enum SwipeMetrics {
             try? await Task.sleep(for: .milliseconds(15))
         }
         event("never_played", ["id": slot.identifier, "state": "\(slot.state)"])
+    }
+
+    /// A stored film that lacks bytes at the place where it starts or is. Always false for a direct video.
+    @MainActor
+    private static func isStarved(_ slot: QueueSlot) -> Bool {
+        guard slot.isStored, let session = slot.session else { return false }
+        let playhead = slot.isPositioned ? slot.lastReading?.time : nil
+        let start = slot.player != nil ? slot.startTime : slot.primedTime ?? slot.resumeTime ?? slot.video?.startPosition ?? 0
+        return session.isStarved(at: playhead ?? start)
     }
 
     /// A silent video without data moves its playhead over a frozen picture.
