@@ -28,6 +28,7 @@ actor PackagedFilm: StoredFilm {
     private let wantedStart: Double
     private let statedSeconds: Double?
     private let copiesAV1: Bool
+    private var priority: StorePriority
 
     private var opening: Task<Void, Error>?
     private var session: PackagerSession?
@@ -61,12 +62,14 @@ actor PackagedFilm: StoredFilm {
     /// - Parameters:
     ///   - start: where playing is to begin. The film moves it to a keyframe near it: see `description`.
     ///   - statedSeconds: the length by the metadata, for films that do not know their own.
-    init(_ file: StoreFile, start: Double = 0, statedSeconds: Double? = nil, store: RangeStore = .shared,
+    ///   - priority: who waits for the film. `setPriority(_:)` changes it at any time.
+    init(_ file: StoreFile, start: Double = 0, statedSeconds: Double? = nil, store: RangeStore = .shared, priority: StorePriority = .stock,
          copiesAV1: Bool = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)) {
         self.file = file
         self.store = store
         self.statedSeconds = statedSeconds
         self.copiesAV1 = copiesAV1
+        self.priority = priority
         wantedStart = start
     }
 
@@ -92,6 +95,8 @@ actor PackagedFilm: StoredFilm {
         try await open()
         entry = seconds
         let first = ledger.piece(at: seconds) ?? 0
+        // What was dropped from memory is not there for the player that comes
+        for piece in first..<first + ledger.stretch(from: seconds).pieces where !isHeld(piece) { ledger.dropped(piece) }
         while !ledger.stretch(from: seconds).isEnough {
             try Task.checkCancellation()
             let next = first + ledger.stretch(from: seconds).pieces
@@ -105,11 +110,13 @@ actor PackagedFilm: StoredFilm {
         if name == FragmentPlaylist.headerName { return MediaAnswer(header, type: MediaAnswer.fragmentType) }
         guard let piece = FragmentPlaylist.piece(named: name), piece < description.pieces else { return nil }
 
-        ledger.ask(piece)
         // The player also begins anew when it asks for the same piece twice
         let key = Key(piece: piece, alone: piece != lastAsked + 1)
         lastAsked = piece
         if let data = stored(key) { return MediaAnswer(data, type: MediaAnswer.fragmentType) }
+        // The player has not got it either, or it would not ask
+        ledger.dropped(piece)
+        ledger.ask(piece)
         let ticket = takeTicket(), once = OSAllocatedUnfairLock(initialState: false)
         // The length is unknown until the piece is made. AVPlayer accepts that
         return MediaAnswer(type: MediaAnswer.fragmentType, length: nil) {
@@ -121,7 +128,10 @@ actor PackagedFilm: StoredFilm {
     // MARK: - Around the player
 
     /// Whether the film is on screen, next to it or further away. Its bytes come before those of lower films.
-    func setPriority(_ priority: StorePriority) { source?.setPriority(priority) }
+    func setPriority(_ priority: StorePriority) {
+        self.priority = priority
+        source?.setPriority(priority)
+    }
 
     /// Where a jump may go. AVPlayer waits for ever when it jumps to where it was already told that nothing is.
     func reachable(_ seconds: Double) -> Double {
@@ -134,6 +144,7 @@ actor PackagedFilm: StoredFilm {
         isClosed = true
         opening?.cancel()
         work?.task.cancel()
+        source?.stopLoadingAhead()
         dropMemory()
     }
 
@@ -146,11 +157,12 @@ actor PackagedFilm: StoredFilm {
     // MARK: - Opening
 
     private func openSession() async throws {
-        let size = try await store.size(of: file, priority: .current)
-        let source = PackagerSource(file, size: size, store: store), session = PackagerSession(source)
+        let size = try await store.size(of: file, priority: priority)
+        guard !isClosed else { throw CancellationError() }
+        let source = PackagerSource(file, size: size, store: store, priority: priority), session = PackagerSession(source)
+        self.source = source        // so that `setPriority` and `close` reach it while the film opens
         let (description, header) = try await session.open(start: wantedStart, statedSeconds: statedSeconds, copiesAV1: copiesAV1)
         guard !isClosed else { throw CancellationError() }
-        self.source = source
         self.session = session
         self.header = header
         self.description = description
@@ -162,6 +174,9 @@ actor PackagedFilm: StoredFilm {
             \(description.sound ?? "no sound", privacy: .public) \(description.copiesSound ? "copied" : "converted", privacy: .public), \
             \(description.pieces) pieces by \(description.places, privacy: .public)
             """)
+        if description.lacksSound {
+            Logger.network.warning("sound_missing: nothing was found in the sound track of a film in \(description.container, privacy: .public)")
+        }
     }
 
     private func playlist(_ description: PackagerSession.Description) -> String {
@@ -188,6 +203,12 @@ actor PackagedFilm: StoredFilm {
 
     private func stored(_ key: Key) -> Data? {
         pieces[key]
+    }
+
+    /// Whether a player gets this piece at once. Behind the end there is nothing to hold.
+    private func isHeld(_ piece: Int) -> Bool {
+        if let end, let start = description?.marks[piece], start >= end { return true }
+        return pieces[Key(piece: piece, alone: true)] != nil || pieces[Key(piece: piece, alone: false)] != nil
     }
 
     /// - Parameter ticket: when the piece was asked for. Later wishes go first, because the player has jumped since.

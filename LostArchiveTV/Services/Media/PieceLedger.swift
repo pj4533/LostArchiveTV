@@ -62,6 +62,14 @@ final class PieceLedger: Sendable {
         }
     }
 
+    /// A piece that was built is not in memory any more, and somebody needs it.
+    func dropped(_ piece: Int) {
+        state.withLock { state in
+            guard state.marks.indices.contains(piece), state.marks[piece] == .built else { return }
+            state.marks[piece] = .none
+        }
+    }
+
     /// The piece that holds this moment. Nil before the film is open.
     func piece(at seconds: Double) -> Int? {
         state.withLock { $0.ends.isEmpty ? nil : Self.piece(at: seconds, $0) }

@@ -35,6 +35,17 @@ struct PieceLedgerTests {
         #expect(ledger.stretch(from: 2.5) == .init(seconds: 7.5, pieces: 4))
     }
 
+    @Test func droppedPiece_isMissing_andCanBeAskedForAgain() {
+        let ledger = Self.ledger(built: [0, 1, 2], asked: [3])
+        ledger.dropped(1)
+        ledger.dropped(3)
+        ledger.dropped(99)
+        #expect(ledger.stretch(from: 0) == .init(seconds: 2, pieces: 1), "Missing, and nobody waits for it yet")
+        #expect(ledger.stretch(from: 6).isAwaited, "One that was asked for stays so")
+        ledger.ask(1)
+        #expect(ledger.stretch(from: 0) == .init(seconds: 2, pieces: 1, isAwaited: true))
+    }
+
     @Test func enough_isTwoPiecesAndThreeSeconds_orAllThereIs() {
         #expect(!Self.ledger(built: [0]).stretch(from: 0).isEnough)
         #expect(Self.ledger(built: [0, 1]).stretch(from: 0).isEnough)
