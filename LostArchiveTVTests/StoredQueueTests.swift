@@ -117,22 +117,22 @@ struct StoredQueueTests {
         await eventually("on screen") { scene.queue.current?.identifier == "odd" }
         let odd = try #require(scene.queue.current)
 
-        var believed = false, wrong: [String] = [], waits = 0, waited = false, piecesWhenReady: Int?
+        var believed = false, wrong: [String] = [], waitsBefore = false, waitsAgain = false, piecesWhenReady: Int?
         await eventually("8 seconds of film", within: 80) {
             guard let session = odd.session else { return false }
             if odd.state == .buffering, let reading = odd.lastReading, reading.status == .readyToPlay, reading.isLikelyToKeepUp,
                !reading.lacksPicture, session.stretch(from: reading.time).pieces == 1 { believed = true }
             if odd.isReady, piecesWhenReady == nil { piecesWhenReady = session.stretch(from: odd.startTime).pieces }
             if odd.state == .waiting || odd.attempts > 0 || !odd.isStored { wrong.append("\(odd.state) \(odd.attempts) \(odd.methodName)") }
-            let isWaiting = scene.queue.isStarved(odd)
-            if isWaiting, !waited { waits += 1 }
-            waited = isWaiting
+            if scene.queue.isStarved(odd) {
+                if Self.time(of: odd) > 0.5 { waitsAgain = true } else { waitsBefore = true }
+            }
             return Self.time(of: odd) > 8 || !wrong.isEmpty
         }
         #expect(wrong.isEmpty, "\(wrong)")
         #expect(believed, "The player never believed in one piece, so nothing was tested")
         #expect((piecesWhenReady ?? 0) >= 2, "ready with \(String(describing: piecesWhenReady)) pieces")
-        #expect(waits >= 2, "The source was too fast to test anything")
+        #expect(waitsBefore && waitsAgain, "The source was too fast to test anything")
         #expect(odd.isReady && odd.attempts == 0 && odd.failures.isEmpty && odd.tried.isEmpty && odd.source?.method == .indexed)
     }
 

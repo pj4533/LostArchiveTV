@@ -72,6 +72,7 @@ struct MediaProbeTests {
         "hevc-hev1.mp4": .init(container: .mp4, picture: "hvc1/hev1", sound: ["mp4a.40.2"]),
         "index-at-end.mp4": .init(container: .mp4, picture: "avc1", sound: ["mp4a.40.2"], isInterlaced: false, places: 1),
         "large-index.mp4": .init(container: .mp4, picture: "avc1", isInterlaced: false),
+        "late-start.mp4": .init(container: .mp4, picture: "avc1", sound: ["mp4a.40.2"], isInterlaced: false),
         "mkv-he-aac.mkv": .init(container: .matroska, picture: "avc1/V_MPEG4/ISO/AVC", sound: ["mp4a.40.2"], isInterlaced: false),
         "ts-he-aac.m2ts": .init(container: .transport, picture: "avc1", sound: ["mp4a.40.2"], isInterlaced: false),
         "mkv-late-ac3.mkv": .init(container: .matroska, picture: "avc1/V_MPEG4/ISO/AVC", sound: ["ac-3"], isInterlaced: false),
