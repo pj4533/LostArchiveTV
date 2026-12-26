@@ -46,6 +46,8 @@ struct DeviceScreenShape {
     static func borderPath(in rect: CGRect, cornerRadius: CGFloat, lineWidth: CGFloat) -> Path {
         let outerRect = rect
         let innerRect = rect.insetBy(dx: lineWidth, dy: lineWidth)
+        // Too small for a border: the inner rectangle would have no valid place
+        guard !innerRect.isEmpty else { return Path() }
         
         var path = Path()
         

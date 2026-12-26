@@ -4,9 +4,11 @@
 //
 
 import AVKit
+import OSLog
 import SwiftUI
 import Testing
 import UIKit
+import os
 @testable import LATV
 
 extension QueueSuites {
@@ -30,10 +32,11 @@ struct EndlessAnimationTests {
         let window = UIWindow(windowScene: scene)
         let screen = window.frame
         window.frame = CGRect(x: 0, y: 0, width: first, height: first)
-        let host = UIHostingController(rootView: view.onAppear {
+        // Weak: otherwise the window keeps itself alive, and its animations go on during all later tests
+        let host = UIHostingController(rootView: view.onAppear { [weak window] in
             switch moment {
-            case .inAppear: window.frame = screen
-            case .afterAppear: DispatchQueue.main.async { window.frame = screen }
+            case .inAppear: window?.frame = screen
+            case .afterAppear: DispatchQueue.main.async { window?.frame = screen }
             case .afterBusyMoment: break
             }
         })
@@ -56,6 +59,12 @@ struct EndlessAnimationTests {
         return window
     }
 
+    /// A hidden window goes on with its animations, so its views have to go too.
+    private func close(_ window: UIWindow) {
+        window.isHidden = true
+        window.rootViewController = nil
+    }
+
     private static func holdMainThread() { Thread.sleep(forTimeInterval: 0.03) }
 
     private func players(in controller: UIViewController?) -> [AVPlayerViewController] {
@@ -72,7 +81,7 @@ struct EndlessAnimationTests {
 
         // Act
         let window = try await open(ContentView(homeQueue: queue), first: first, moment: moment)
-        defer { window.isHidden = true }
+        defer { close(window) }
         @MainActor func page() -> UIView? {
             players(in: window.rootViewController).first { $0.player != nil && $0.player === queue.current?.player }?.view
         }
@@ -94,7 +103,7 @@ struct EndlessAnimationTests {
     @Test(arguments: Moment.allCases, sizes)
     func loadingIcon_turnsInItsPlace(moment: Moment, first: CGFloat) async throws {
         let window = try await open(LoadingView(), first: first, moment: moment)
-        defer { window.isHidden = true }
+        defer { close(window) }
         let pictures = try await film(window)
         let bounds = Set(pictures.map(\.lit))
         #expect(Set(pictures.map(\.pixels)).count > 20, "turns")
@@ -109,13 +118,105 @@ struct EndlessAnimationTests {
     @Test(arguments: Moment.allCases, sizes)
     func edge_pulsesRoundTheWholeScreen(moment: Moment, first: CGFloat) async throws {
         let window = try await open(RetroEdgePreloadIndicator(state: .preloading), first: first, moment: moment)
-        defer { window.isHidden = true }
-        let pictures = try await film(window)
+        defer { close(window) }
+        let (pictures, drawn) = try await filmBorders(window)
         let brightness = pictures.map { picture in picture.pixels.reduce(0) { $0 + Int($1) } }
         #expect(Double(try #require(brightness.max())) > Double(try #require(brightness.min())) * 1.3, "pulses")
+        expectOnScreenEdge(pictures, in: window)
+        #expect(drawn == [window.bounds.size], "a border of an earlier size goes on")
+    }
+
+    /// The pictures, and the size of each border that was drawn meanwhile, seen or not.
+    private func filmBorders(_ window: UIWindow) async throws -> ([Picture], drawn: Set<CGSize>) {
+        let drawn = OSAllocatedUnfairLock(initialState: Set<CGSize>())
+        EdgeBorder.onDraw.withLock { $0 = { size in drawn.withLock { _ = $0.insert(size) } } }
+        defer { EdgeBorder.onDraw.withLock { $0 = nil } }
+        let pictures = try await film(window)
+        return (pictures, drawn.withLock { $0 })
+    }
+
+    private func expectOnScreenEdge(_ pictures: [Picture], in window: UIWindow) {
         for picture in pictures {
             #expect(picture.lit.minX <= 3 && picture.lit.minY <= 3)
             #expect(picture.lit.maxX >= window.bounds.width - 3 && picture.lit.maxY >= window.bounds.height - 3)
+        }
+    }
+
+    /// The window turns to the side while the border pulses, with and without the animation of a rotation.
+    @Test(arguments: [false, true])
+    func edge_followsANewSize(animated: Bool) async throws {
+        // Arrange
+        let window = try await open(RetroEdgePreloadIndicator(state: .preloading), first: 200, moment: .afterAppear)
+        defer { close(window) }
+        let turned = CGRect(x: 0, y: 0, width: window.frame.height, height: window.frame.width)
+
+        // Act
+        UIView.animate(withDuration: animated ? 0.3 : 0) {
+            window.frame = turned
+            window.layoutIfNeeded()
+        }
+        try await Task.sleep(for: .seconds(1))
+
+        // Assert
+        let (pictures, drawn) = try await filmBorders(window)
+        expectOnScreenEdge(pictures, in: window)
+        #expect(drawn == [turned.size], "a border of an earlier size goes on")
+    }
+
+    private final class EdgeModel: ObservableObject { @Published var state = PreloadingState.preloading }
+
+    private struct Edge: View {
+        @ObservedObject var model: EdgeModel
+        var body: some View { RetroEdgePreloadIndicator(state: model.state) }
+    }
+
+    /// The next video can be ready in the moment in which the border appears, or later.
+    @Test(arguments: [true, false])
+    func edge_isStillWhenTheNextVideoIsReady(atOnce: Bool) async throws {
+        // Arrange
+        let model = EdgeModel()
+        let view = Edge(model: model).onAppear { if atOnce { model.state = .preloaded } }
+        let window = try await open(view, first: 200, moment: .afterAppear)
+        defer { close(window) }
+
+        // Act
+        if !atOnce {
+            model.state = .preloaded
+            try await Task.sleep(for: .seconds(1.5))
+        }
+
+        // Assert
+        let (pictures, drawn) = try await filmBorders(window)
+        #expect(drawn.isEmpty, "something still moves behind the green border")
+        #expect(Set(pictures.map(\.pixels)).count == 1)
+        expectOnScreenEdge(pictures, in: window)
+    }
+
+    /// CoreGraphics reports each invalid number. The border drew itself without a size, for ever.
+    @Test(arguments: Moment.allCases)
+    func edge_withoutASizeDrawsNothing(moment: Moment) async throws {
+        let start = Date.now
+        let window = try await open(RetroEdgePreloadIndicator(state: .preloading), first: 0, moment: moment)
+        defer { close(window) }
+        let store = try OSLogStore(scope: .currentProcessIdentifier)
+        let messages = try store.getEntries(at: store.position(date: start)).filter {
+            $0.date >= start && $0.composedMessage.contains("invalid numeric value")
+        }
+        #expect(messages.isEmpty)
+    }
+
+    @Test(arguments: [0, 1, 4, 9, 9.5, 200] as [CGFloat])
+    func borderPath_hasOnlyValidNumbers(side: CGFloat) {
+        let path = DeviceScreenShape.borderPath(in: CGRect(x: 0, y: 0, width: side, height: side), cornerRadius: 62, lineWidth: 4.5)
+        #expect(path.isEmpty == (side <= 9))
+        path.forEach { element in
+            let points: [CGPoint] = switch element {
+            case .move(let end), .line(let end): [end]
+            case .quadCurve(let end, let control): [end, control]
+            case .curve(let end, let control1, let control2): [end, control1, control2]
+            case .closeSubpath: []
+            }
+            #expect(points.allSatisfy { $0.x.isFinite && $0.y.isFinite })
         }
     }
 

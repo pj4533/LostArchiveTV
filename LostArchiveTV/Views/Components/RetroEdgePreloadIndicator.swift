@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import os
 
 enum PreloadingState: Equatable {
     case preloading
@@ -33,17 +34,25 @@ struct RetroEdgePreloadIndicator: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack {
-                if state == .preloaded {
-                    // Static green border
-                    preloadedBorder(size: geometry.size)
-                } else {
-                    AnimatedBorderView(size: geometry.size)
-                }
-                
-                // Add the transition overlay when transitioning
-                if isTransitioning {
-                    TransitionOverlay()
-                        .frame(width: geometry.size.width, height: geometry.size.height)
+                // During a launch the screen can have no size yet
+                if geometry.size.width > 0 && geometry.size.height > 0 {
+                    // Every part goes at once. The default is to go when its animations are over, and when a part has to go
+                    // in the moment in which its endless animation begins, it would be drawn for ever.
+                    if state == .preloaded {
+                        // Static green border
+                        preloadedBorder
+                            .transition(.identity)
+                    } else {
+                        AnimatedBorderView(size: geometry.size)
+                            .transition(.identity)
+                    }
+                    
+                    // Add the transition overlay when transitioning
+                    if isTransitioning {
+                        TransitionOverlay()
+                            .frame(width: geometry.size.width, height: geometry.size.height)
+                            .transition(.identity)
+                    }
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
@@ -55,7 +64,7 @@ struct RetroEdgePreloadIndicator: View {
         .ignoresSafeArea()
     }
     
-    private func preloadedBorder(size: CGSize) -> some View {
+    private var preloadedBorder: some View {
         // Simple static green border - no dots or indicators
         EdgeBorder(width: 2.5)
             .stroke(Color.green.opacity(0.8), lineWidth: 2.5)
@@ -136,8 +145,10 @@ struct AnimatedBorderView: View {
     private static let hues = Array(stride(from: 0.0, to: 360, by: 30))
     
     var body: some View {
-        // A new border for a new size, so that the size never changes while the endless animation begins
+        // A new border for a new size, so that the size never changes while the endless animation begins. The old one goes
+        // at once, see above.
         PulsingBorder()
+            .transition(.identity)
             .id([size.width, size.height])
             .geometryGroup()
             .phaseAnimator(Self.hues) { border, hue in
@@ -211,7 +222,16 @@ struct EdgeBorder: Shape {
         set { }  // Read-only, just for animation
     }
     
+    #if DEBUG
+    /// Tests see here which borders are still drawn. One that was removed but goes on cannot be seen on screen.
+    /// SwiftUI also calls this from its own thread.
+    static let onDraw = OSAllocatedUnfairLock<(@Sendable (CGSize) -> Void)?>(initialState: nil)
+    #endif
+    
     func path(in rect: CGRect) -> Path {
+        #if DEBUG
+        Self.onDraw.withLock { $0 }?(rect.size)
+        #endif
         // Use our helper to create a path with the correct device corner radius
         return DeviceScreenShape.borderPath(in: rect, cornerRadius: cornerRadius, lineWidth: width)
     }
