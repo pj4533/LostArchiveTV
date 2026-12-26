@@ -22,7 +22,8 @@ import UIKit
 /// - `advance()` and `goBack()` succeed whenever there is a video on that side. One that is not ready becomes
 ///   current all the same, and starts by itself as soon as it can.
 /// - A slow video is never dropped. In an unordered feed a ready one goes ahead of it while it keeps loading.
-/// - Only a video proven unplayable is passed over, and only in an unordered feed. A list keeps its place.
+/// - Only a video proven unplayable, or one that the app has no way to play yet, is passed over, and only in an unordered feed.
+///   A list keeps its place. See `PlaybackQueue+Verdicts`.
 @MainActor
 final class PlaybackQueue: ObservableObject {
     typealias Resolver = @Sendable (FeedDescriptor) async throws -> ResolvedVideo
@@ -118,7 +119,16 @@ final class PlaybackQueue: ObservableObject {
         /// iOS suspends an app a few seconds after it left the screen.
         var suspendedAfter = 4.0
         /// Waits between rounds of attempts. The last one repeats.
-        var backoff = [1.0, 2, 4, 8, 15]
+        var backoff = [1.0, 2, 4, 8, 15, 30, 60]
+        /// The ways to play a file that are switched on.
+        var methods: Set<PlaybackMethod> = [.direct]
+        /// Who asks the servers when a video seems to be gone, and what that takes to be true.
+        var inspector = ItemInspector.shared
+        var proof = Proof.Rules()
+        /// In Home, a video that has had trouble for this many seconds makes room for others, when more than
+        /// `mostWaiting` do. The feed offers it again later.
+        var putsBackAfter = 30.0
+        var mostWaiting = 6
         /// How long after a memory warning the first limits end. The others last twice as long.
         var memoryQuiet = 60.0
         /// How long the queue holds fewer players after the device ran out of decoders.
@@ -221,8 +231,13 @@ final class PlaybackQueue: ObservableObject {
 
     /// Identifiers planned in an unordered feed, oldest first.
     var recent: [String] = []
-    var unplayable: Set<String> = []
-    /// Videos in a row that proved unplayable.
+    /// What Home passes over, by identifier, and why.
+    @Published var unplayable: [String: Verdict] = [:]
+    /// The same for single videos of an item, by identifier and file name. Also in a list, where the same one can come again.
+    var endedVideos: [String: [String: Verdict]] = [:]
+    /// By identifier, and by identifier and file name.
+    var evidence: [String: GoneEvidence] = [:]
+    /// Videos in a row that were passed over.
     var failureStreak = 0
     var planHold: Double?
     var isUpdateScheduled = false
@@ -405,6 +420,8 @@ final class PlaybackQueue: ObservableObject {
         slot.isVisited = true
         wantsPlayback = true
         if slot.state == .waiting { slot.retryAt = now }
+        // There may be room for it now
+        if slot.state == .setAside(.memory) { examineAgain(slot) }
         if slot.isReady, let remaining = slot.lastReading?.remaining, remaining < 0.5 {
             slot.player?.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
         }
@@ -555,16 +572,11 @@ final class PlaybackQueue: ObservableObject {
     }
 
     /// Tries everything that failed again now: the network returned, or the app came to the foreground.
-    func revalidate() {
+    /// - Parameter everything: also what cannot have changed since. Only for when the user asks for it.
+    func revalidate(everything: Bool = false) {
         failureStreak = 0
         planHold = nil
-        for slot in allSlots {
-            if slot.state == .waiting { slot.retryAt = now }
-            if slot.isUnavailable {
-                slot.state = .idle
-                clearFailures(slot)
-            }
-        }
+        reviewVerdicts(everything: everything)
         update()
     }
 

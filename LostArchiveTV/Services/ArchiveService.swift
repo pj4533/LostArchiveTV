@@ -12,7 +12,11 @@ actor ArchiveService {
     private let dbService: DatabaseService
     private var collections: [ArchiveCollection] = []
 
-    init() {
+    private let record: ControlRecord
+
+    /// - Parameter record: hears of every complete answer of the metadata service.
+    init(record: ControlRecord = .shared) {
+        self.record = record
         self.dbService = DatabaseService.shared
 
         // Try to initialize database and collections
@@ -56,7 +60,7 @@ actor ArchiveService {
         guard let url = ArchiveAddress.metadata(identifier: identifier) else { throw NetworkError.invalidURL }
         Logger.network.debug("Fetching metadata from: \(url)")
 
-        let start = CFAbsoluteTimeGetCurrent()
+        let start = CFAbsoluteTimeGetCurrent(), began = ProcessInfo.processInfo.systemUptime
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await Self.session.data(from: ArchiveAddress.loadable(url))
@@ -77,10 +81,20 @@ actor ArchiveService {
         guard let http = response as? HTTPURLResponse else { throw NetworkError.invalidResponse }
         Logger.network.debug("Metadata response: HTTP \(http.statusCode), \(data.count) bytes, \(seconds) s")
         guard http.statusCode == 200 else {
+            if [401, 403, 429].contains(http.statusCode) {
+                await ArchiveThrottle.shared.note(status: http.statusCode, host: url.host ?? "", item: identifier, began: began)
+            }
             throw NetworkError.serverError(statusCode: http.statusCode, message: "Metadata request failed")
         }
 
-        let metadata = try Self.decodeMetadata(data)
+        let metadata: ArchiveMetadata
+        do {
+            metadata = try Self.decodeMetadata(data)
+        } catch PlaybackFailure.itemIsDark {
+            record.noteMetadata(of: identifier)
+            throw PlaybackFailure.itemIsDark
+        }
+        if !metadata.files.isEmpty { record.noteMetadata(of: identifier) }
         if metadataCache.count >= Self.metadataCacheLimit,
            let oldest = metadataCache.min(by: { $0.value.date < $1.value.date })?.key {
             metadataCache[oldest] = nil
@@ -89,17 +103,35 @@ actor ArchiveService {
         return metadata
     }
 
-    /// Decodes a metadata answer. Archive.org answers HTTP 200 with `{}` for an unknown item, and without a
-    /// `files` list for one that was taken down. Any other answer without a file list comes from a server in trouble,
-    /// even with HTTP 200: an error message, a maintenance page, or an answer that was cut off.
+    /// Asks about any other item. Its answer says whether the service works, see `ControlRecord`.
+    func askAboutAnother(than identifier: String) async {
+        // A few of the stored items are gone too, and some of those get no proper answer either
+        for _ in 0..<3 {
+            guard let other = randomIdentifierFromAnyCollection()?.identifier, other != identifier else { continue }
+            let began = ProcessInfo.processInfo.systemUptime
+            _ = try? await fetchMetadata(for: other, refresh: true)
+            if Task.isCancelled || record.metadataTimes(besides: identifier).contains(where: { $0 >= began }) { return }
+        }
+    }
+
+    /// Decodes a metadata answer. Archive.org answers HTTP 200 with `is_dark` for an item that was taken down, and with `{}` for
+    /// an unknown one. A server in trouble does the latter too, so that alone says little. Any other answer without a file list
+    /// comes from a server in trouble, even with HTTP 200: an error message, a maintenance page, or an answer that was cut off.
     static func decodeMetadata(_ data: Data) throws -> ArchiveMetadata {
         struct Availability: Decodable {
             struct AnyFile: Decodable {}
             let files: [AnyFile]?
             let error: String?
+            let isDark: LenientFlag?
+
+            enum CodingKeys: String, CodingKey {
+                case files, error
+                case isDark = "is_dark"
+            }
         }
         if let answer = try? JSONDecoder().decode(Availability.self, from: data), answer.files == nil {
-            throw answer.error == nil ? PlaybackFailure.itemUnavailable : .badAnswer
+            if answer.isDark?.isSet == true { throw PlaybackFailure.itemIsDark }
+            throw answer.error == nil ? PlaybackFailure.itemMissing : .badAnswer
         }
         do {
             return try JSONDecoder().decode(ArchiveMetadata.self, from: data)
@@ -118,7 +150,8 @@ actor ArchiveService {
     /// - Parameters:
     ///   - recent: identifiers already in the feed, oldest first. They come back only when a small preset has
     ///     nothing else left, least recently seen first.
-    ///   - failed: identifiers that would not play. They are the very last resort.
+    ///   - failed: identifiers that would not play. They are never picked: asking for them again and again helps nobody.
+    /// - Returns: fewer than asked for, or none, when the preset has nothing else.
     func pickHomeIdentifiers(count: Int, recent: [String], failed: Set<String>) throws -> [ArchiveIdentifier] {
         if collections.isEmpty { try loadCollections() }
         var seen = recent
@@ -139,7 +172,8 @@ actor ArchiveService {
                 from: [], collections: collections, excluding: excluded
             ) ?? randomIdentifierFromAnyCollection()
             guard let pick else { return nil }
-            if !excluded.contains(pick.identifier) || avoided.isEmpty { return pick }
+            if !excluded.contains(pick.identifier) { return pick }
+            if avoided.isEmpty { return nil }
             // Everything in this preset was shown recently: allow the older half again.
             avoided = avoided.dropFirst((avoided.count + 1) / 2)
         }

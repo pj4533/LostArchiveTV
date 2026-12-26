@@ -5,7 +5,8 @@
 //  How one slot gets from a planned entry to a player that is ready, and what happens when that fails.
 //
 //  A failed or stalled video is tried again from the next source: a freshly looked up address, the permanent
-//  address, then other copies of the same video. When all have failed it waits a little and starts over.
+//  address, then other copies of the same video. When all have failed it waits a little and starts over, for as long as
+//  the slot exists. What ends that is in `PlaybackQueue+Verdicts`.
 //
 
 import AVFoundation
@@ -16,6 +17,7 @@ extension PlaybackQueue {
     // MARK: - Starting
 
     func startLoading(_ slot: QueueSlot, mayCreatePlayer: Bool = true) {
+        guard !isTriedElsewhere(slot) else { return }
         switch slot.state {
         case .idle where slot.video == nil:
             lookUp(slot)
@@ -61,7 +63,8 @@ extension PlaybackQueue {
         slot.attempts = 0
         slot.round = 0
         slot.failures = [:]
-        slot.failedLookups = 0
+        slot.unfit = [:]
+        slot.waits = 0
         slot.isSlow = false
         slot.shortages = 0
         slot.startsOver = false
@@ -78,29 +81,33 @@ extension PlaybackQueue {
         slot.descriptor.isRetry = slot.attempts > 0
         slot.descriptor.avoidedFiles = Set(allSlots.compactMap {
             $0 !== slot && $0.identifier == slot.identifier ? $0.descriptor.chosenFile : nil
-        })
+        } + (endedVideos[slot.identifier] ?? [:]).keys)
         if let ready = prepared?(slot.descriptor) { return lookupSucceeded(slot, ready) }
-        slot.resolveTask = Task { [weak self, weak slot, resolve, descriptor = slot.descriptor, number = slot.loadNumber] in
+        slot.resolveTask = Task { [weak self, weak slot, resolve, inspector = configuration.inspector, descriptor = slot.descriptor, number = slot.loadNumber] in
             let result: Result<ResolvedVideo, Error>
             do { result = .success(try await resolve(descriptor)) } catch { result = .failure(error) }
+            var isBlocked = false
+            if case .failure(PlaybackFailure.itemMissing) = result { isBlocked = await inspector.isBlocked }
             guard let self, let slot, slot.loadNumber == number else { return }
             slot.resolveTask = nil
             switch result {
             case .success(let resolved): self.lookupSucceeded(slot, resolved)
-            case .failure(let error): self.lookupFailed(slot, PlaybackFailure(error))
+            case .failure(let error): self.lookupFailed(slot, PlaybackFailure(error), isBlocked: isBlocked)
             }
             self.update()
         }
     }
 
     private func lookupSucceeded(_ slot: QueueSlot, _ resolved: ResolvedVideo) {
-        slot.failedLookups = 0
         slot.sources = resolved.sources
         slot.state = .idle
+        if resolved.isListed { itemIsListed(slot) }
         if slot.video == nil {
             slot.video = resolved.video
             slot.source = resolved.sources.first
             slot.descriptor.chosenFile = resolved.video.mp4File.name
+            // The same video somewhere else in the feed, or earlier
+            if let verdict = endedVideos[slot.identifier]?[resolved.video.mp4File.name] { return end(slot, verdict) }
             if !resolved.stillFrames.isEmpty { slot.stillFrames = resolved.stillFrames }
             if let primed = resolved.primed {
                 slot.holdsData = true
@@ -114,32 +121,22 @@ extension PlaybackQueue {
         }
     }
 
-    private func lookupFailed(_ slot: QueueSlot, _ failure: PlaybackFailure) {
+    private func lookupFailed(_ slot: QueueSlot, _ failure: PlaybackFailure, isBlocked: Bool = false) {
         slot.releasePlayer()
         slot.attempts += 1
         if network.isSatisfied { slot.isSlow = true }
         logRetry(slot, failure, step: "lookup")
-        guard network.isSatisfied else { return wait(slot) }
-
-        switch failure {
-        case _ where failure.recovery == .skip:
-            slot.failedLookups += 1
-            // Ask twice, because a server in trouble can also answer that an item does not exist
-            if slot.failedLookups >= 2 { return giveUp(slot, failure) }
-        case .unknown:
-            slot.failedLookups += 1
-            if slot.failedLookups >= 4 { return giveUp(slot, failure) }
-        default:
-            // The server that answers lookups is in trouble, but the known sources may still work
-            if slot.sources.contains(where: { slot.failures[$0.playURL] == nil }) { return useNextSource(slot) }
-        }
-        wait(slot)
+        guard network.isSatisfied else { return wait(slot, failure) }
+        if failure.subject == .item, let verdict = weigh(failure, about: slot, isBlocked: isBlocked) { return end(slot, verdict) }
+        // The service that answers lookups may be in trouble, but the known sources may still work
+        if nextSource(of: slot) != nil { return useNextSource(slot) }
+        wait(slot, failure, notBefore: earliestProof(slot, failure))
     }
 
     // MARK: - Sources
 
     private func nextSource(of slot: QueueSlot) -> PlaybackSource? {
-        slot.sources.first { slot.failures[$0.playURL] == nil }
+        slot.sources.first { slot.failures[$0.playURL] == nil && slot.unfit[$0.file.name] == nil }
     }
 
     private func useNextSource(_ slot: QueueSlot) {
@@ -150,48 +147,45 @@ extension PlaybackQueue {
         slot.state = .idle
     }
 
+    /// The source works, and the player still cannot use what it sends.
+    private func wayFailed(_ slot: QueueSlot, _ failure: PlaybackFailure) {
+        guard let source = slot.source else { return }
+        slot.failures[source.playURL] = failure
+        let name = source.file.name
+        // With an open file it is the file, wherever it comes from. Otherwise the copy on this server may be damaged, so the
+        // others that hold it are asked too. The permanent address leads to one of them.
+        let others = slot.sources.filter { $0.file.name == name && $0.isDirect && slot.failures[$0.playURL]?.subject != .method }
+        if failure == .noPicture || others.isEmpty {
+            slot.unfit[name] = failure
+            Logger.videoPlayback.warning("\(slot.identifier)/\(name) does not play: \(failure.logName)")
+        }
+    }
+
     /// Every source has failed once.
     private func endRound(_ slot: QueueSlot) {
-        let failures = Array(slot.failures.values)
-        let isCertain = failures.allSatisfy(\.isCertain)
-        let isBroken = failures.allSatisfy { failure in
-            if case .unknown = failure { return true } else { return failure.recovery == .skip }
-        }
-        // A missing file is certain, because the lookup was fresh. So is a picture that iOS cannot show. Other faults
-        // could still be the server's, so they count only when a whole second round confirms them.
-        if isCertain || (isBroken && slot.round >= 1) {
-            return giveUp(slot, failures.first { $0.recovery == .skip } ?? failures.first ?? .unknown("none"))
-        }
+        let names = Set(slot.sources.map(\.file.name))
+        if !names.isEmpty, names.allSatisfy({ slot.unfit[$0] != nil }) { return everyWayFailed(slot) }
+        let failures = Array(slot.failures.values.filter { $0.subject != .method })
         slot.round += 1
         // Unless the servers are in trouble, something is wrong at this place. The beginning is the part of a file that is
         // most likely to be there.
-        if !slot.hadPicture, failures.contains(where: { !$0.isServerTrouble }) { slot.startsOver = true }
-        slot.failures = [:]
-        wait(slot)
+        if !slot.hadPicture, failures.contains(where: { !$0.isServerTrouble && $0.subject != .absence }) { slot.startsOver = true }
+        // What failed with everything it needed would fail again
+        slot.failures = slot.failures.filter { $0.value.subject == .method }
+        if !failures.isEmpty, failures.allSatisfy({ $0.subject == .absence }) { return askServers(about: slot) }
+        wait(slot, failures.first ?? .unknown("none"))
     }
 
-    private func wait(_ slot: QueueSlot) {
-        let step = max(slot.round, slot.failedLookups, slot.attempts - slot.sources.count, 1) - 1
-        let delay = configuration.backoff.isEmpty ? 1 : configuration.backoff[min(step, configuration.backoff.count - 1)]
+    /// Another round follows, for as long as the slot exists.
+    /// - Parameter time: not before this, because asking sooner cannot show anything.
+    func wait(_ slot: QueueSlot, _ failure: PlaybackFailure, notBefore time: Double = 0) {
+        slot.waits += 1
+        let backoff = configuration.backoff
+        let delay = backoff.isEmpty ? 1 : backoff[min(slot.waits, backoff.count) - 1]
         slot.state = .waiting
-        // The user is looking at the current one, so never make them wait long for the next attempt
-        slot.retryAt = now + (slot === current ? min(delay, 4) : delay)
-    }
-
-    /// The video is proven unplayable. This is the only way for a video to be passed over.
-    private func giveUp(_ slot: QueueSlot, _ failure: PlaybackFailure) {
-        slot.releasePlayer()
-        slot.isSlow = false
-        slot.state = .unavailable(failure)
-        SwipeMetrics.event("slot_failed", ["feed": configuration.feedName, "id": slot.identifier,
-                                           "reason": failure.logName, "attempts": "\(slot.attempts)"])
-        guard source.isUnordered else { return }
-        unplayable.insert(slot.identifier)
-        failureStreak += 1
-        if failureStreak >= Self.streakLimit {
-            let step = min(failureStreak - Self.streakLimit, configuration.backoff.count - 1)
-            planHold = now + (step >= 0 ? configuration.backoff[step] : 1)
-        }
+        // The user is looking at the current one, so never make them wait long for the next attempt. But only where the
+        // next one can end differently.
+        slot.retryAt = max(time, now + (slot === current && failure.subject == .trouble ? min(delay, 4) : delay))
     }
 
     private func logRetry(_ slot: QueueSlot, _ failure: PlaybackFailure, step: String) {
@@ -411,32 +405,35 @@ extension PlaybackQueue {
         // As bad as one that never answers, although it may have failed quickly
         if network.isSatisfied, failure == .timedOut || failure.isServerTrouble { noteTime(of: slot, atLeast: configuration.stallDeadline) }
         // The other server is on its way already
-        if network.isSatisfied, failure == .timedOut || failure.isServerTrouble || failure == .fileMissing, let rival = slot.rival, let source = slot.source {
+        if network.isSatisfied, failure == .timedOut || failure.isServerTrouble || failure.subject == .absence, let rival = slot.rival, let source = slot.source {
             slot.attempts += 1
             logRetry(slot, failure, step: "rival")
             slot.failures[source.playURL] = failure
             return use(rival, for: slot)
         }
         rememberPosition(slot)
+        let place = slot.isOpened ? slot.lastReading?.time ?? slot.startTime : 0
         // Loaded with few other players around
         let hadRoom = shortageBegan.map { slot.loadStarted > $0 } ?? false
+        let isShort = failure == .noResources || (failure == .decodeFailed && !hadRoom)
+        if !isShort, failure == .decodeFailed || failure == .undecodable, place > 0, !slot.startsOver {
+            return tryBeginning(slot, failure)
+        }
         slot.releasePlayer()
         slot.isPrimed = false
         slot.attempts += 1
-        if failure == .noResources || (failure == .decodeFailed && !hadRoom) { return waitForResources(slot, failure) }
+        if isShort { return waitForResources(slot, failure) }
         if network.isSatisfied { slot.isSlow = true }
         logRetry(slot, failure, step: "play")
         if !network.isSatisfied {
-            wait(slot)
+            wait(slot, failure)
+        } else if failure.subject == .method {
+            wayFailed(slot, failure)
+            useNextSource(slot)
         } else {
-            let isFirstInRound = slot.failures.isEmpty
+            let isFirstInRound = slot.failures.values.allSatisfy { $0.subject == .method }
             if let source = slot.source { slot.failures[source.playURL] = failure }
-            if failure == .noPicture {
-                Logger.videoPlayback.warning("No picture in \(slot.identifier)/\(slot.source?.file.name ?? "")")
-                // It is the file, wherever it comes from. Only another copy can be better.
-                for other in slot.sources where other.file.name == slot.source?.file.name { slot.failures[other.playURL] = failure }
-                useNextSource(slot)
-            } else if failure == .timedOut, nextSource(of: slot)?.isDirect == true {
+            if failure == .timedOut, nextSource(of: slot)?.isDirect == true {
                 // The server hangs, and another one holds the same item. Going there at once saves seconds.
                 useNextSource(slot)
             } else if isFirstInRound {
@@ -451,20 +448,25 @@ extension PlaybackQueue {
         scheduleUpdate()
     }
 
+    /// Nothing can be decoded at one place, which says little about the rest of the file. Goes on with what has loaded.
+    private func tryBeginning(_ slot: QueueSlot, _ failure: PlaybackFailure) {
+        slot.releasePlayer()
+        slot.attempts += 1
+        logRetry(slot, failure, step: "beginning")
+        slot.isPrimed = false
+        slot.resumeTime = nil
+        slot.startsOver = true
+        slot.state = .idle
+        publish()
+        scheduleUpdate()
+    }
+
     /// The file is loaded, but no picture comes. An upload that broke off promises more than it holds, so the beginning
     /// may still play. When that has no picture either, it is the file. Unless the device has shown no picture at all
     /// since this one began to load: then it may be the device, and the video gets another try with few players around.
     private func pictureIsMissing(_ slot: QueueSlot) {
         if (slot.lastReading?.time ?? slot.startTime) > 0 {
-            slot.releasePlayer()
-            slot.attempts += 1
-            logRetry(slot, .noPictureHere, step: "beginning")
-            slot.isPrimed = false
-            slot.resumeTime = nil
-            slot.startsOver = true
-            slot.state = .idle
-            publish()
-            scheduleUpdate()
+            tryBeginning(slot, .noPictureHere)
         } else {
             let couldDecode = lastPicture > slot.loadStarted || shortageBegan.map { slot.loadStarted > $0 } ?? false
             playbackFailed(slot, couldDecode ? .noPicture : .decodeFailed)

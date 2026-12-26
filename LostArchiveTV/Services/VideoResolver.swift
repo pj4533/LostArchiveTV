@@ -29,6 +29,8 @@ struct ResolvedVideo {
     var stillFrames: [URL] = []
     /// The video's asset holds its first seconds already.
     var primed: PrimedStart?
+    /// The sources come from the item's list of files, and not only from an address that was stored long ago.
+    var isListed = true
 }
 
 extension ResolvedVideo {
@@ -43,7 +45,7 @@ extension ResolvedVideo {
         metadata.alternates = own.alternates
         let described = video.replacing(asset: video.asset, startPosition: video.startPosition, metadata: metadata)
         described.prepareText()
-        return ResolvedVideo(video: described, sources: sources, stillFrames: stillFrames, primed: primed)
+        return ResolvedVideo(video: described, sources: sources, stillFrames: stillFrames, primed: primed, isListed: isListed)
     }
 }
 
@@ -63,7 +65,7 @@ struct VideoResolver: Sendable {
         let identifier = descriptor.identifier
         let metadata = try await archiveService.fetchMetadata(for: identifier.identifier, refresh: descriptor.isRetry)
         let files = await archiveService.findPlayableFiles(in: metadata)
-        guard let file = await choose(from: files, for: descriptor) else { throw PlaybackFailure.noPlayableFile }
+        guard let file = await choose(from: files, for: descriptor) else { throw PlayableFileSelector.reasonForNothing(in: metadata.files) }
         let start = StartPositionPolicy.startPosition(duration: file.duration, startsAtBeginning: startsAtBeginning(),
                                                       share: startShare(identifier.identifier))
         return try Self.resolved(identifier: identifier, metadata: metadata, file: file, totalFiles: files.count,
@@ -77,7 +79,8 @@ struct VideoResolver: Sendable {
     }
 
     /// Prepares a stored favorite: the same video and start position, with a current address and file count.
-    /// If the metadata cannot be read, the stored address is used as it is.
+    /// If the metadata cannot be read, the stored address is used as it is. When that has failed too, an answer without a list
+    /// of files is passed on, because only then can the item be found to be gone.
     func resolve(favorite: CachedVideo, isRetry: Bool = false) async throws -> ResolvedVideo {
         let identifier = favorite.identifier
         let start = startsAtBeginning() ? 0 : favorite.startPosition
@@ -85,18 +88,25 @@ struct VideoResolver: Sendable {
         let metadata: ArchiveMetadata
         do {
             metadata = try await archiveService.fetchMetadata(for: identifier, refresh: isRetry)
-        } catch PlaybackFailure.itemUnavailable {
-            throw PlaybackFailure.itemUnavailable
+        } catch PlaybackFailure.itemIsDark {
+            throw PlaybackFailure.itemIsDark
+        } catch PlaybackFailure.itemMissing where isRetry {
+            throw PlaybackFailure.itemMissing
         } catch {
             try Task.checkCancellation()
             Logger.metadata.warning("No metadata for favorite \(identifier), using its stored address")
             return Self.stored(favorite, name: name, start: start, totalFiles: favorite.totalFiles)
         }
 
+        if metadata.files.isEmpty, isRetry { throw PlaybackFailure.itemMissing }
         let count = PlayableFileSelector.selectFiles(from: metadata.files).count
         guard let file = Self.file(ofFavorite: name, in: metadata.files) else {
-            return Self.stored(favorite, name: name, start: start, totalFiles: max(count, 1))
+            var stored = Self.stored(favorite, name: name, start: start, totalFiles: max(count, 1))
+            // The list is complete, and says that the file is gone
+            stored.isListed = !metadata.files.isEmpty
+            return stored
         }
+        if file.isPrivate { throw PlaybackFailure.everyVideoPrivate }
         let current = try Self.resolved(
             identifier: ArchiveIdentifier(identifier: identifier, collection: favorite.collection),
             metadata: metadata, file: file, totalFiles: max(count, 1), startPosition: start,
@@ -111,8 +121,9 @@ struct VideoResolver: Sendable {
     /// no doubt. With several, any choice could be the wrong video.
     static func file(ofFavorite name: String?, in files: [ArchiveFile]) -> ArchiveFile? {
         if let name {
-            if let same = files.first(where: { $0.name == name }) { return same }
-            if let copy = PlayableFileSelector.copies(ofMissing: name, in: files).first { return copy }
+            let same = files.first { $0.name == name }
+            if let same, !same.isPrivate { return same }
+            if let copy = PlayableFileSelector.copies(ofMissing: name, in: files).first ?? same { return copy }
         }
         let videos = PlayableFileSelector.selectFiles(from: files)
         return videos.count == 1 ? videos.first : nil
@@ -124,7 +135,7 @@ struct VideoResolver: Sendable {
         return ResolvedVideo(
             video: favorite.replacing(asset: ArchiveAddress.asset(url: url), startPosition: start, totalFiles: totalFiles),
             sources: [PlaybackSource(file: favorite.mp4File, playURL: url, downloadURL: url)],
-            stillFrames: [ArchiveAddress.itemPicture(identifier: favorite.identifier)].compactMap { $0 })
+            stillFrames: [ArchiveAddress.itemPicture(identifier: favorite.identifier)].compactMap { $0 }, isListed: false)
     }
 
     /// - Parameter file: the copy to play first. The other copies of the same video follow, best first. Each comes from

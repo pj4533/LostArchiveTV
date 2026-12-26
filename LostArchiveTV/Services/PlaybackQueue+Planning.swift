@@ -11,7 +11,7 @@ extension PlaybackQueue {
     static let streakLimit = 5
     private static let recentLimit = 1000
 
-    var context: FeedContext { FeedContext(recent: recent, failed: unplayable) }
+    var context: FeedContext { FeedContext(recent: recent, failed: Set(unplayable.keys)) }
 
     /// Runs `update` once, after the current work on the main thread. Keeps a swipe itself free of loading work.
     func scheduleUpdate() {
@@ -52,6 +52,7 @@ extension PlaybackQueue {
         for slot in behind + ahead where slot.isUnavailable { discard(slot) }
         behind.removeAll(where: \.isUnavailable)
         ahead.removeAll(where: \.isUnavailable)
+        putBackOldest()
         sortReadyFirst()
         // Only a ready video may take over by itself. The ones still loading stay next in line.
         if let current, current.isUnavailable, let index = ahead.firstIndex(where: \.isReady) {
