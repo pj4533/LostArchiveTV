@@ -110,6 +110,8 @@ struct MethodRouterTests {
         .init(id: "D4", clip: "no-index.mp4", methods: []),
     ]
 
+    private static let everyCause = Set(MethodRouter.IndexedCause.allCases)
+
     private static let everySet: [Set<PlaybackMethod>] = (0..<1 << PlaybackMethod.allCases.count).map { bits in
         Set(PlaybackMethod.allCases.enumerated().filter { bits >> $0.offset & 1 == 1 }.map(\.element))
     }
@@ -119,7 +121,7 @@ struct MethodRouterTests {
     @Test(arguments: table) func everyKind_getsItsMethods(row: Row) async throws {
         let file = row.file, kind = try await row.kind()
         for enabled in Self.everySet {
-            let routing = MethodRouter.routes(for: [file], kinds: [file.name: kind], settings: Settings(methods: enabled, offersDiscImages: true)) { _ in row.decodes }
+            let routing = MethodRouter.routes(for: [file], kinds: [file.name: kind], settings: Settings(methods: enabled, offersDiscImages: true, indexed: Self.everyCause)) { _ in row.decodes }
             let expected = row.methods.filter(enabled.contains)
             if expected.isEmpty {
                 #expect(routing == .setAside(.method(Set(row.methods))), "\(enabled)")
@@ -160,9 +162,55 @@ struct MethodRouterTests {
         for start in ["mp4a.40.2", "ac-3", "ec-3"] { #expect(CarriedFormats.sounds.contains(start)) }
     }
 
+    // MARK: - Causes
+
+    /// A film with one reason to be indexed, and its methods without and with that cause.
+    struct Cause: Sendable, CustomTestStringConvertible {
+        let cause: MethodRouter.IndexedCause
+        let row: Row
+        /// What it gets while the cause is off.
+        let without: [PlaybackMethod]
+        var testDescription: String { "\(cause)" }
+    }
+
+    static let causes: [Cause] = [
+        .init(cause: .soundApart, row: .init(id: "A4", format: "64Kb MPEG4", methods: [.indexed, .packagedCopy, .direct, .packagedConvert]),
+              without: ordinary),
+        .init(cause: .relabelled, row: .init(id: "B5", clip: "hevc-hev1.mp4", methods: [.indexed] + copied), without: copied),
+        .init(cause: .silentSound, row: .init(id: "B8", clip: "mp3-in-mp4.mp4", methods: [.indexed] + copied + [.direct]), without: ordinary),
+        .init(cause: .heavy, row: .init(id: "A6", clip: "ordinary.mp4", bitsPerSecond: 14_000_000, methods: [.indexed, .direct] + copied),
+              without: ordinary),
+        .init(cause: .largeIndex, row: .init(id: "A2", clip: "ordinary.mp4", change: large, methods: [.indexed, .direct] + copied),
+              without: ordinary),
+        // No ProRes clip can be carried yet, so this is what the metadata of one would say
+        .init(cause: .proRes, row: .init(id: "ProRes", change: { $0.picture = .init("apch") }, methods: [.indexed, .direct, .packagedConvert]),
+              without: [.direct, .indexed, .packagedConvert]),
+    ]
+
+    @Test(arguments: causes) func cause_putsIndexedFirst_onlyWhenSwitchedOn(_ test: Cause) async throws {
+        var kind = try await test.row.kind()
+        if test.row.clip == nil { test.row.change(&kind) }
+        func ways(_ causes: Set<MethodRouter.IndexedCause>) -> [PlaybackMethod] {
+            MethodRouter.ways(of: kind, test.row.file, Settings(indexed: causes), decodes: true)
+        }
+        #expect(ways([test.cause]) == test.row.methods)
+        #expect(ways([]) == test.without)
+        #expect(ways(Self.everyCause.subtracting([test.cause])) == test.without, "another cause moves it")
+    }
+
+    /// Fragments are then only what starts beside a slow direct load, or after it has failed.
+    @Test func withNoCause_noFilmThatPlaysDirectly_isIndexedFirst() async throws {
+        for row in Self.table where row.methods.contains(.direct) && row.methods.contains(.indexed) {
+            let kind = try await row.kind()
+            let routing = MethodRouter.routes(for: [row.file], kinds: ["film.mp4": kind], settings: Settings(methods: [.direct, .indexed])) { _ in row.decodes }
+            guard case .play(let routes) = routing else { Issue.record("\(row.id)"); continue }
+            #expect(routes.map(\.method) == [.direct, .indexed], "\(row.id)")
+        }
+    }
+
     // MARK: - Several copies
 
-    private static let all = Settings(methods: Set(PlaybackMethod.allCases), offersDiscImages: true)
+    private static let all = Settings(methods: Set(PlaybackMethod.allCases), offersDiscImages: true, indexed: everyCause)
 
     private static func file(_ name: String, format: String? = "MPEG4") -> ArchiveFile { ArchiveFile(name: name, format: format, size: "1000000", length: "60") }
 
@@ -225,6 +273,9 @@ struct MethodRouterTests {
         }
         let relabelled = try await MediaProbeTests.examine(try MediaProbeTests.clip("hevc-hev1.mp4"))
         #expect(!MethodRouter.ways(of: relabelled, Self.file("a.mp4"), settings, decodes: true).contains(.direct))
+        // Sound that direct would leave out is worth more than the picture on the television
+        let silent = try await MediaProbeTests.examine(try MediaProbeTests.clip("mp3-in-mp4.mp4"))
+        #expect(MethodRouter.ways(of: silent, Self.file("a.mp4"), settings, decodes: true).first == .indexed)
     }
 
     @Test func otherKinds_areOfferedWithTheirMethod() {

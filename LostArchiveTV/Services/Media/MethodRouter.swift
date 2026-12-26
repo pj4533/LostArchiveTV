@@ -10,6 +10,12 @@ import Foundation
 /// `ways(of:...)` holds the table. Its order is the one in which a method is replaced by the next after it has failed with all data in
 /// hand. When a second method should start beside a slow first one is for the queue to decide.
 enum MethodRouter {
+    /// A kind of film for which fragments made from the index are better than the file itself. Each is switched on alone, in
+    /// `PlaybackSwitches`. Without its cause `.indexed` is never the first way, only what comes after the direct one.
+    enum IndexedCause: String, CaseIterable, Sendable {
+        case soundApart, relabelled, silentSound, heavy, largeIndex, proRes
+    }
+
     struct Settings: Equatable, Sendable {
         var methods: Set<PlaybackMethod> = [.direct]
         /// Discs have a switch of their own, because reading them is the newest part of the packager.
@@ -20,6 +26,7 @@ enum MethodRouter {
         var heavyFrom = 4_000_000.0
         /// The picture goes to an Apple TV, which cannot reach the server inside this app.
         var hasExternalRoute = false
+        var indexed: Set<IndexedCause> = []
     }
 
     enum Routing: Equatable, Sendable {
@@ -97,26 +104,30 @@ enum MethodRouter {
     private static func boxed(_ kind: MediaKind, _ file: ArchiveFile, _ settings: Settings, decodes: Bool?,
                               packaged: [PlaybackMethod]) -> [PlaybackMethod] {
         let indexed: [PlaybackMethod] = canBeIndexed(kind, file) ? [.indexed] : []
+        let causes = settings.indexed
         if let picture = kind.picture {
             if decodes == false { return [.packagedConvert] }
-            if picture.isRelabelled { return indexed + packaged }
+            // AVPlayer shows black, so without its cause there is no other way through the index
+            if picture.isRelabelled { return (causes.contains(.relabelled) ? indexed : []) + packaged }
             // Without a test nobody expects AVPlayer to show it
             if picture.format == "av01" { return decodes == true ? [.packagedCopy, .direct, .packagedConvert] : packaged }
             if !playsDirectly(picture) { return packaged }
-            if picture.isProRes { return indexed + [.direct] + packaged }
+            if picture.isProRes { return causes.contains(.proRes) ? indexed + [.direct] + packaged : [.direct] + indexed + packaged }
         }
-        if losesSound(kind) { return indexed + packaged + [.direct] }
+        // Where the index cannot help, the order of the other methods is not a matter of these causes
+        if losesSound(kind), indexed.isEmpty || causes.contains(.silentSound) { return indexed + packaged + [.direct] }
 
         let bitrate = file.averageBitrate ?? 0
         let indexBytes = kind.index.map { Int64($0.count) } ?? Int64((file.duration ?? 0) * indexRate)
         let isSoundApart = PlayableFileSelector.soundApartFormats.contains(file.format ?? "") || kind.soundGap ?? 0 >= farApart
         let isLarge = indexBytes >= settings.indexedFromIndexBytes
         if settings.hasExternalRoute { return [.direct] + indexed + packaged }
-        if isSoundApart { return indexed + packaged.prefix(1) + [.direct] + packaged.dropFirst() }
+        if isSoundApart, indexed.isEmpty || causes.contains(.soundApart) { return indexed + packaged.prefix(1) + [.direct] + packaged.dropFirst() }
         if isLarge, indexed.isEmpty, kind.container == .quickTime, kind.picture.map(isCopied) ?? false {
             return [.packagedCopy, .direct, .packagedConvert]
         }
-        return isLarge || bitrate >= settings.heavyFrom ? indexed + [.direct] + packaged : [.direct] + indexed + packaged
+        let isIndexedFirst = isLarge && causes.contains(.largeIndex) || bitrate >= settings.heavyFrom && causes.contains(.heavy)
+        return isIndexedFirst ? indexed + [.direct] + packaged : [.direct] + indexed + packaged
     }
 
     /// `IndexedSession` looks again and refuses what it cannot carry. This saves the attempt.
