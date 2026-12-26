@@ -65,6 +65,9 @@ actor IndexedSession: StoredFilm {
         loadAhead()
     }
 
+    /// Bytes of the fragments in memory.
+    func madeBytes() -> Int { made.values.reduce(0) { $0 + $1.count } }
+
     /// The fragments are made again when somebody asks, mostly from bytes on disk.
     func dropMemory() { made = [:] }
 
@@ -239,7 +242,7 @@ actor IndexedSession: StoredFilm {
     }
 
     private func forgetFarPieces() {
-        var bytes = made.values.reduce(0) { $0 + $1.count }
+        var bytes = madeBytes()
         guard bytes > Self.mostMadeBytes else { return }
         // The player has what lies behind it, and needs what is ahead soon
         let now = lastAsked ?? 0

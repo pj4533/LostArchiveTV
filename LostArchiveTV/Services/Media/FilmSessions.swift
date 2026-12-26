@@ -1,0 +1,240 @@
+//
+//  FilmSessions.swift
+//  LostArchiveTV
+//
+
+import Foundation
+import OSLog
+
+/// All films that are played from the byte store. There is one session for each file and method, however many places show it, and
+/// so one port in `MediaServer` and one set of made pieces.
+///
+/// It must hear from the app: `suspend()` when the user leaves, `resume()` on return, `memoryIsTight()` after a warning and
+/// `setBudget(_:)` when the memory for videos changes. It listens to the network by itself.
+@MainActor
+final class FilmSessions {
+    static let shared = FilmSessions()
+
+    /// Of the memory for all videos. The store never takes more than its own limit, either.
+    private static let storeShare: Int64 = 4
+    /// An item that was cut off from the server for 30 seconds is dead, and one that had started does not say so.
+    private static let longestAbsence = 25.0
+
+    /// The size and the version count: after a fresh lookup, a file that was replaced is not the one of the running session.
+    private struct Key: Hashable {
+        let film: String
+        let method: PlaybackMethod
+        let size: Int64?
+        let version: String?
+    }
+
+    private struct Entry { weak var session: FilmSession? }
+
+    private let store: RangeStore
+    private let server: MediaServer
+    private let conditions: @Sendable () -> AsyncStream<NetworkConditions>
+    private var entries: [Key: Entry] = [:]
+    private var care: Task<Void, Never>?
+    private var network: Task<Void, Never>?
+
+    private var isSuspended = false
+    private var leftAt: Double?
+    /// Leaving and coming back, one after the other.
+    private var change: Task<Void, Never>?
+    private let returning = Waiters()
+    private var holds: Set<UUID> = []
+
+    /// Bytes of films that the store has in memory. At most a second old.
+    private(set) var storeBytes: Int64 = 0
+
+    init(store: RangeStore = .shared, server: MediaServer = .shared,
+         conditions: @escaping @Sendable () -> AsyncStream<NetworkConditions> = { ConnectivityMonitor.conditions() }) {
+        self.store = store
+        self.server = server
+        self.conditions = conditions
+    }
+
+    deinit {
+        care?.cancel()
+        network?.cancel()
+    }
+
+    // MARK: - Sessions
+
+    /// The one session of this file with this method. The caller must `retain()` it to keep it.
+    ///
+    /// - Parameters:
+    ///   - start: where playing is to begin. Only the first one for a file counts.
+    ///   - statedSeconds: the length by the metadata, for films that do not know their own.
+    /// - Returns: nil when this build has no such method.
+    func session(for source: FilmSource, identifier: String, start: Double = 0, statedSeconds: Double? = nil) -> FilmSession? {
+        let file = source.stored(identifier: identifier)
+        let key = Key(film: file.key, method: source.method, size: file.size, version: file.version)
+        if let session = entries[key]?.session, !session.isEnded { return session }
+        guard let film = film(file, source.method, start: start, statedSeconds: statedSeconds) else { return nil }
+        let session = FilmSession(source: source, file: file, film: film, server: server) { [weak self] in self?.ended($0, key) }
+        entries[key] = Entry(session: session)
+        session.use(.stock)
+        look()
+        return session
+    }
+
+    private func film(_ file: StoreFile, _ method: PlaybackMethod, start: Double, statedSeconds: Double?) -> (any PlayableFilm)? {
+        switch method {
+        case .indexed: return IndexedSession(file, store: store)
+        case .packagedCopy:
+            #if canImport(Packager)
+            return PackagedFilm(file, start: start, statedSeconds: statedSeconds, store: store)
+            #else
+            return nil
+            #endif
+        case .direct, .transport, .packagedConvert: return nil
+        }
+    }
+
+    private var sessions: [FilmSession] { entries.values.compactMap(\.session).filter { !$0.isEnded } }
+
+    /// Sessions that are in use.
+    var count: Int { sessions.count }
+    /// Those with a port of their own in `MediaServer`.
+    var ports: Int { sessions.filter { $0.serverID != nil }.count }
+    /// Bytes of made pieces of all sessions.
+    var heldBytes: Int64 { sessions.reduce(0) { $0 + $1.heldBytes } }
+
+    private func ended(_ session: FilmSession, _ key: Key) {
+        if entries[key]?.session === session { entries[key] = nil }
+        let film = session.film, file = session.file
+        Task {
+            await film.finish()
+            // The store keeps a film as long as somebody reads it, and the last readers need a moment to stop
+            for pause in [0, 100, 500, 2000] {
+                try? await Task.sleep(for: .milliseconds(pause))
+                // The same file can be in use again, also with another method
+                guard !sessions.contains(where: { $0.file.key == file.key }) else { return }
+                await store.close(file)
+                if await store.counts(of: file).held == 0 { return }
+            }
+        }
+    }
+
+    // MARK: - Care
+
+    /// Starts with the first session: most launches never need any of this.
+    private func look() {
+        if network == nil {
+            network = Task { [conditions, store] in
+                for await conditions in conditions() { await store.networkChanged(conditions) }
+            }
+        }
+        guard care == nil else { return }
+        care = Task { [weak self] in
+            while await self?.measure() == true { try? await Task.sleep(for: .seconds(1)) }
+        }
+    }
+
+    /// - Returns: false when there is nothing to look after any more.
+    private func measure() async -> Bool {
+        entries = entries.filter { $0.value.session != nil }
+        for session in sessions { await session.measure() }
+        storeBytes = Int64(await store.memoryBytes)
+        guard entries.isEmpty, storeBytes == 0, !Task.isCancelled else { return !Task.isCancelled }
+        care = nil
+        return false
+    }
+
+    // MARK: - Memory
+
+    /// - Parameter bytes: what all videos together may hold.
+    func setBudget(_ bytes: Int64) {
+        let limit = Int(min(Int64(store.configuration.memoryBytes), max(0, bytes) / Self.storeShare))
+        Task { [store] in await store.setMemoryLimit(limit) }
+    }
+
+    /// Everything goes that can be had again from disk. Films with a player keep their pieces.
+    func memoryIsTight() {
+        let idle = sessions.filter { !$0.hasPlayer }
+        Task {
+            await store.dropMemory()
+            for session in idle { await session.dropMemory() }
+            storeBytes = Int64(await store.memoryBytes)
+        }
+    }
+
+    // MARK: - The life of the app
+
+    /// The user has left the app. Ports are closed and loading stops.
+    func suspend() {
+        guard !isSuspended else { return }
+        isSuspended = true
+        leftAt = leftAt ?? ProcessInfo.processInfo.systemUptime
+        change = Task { [change, server, store] in
+            await change?.value
+            await server.suspend()
+            if isSuspended, holds.isEmpty { await store.suspend() }
+        }
+    }
+
+    /// The user is back. Afterwards `FilmSession.needsNewAsset(_:)` tells which items must be replaced.
+    func resume() async {
+        guard isSuspended else { return }
+        isSuspended = false
+        let task = Task { [change, server, store] in
+            await change?.value
+            // The user may have left again
+            guard !isSuspended else { return }
+            let absence = leftAt.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0
+            leftAt = nil
+            await store.resume()
+            let moved = await server.resume()
+            for session in sessions where absence >= Self.longestAbsence || session.serverID.map(moved.contains) ?? false { session.outdateAssets() }
+            if !isSuspended { returning.wakeAll() }
+        }
+        change = task
+        await task.value
+    }
+
+    /// Returns when the films can be played: at once, unless the app is in the background or has only just come back.
+    func whenResumed() async {
+        while isSuspended, !Task.isCancelled { await returning.wait() }
+        await change?.value
+    }
+
+    /// Films can be read as long as somebody keeps this, also in the background. For an export that goes on after the user has left.
+    @MainActor
+    final class Hold {
+        private let id = UUID()
+        private weak var sessions: FilmSessions?
+
+        fileprivate init(_ sessions: FilmSessions) {
+            self.sessions = sessions
+            sessions.holds.insert(id)
+        }
+
+        deinit {
+            Task { @MainActor [id, weak sessions] in sessions?.letGo(id) }
+        }
+
+        func release() { sessions?.letGo(id) }
+    }
+
+    func holdOpen() -> Hold {
+        let hold = Hold(self)
+        settle()
+        return hold
+    }
+
+    private func letGo(_ id: UUID) {
+        guard holds.remove(id) != nil else { return }
+        settle()
+    }
+
+    /// In the background, the store runs only for a hold.
+    private func settle() {
+        guard isSuspended else { return }
+        change = Task { [change, store] in
+            await change?.value
+            guard isSuspended else { return }
+            if holds.isEmpty { await store.suspend() } else { await store.resume() }
+        }
+    }
+}

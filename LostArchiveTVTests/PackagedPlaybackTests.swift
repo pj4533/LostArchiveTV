@@ -112,7 +112,9 @@ extension QueueSuites {
                 scene.player.play()
                 #expect(await eventually { scene.time > start + 0.3 })
                 #expect(scene.time < start + 3)
-                #expect(scene.clip.film.ledger.stretch(from: 0).pieces == 0, "The beginning of the film was not needed")
+                // The first two pieces are made for who goes back to the beginning
+                let third = try #require(await scene.clip.film.description?.marks[2])
+                #expect(scene.clip.film.ledger.stretch(from: third).pieces == 0, "What lies before the start was not needed")
             }
         }
 
