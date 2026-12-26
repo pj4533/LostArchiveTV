@@ -614,14 +614,27 @@ final class PlaybackQueue: ObservableObject {
     }
 
     private func rateDidChange(_ note: Notification) {
-        guard let player = current?.player, note.object as? AVPlayer === player else { return }
+        guard let slot = current, let player = slot.player, note.object as? AVPlayer === player else { return }
         let isStopped = player.rate == 0
+        if slot.isStored { followRate(player.rate, of: slot) }
         stopReason = isStopped ? note.userInfo?[AVPlayer.rateDidChangeReasonKey] as? AVPlayer.RateDidChangeReason : nil
         // The queue starts a player only when the user wants it to play. So this was the user, with the player's own
         // controls. While the queue is paused it can also be the trim screen.
         // Unless it was just paused: iOS 26 can start a player once more, for a moment, when it is paused right after it
         // started, and says so after the pause.
         if !isStopped, !isPaused, stoppedAt.map({ now - $0 > 0.3 }) ?? true { wantsPlayback = true }
+    }
+
+    /// How far a film is loaded ahead of its player, in seconds.
+    static let filmAhead = 8.0
+
+    /// At double speed the same time takes twice as much film. The store and the player both have to know.
+    private func followRate(_ rate: Float, of slot: QueueSlot) {
+        slot.session?.keep(ahead: Self.filmAhead * Double(max(1, rate)))
+        // Telling a player takes time, and mostly nothing changes
+        guard slot.forwardBuffer != SlotReadiness.neededSeconds * Double(max(1, rate)), let item = slot.player?.currentItem else { return }
+        FilmSession.configure(item, rate: rate)
+        slot.forwardBuffer = item.preferredForwardBufferDuration
     }
 
     /// A phone call or an alarm stops the player. Afterwards the video goes on, unless the user had paused it.
@@ -884,7 +897,11 @@ final class PlaybackQueue: ObservableObject {
     /// - Parameter seconds: 0 leaves it to the system.
     private func limitForwardBuffer(_ slot: QueueSlot, to seconds: Double) {
         // A film loads ahead in the store. Its player keeps the few seconds without which it would never get ready.
-        if slot.isStored { return keepFilmBuffer(slot) }
+        if slot.isStored {
+            // It was left at double speed
+            if slot !== current, slot.forwardBuffer > SlotReadiness.neededSeconds { followRate(1, of: slot) }
+            return keepFilmBuffer(slot)
+        }
         guard slot.forwardBuffer != seconds, let item = slot.player?.currentItem else { return }
         slot.forwardBuffer = seconds
         item.preferredForwardBufferDuration = seconds

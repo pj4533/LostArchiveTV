@@ -338,6 +338,37 @@ struct StoredRecoveryTests {
         #expect(once >= session.heldBytes && scene.queue.heldBytes == once)
     }
 
+    // MARK: - Double speed
+
+    @Test func doubleSpeed_storedFilm_loadsFurtherAhead() async throws {
+        let place = 1000.0, scene = try await scene(start: place)
+        defer { scene.end() }
+        let slot = try await playing(scene, from: place), session = try #require(slot.session), item = try #require(slot.player?.currentItem)
+        func ahead() -> Double { session.stretch(from: scene.time).seconds }
+        var most = 0.0
+        await always("the usual buffer", for: 3) {
+            most = max(most, ahead())
+            return item.preferredForwardBufferDuration == 3
+        }
+        #expect(most > 5 && most < 16, "\(most) s at normal speed")
+
+        slot.player?.rate = 2
+        await eventually("more for the player", within: 1) { item.preferredForwardBufferDuration == 6 }
+        await eventually("more in the store", within: 4) { ahead() > 18 }
+        #expect(scene.queue.isPlayingCurrent)
+        // The rule for landings must not take it back
+        await always("stays so", for: 1) { item.preferredForwardBufferDuration == 6 }
+
+        slot.player?.rate = 1
+        await eventually("as before", within: 1) { item.preferredForwardBufferDuration == 3 }
+
+        // Left at double speed, without a word from the gesture
+        slot.player?.rate = 2
+        await eventually("more again", within: 1) { item.preferredForwardBufferDuration == 6 }
+        scene.queue.advance()
+        await eventually("not for a neighbour", within: 2) { slot.player == nil || item.preferredForwardBufferDuration == 3 }
+    }
+
     // MARK: - From the beginning
 
     /// The very first picture, and not one nearby.
