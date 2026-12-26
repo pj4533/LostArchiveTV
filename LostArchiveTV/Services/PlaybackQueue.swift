@@ -686,8 +686,8 @@ final class PlaybackQueue: ObservableObject {
     /// What all videos of this queue may hold together.
     var mostBytes: Int64 { configuration.mostBytes ?? ledger.bytes(for: self) }
 
-    /// There is memory to spare: next and previous keep their players, and more videos are primed.
-    var isRoomy: Bool { configuration.mostBytes == nil && memory == .normal && ledger.budget.isRoomy }
+    /// There is memory to spare for this queue, after what the others hold: next and previous keep their players, and more videos are primed.
+    var isRoomy: Bool { configuration.mostBytes == nil && memory == .normal && ledger.isRoomy(for: self) }
 
     /// Somebody is about to need memory, or has given it back.
     private func budgetChanged() {

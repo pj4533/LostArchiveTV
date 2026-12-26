@@ -185,6 +185,29 @@ struct MemoryLedgerTests {
         #expect(ledger.budget.bytes == 96_000_000)
     }
 
+    /// A list on a phone with 4 GB: the app has room to spare, but Home and the rows hold a part of it.
+    @Test
+    func roomToSpare_isMeasuredByTheShareOfTheFeed() {
+        final class Feed { var held: Int64 = 0 }
+        let home = Feed(), list = Feed(), ledger = MemoryLedger()
+        ledger.measure = { (4_000_000_000, 250_000_000 + home.held + list.held, 1_500_000_000) }
+        ledger.interval = 0
+        ledger.register(home, held: { home.held })
+        ledger.register(list, held: { list.held })
+        #expect(ledger.budget.bytes == 280_000_000)
+        #expect(ledger.isRoomy(for: home) && ledger.isRoomy(for: list))
+        home.held = 70_000_000
+        #expect(ledger.isRoomy(for: list), "a little less does not end it: \(ledger.bytes(for: list))")
+        home.held = 100_000_000
+        #expect(ledger.budget.isRoomy)
+        #expect(!ledger.isRoomy(for: list) && ledger.bytes(for: list) == 180_000_000)
+        #expect(ledger.isRoomy(for: home), "it has its own part and what the list leaves")
+        home.held = 70_000_000
+        #expect(!ledger.isRoomy(for: list), "and it does not come back at the same place")
+        home.held = 40_000_000
+        #expect(ledger.isRoomy(for: list))
+    }
+
     /// A converter announces what it needs. The videos far away go, and the ones a swipe needs next stay.
     @Test
     func reservedMemory_isTakenFromTheFarEnd_andComesBack() async throws {
