@@ -68,9 +68,9 @@ final class ServerRecord: @unchecked Sendable {
         lock.withLock {
             turns += 1
             for name in Set(sources.map(\.file.name)) {
-                let places = sources.indices.filter { sources[$0].file.name == name && group(sources[$0].playURL) != nil }
+                let places = sources.indices.filter { sources[$0].file.name == name && sources[$0].directURL.flatMap(group) != nil }
                 guard places.count > 1 else { continue }
-                let speeds = places.map { median(group(sources[$0].playURL) ?? "") }
+                let speeds = places.map { median(sources[$0].directURL.flatMap(group) ?? "") }
                 // Unknown ones take turns, with each other and with the best known one
                 let unknown = zip(places, speeds).filter { $1 == nil }.map(\.0)
                 let known = zip(places, speeds).compactMap { place, speed in speed.map { (place, $0) } }

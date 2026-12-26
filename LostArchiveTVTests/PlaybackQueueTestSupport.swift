@@ -79,21 +79,20 @@ actor Library {
             let plain = Self.video(descriptor.identifier, [url], startPosition: startPosition, length: "\(seconds)")
             let permanent = url.deletingLastPathComponent().appendingPathComponent("permanent.mp4")
             return ResolvedVideo(video: plain.video, sources: plain.sources.map {
-                PlaybackSource(file: $0.file, playURL: $0.playURL, downloadURL: permanent)
+                .direct(file: $0.file, url: $0.directURL ?? url, download: permanent)
             })
         case .moves(let old, let new):
             let isFirst = lookupCount(descriptor.identifier.identifier) == 1
             return Self.video(descriptor.identifier, [isFirst ? old : new], startPosition: startPosition)
         case .direct(let own, let fallback):
             let sources = [own, fallback].map { url in
-                PlaybackSource(file: ArchiveFile(name: "a.mp4", format: "h.264", size: nil, length: nil),
-                               playURL: url, downloadURL: fallback)
+                PlaybackSource.direct(file: ArchiveFile(name: "a.mp4", format: "h.264", size: nil, length: nil), url: url, download: fallback)
             }
             let video = Self.video(descriptor.identifier, [own], startPosition: startPosition).video
             return ResolvedVideo(video: video, sources: sources, stillFrames: [])
         case .mirrored(let servers, let fallback):
             let file = ArchiveFile(name: "a.mp4", format: "h.264", size: nil, length: nil)
-            let sources = (servers + [fallback]).map { PlaybackSource(file: file, playURL: $0, downloadURL: fallback) }
+            let sources = (servers + [fallback]).map { PlaybackSource.direct(file: file, url: $0, download: fallback) }
             return ResolvedVideo(video: Self.video(descriptor.identifier, [servers[0]], startPosition: startPosition).video,
                                  sources: sources, stillFrames: [])
         case .fails(let failure): throw failure
@@ -112,8 +111,7 @@ actor Library {
     private static func video(_ identifier: ArchiveIdentifier, _ urls: [URL], startPosition: Double,
                               length: String? = nil) -> ResolvedVideo {
         let sources = urls.map { url in
-            PlaybackSource(file: ArchiveFile(name: url.path, format: "h.264", size: nil, length: length),
-                           playURL: url, downloadURL: url)
+            PlaybackSource.direct(file: ArchiveFile(name: url.path, format: "h.264", size: nil, length: length), url: url, download: url)
         }
         return ResolvedVideo(
             video: CachedVideo(identifier: identifier.identifier, collection: identifier.collection,

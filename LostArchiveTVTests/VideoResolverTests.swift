@@ -47,13 +47,13 @@ struct VideoResolverTests {
     func sources_goFromDirectToPermanentToOtherCopies() throws {
         let resolved = try VideoResolver.resolved(identifier: identifier, metadata: metadata, file: ArchiveItem.gasolineAge[1],
                                                   totalFiles: 1, startPosition: 0, servers: ServerRecord())
-        #expect(resolved.sources.map(\.playURL.absoluteString) == [
+        #expect(resolved.sources.map(\.directURL?.absoluteString) == [
             "https://dn800302.us.archive.org/0/items/GasolineAge/GasolineAge.mp4",
             "https://archive.org/download/GasolineAge/GasolineAge.mp4",
             "https://dn800302.us.archive.org/0/items/GasolineAge/GasolineAge.m4v",
             "https://archive.org/download/GasolineAge/GasolineAge.m4v",
         ])
-        #expect(resolved.video.asset.url == resolved.sources.first?.playURL)
+        #expect(resolved.video.asset.url == resolved.sources.first?.directURL)
         #expect(resolved.stillFrames.map(\.absoluteString) == ["https://archive.org/services/img/GasolineAge"])
     }
 
@@ -70,7 +70,7 @@ struct VideoResolverTests {
             }
             let resolved = try VideoResolver.resolved(identifier: identifier, metadata: mirrored, file: ArchiveItem.gasolineAge[1],
                                                       totalFiles: 1, startPosition: 0, servers: servers)
-            #expect(resolved.sources.map(\.playURL.host) == order + ["archive.org"] + order + ["archive.org"])
+            #expect(resolved.sources.map(\.directURL?.host) == order + ["archive.org"] + order + ["archive.org"])
             #expect(resolved.sources.allSatisfy { $0.downloadURL.host == "archive.org" })
         }
     }
@@ -90,7 +90,7 @@ struct VideoResolverTests {
         let plain = ArchiveMetadata(files: ArchiveItem.gasolineAge, metadata: nil)
         let resolved = try VideoResolver.resolved(identifier: identifier, metadata: plain, file: ArchiveItem.gasolineAge[1],
                                                   totalFiles: 1, startPosition: 0, servers: ServerRecord())
-        #expect(resolved.sources.allSatisfy { $0.playURL == $0.downloadURL })
+        #expect(resolved.sources.allSatisfy { $0.directURL == $0.downloadURL })
         #expect(resolved.sources.count == 2)
     }
 }

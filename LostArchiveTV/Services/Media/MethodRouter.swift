@@ -165,6 +165,12 @@ enum MethodRouter {
         return kind.sound.contains { silent.contains($0) || $0 == ".mp3" && kind.container == .mp4 }
     }
 
+    /// Whether AVFoundation plays the file as it is, with its sound. Then a part of it can be saved from the file itself.
+    static func isReadWhole(_ kind: MediaKind?) -> Bool {
+        guard let kind else { return true }
+        return [.mp4, .quickTime].contains(kind.container) && kind.picture.map(playsDirectly) ?? true && !losesSound(kind)
+    }
+
     // MARK: - Time
 
     /// Seconds until a video can start, when nothing of it is there yet. From single measurements, so only good for an order.

@@ -35,7 +35,7 @@ struct StoreFile: Hashable, Sendable {
         let permanent = ArchiveAddress.download(identifier: identifier, file: file.name)
         self.init(identifier: identifier, name: file.name,
                   mirrors: ArchiveAddress.allDirect(metadata: metadata, file: file.name) + [permanent].compactMap { $0 },
-                  size: file.byteCount, loadable: loadable)
+                  size: file.byteCount, version: file.mtime?.value, loadable: loadable)
     }
 
     /// The same file with the size that the servers state.

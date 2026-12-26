@@ -5,6 +5,7 @@
 
 import AVFoundation
 import Foundation
+import OSLog
 
 /// One video of a feed, from the moment it is planned until it leaves the queue.
 ///
@@ -137,10 +138,20 @@ final class QueueSlot: ObservableObject, Identifiable {
     /// Times that every source failed.
     var round = 0
     var sources: [PlaybackSource] = []
+    /// Only `PlaybackQueue.setSource` and `share` change it.
     var source: PlaybackSource?
-    /// Sources that failed in this round, with their reasons.
-    var failures: [URL: PlaybackFailure] = [:]
-    /// Files that are here and still did not play, by name. They are not loaded again, from wherever.
+    /// The film, when the source is a stored one. The slot is one of its owners. Nil after the data was let go.
+    var session: FilmSession?
+    var isStored: Bool { source?.isStored ?? false }
+    /// Waits for the film: until it is open, prepared or going on again.
+    var opening: Task<Void, Never>?
+    /// What had arrived when the file was open.
+    var openedBytes: Int64?
+    /// Sources that failed in this round, with their reasons, by their `id`.
+    var failures: [String: PlaybackFailure] = [:]
+    /// The methods that failed for a file with everything they needed, by its name. They would fail again, from wherever.
+    var tried: [String: Set<PlaybackMethod>] = [:]
+    /// Files that are here and did not play in any way, by name. They are not loaded again.
     var unfit: [String: PlaybackFailure] = [:]
     /// Waits in a row. Each is longer than the one before.
     var waits = 0
@@ -156,9 +167,23 @@ final class QueueSlot: ObservableObject, Identifiable {
         stillFrames = [ArchiveAddress.itemPicture(identifier: descriptor.identifier.identifier)].compactMap { $0 }
     }
 
+    deinit {
+        guard let session else { return }
+        // Its film would go on loading for nobody
+        Logger.videoPlayback.error("A slot is gone and still had a film")
+        Task { @MainActor in session.release() }
+    }
+
     /// Lets go of the downloaded data, which only a new asset can do.
     func releaseData() {
-        guard holdsData, player == nil, let source else { return }
+        guard player == nil, let source else { return }
+        if source.isStored {
+            guard session != nil || holdsData else { return }
+            session?.release()
+            session = nil
+            return forgetData()
+        }
+        guard holdsData else { return }
         let old = video?.asset
         video = video?.playing(from: source)
         // Freeing megabytes takes milliseconds, and this follows a landing
@@ -175,11 +200,16 @@ final class QueueSlot: ObservableObject, Identifiable {
     /// Uses what another slot has loaded of the same video, from the place where that one is. Not when the user left this one
     /// somewhere else: then it still has to load its own seconds, but the index is there.
     func share(_ other: QueueSlot, from time: Double) {
-        guard let source = other.source, let asset = other.video?.asset else { return }
-        video = video?.playing(from: source, asset: asset)
+        guard let source = other.source, let asset = other.video?.asset, other.session != nil || !source.isStored else { return }
+        // Before the old one is let go: it can be the same
+        other.session?.retain()
+        session?.release()
+        session = other.session
+        video = video?.playing(from: source, asset: source.isStored ? nil : asset)
         self.source = source
         holdsData = true
-        heldBytes = other.heldBytes
+        // The film is counted where it was loaded
+        heldBytes = source.isStored ? 0 : other.heldBytes
         if let resumeTime, abs(resumeTime - time) > 1 { return }
         primedTime = time
         picture = other.isPrimed ? other.picture : nil
@@ -212,14 +242,17 @@ final class QueueSlot: ObservableObject, Identifiable {
 
     /// For the log: what kind of file it is. Only its extension, until the app looks into files.
     var kindName: String { (source?.file.name as NSString?)?.pathExtension.lowercased() ?? "" }
-    /// For the log: how its bytes reach the player. So far the player always loads the address itself.
-    var methodName: String { "direct" }
+    /// For the log: how its bytes reach the player.
+    var methodName: String { (source?.method ?? .direct).rawValue }
 
     /// Stops loading and lets go of the player.
     func releasePlayer() {
         loadNumber += 1
         resolveTask?.cancel()
         resolveTask = nil
+        opening?.cancel()
+        opening = nil
+        openedBytes = nil
         rival?.stop()
         rival = nil
         hadRival = false

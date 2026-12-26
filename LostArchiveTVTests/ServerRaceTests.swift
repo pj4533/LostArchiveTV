@@ -15,16 +15,16 @@ struct ServerRecordTests {
 
     private func source(_ server: String, _ file: String = "a.mp4") throws -> PlaybackSource {
         let permanent = try #require(URL(string: "https://archive.org/download/a/\(file)"))
-        return PlaybackSource(file: ArchiveFile(name: file, format: "h.264", size: nil, length: nil),
-                              playURL: server.isEmpty ? permanent : try #require(URL(string: "https://\(server).archive.org/0/\(file)")),
-                              downloadURL: permanent)
+        return PlaybackSource.direct(file: ArchiveFile(name: file, format: "h.264", size: nil, length: nil),
+                              url: server.isEmpty ? permanent : try #require(URL(string: "https://\(server).archive.org/0/\(file)")),
+                              download: permanent)
     }
 
     @Test
     func groups_areReadFromTheHost() throws {
-        #expect(ServerRecord.group(of: try source("dn800302.us").playURL) == "us")
-        #expect(ServerRecord.group(of: try source("dn710701.ca").playURL) == "ca")
-        #expect(ServerRecord.group(of: try source("").playURL) == nil)
+        #expect(ServerRecord.group(of: try #require(try source("dn800302.us").directURL)) == "us")
+        #expect(ServerRecord.group(of: try #require(try source("dn710701.ca").directURL)) == "ca")
+        #expect(ServerRecord.group(of: try #require(try source("").directURL)) == nil)
     }
 
     /// As it happened on one evening: first the item's own servers were faster, two hours later the ones with a copy.
@@ -33,16 +33,16 @@ struct ServerRecordTests {
         let clock = Clock()
         let record = ServerRecord(now: { clock.time })
         let own = try source("dn1.us"), copy = try source("dn2.ca"), permanent = try source("")
-        func note(_ us: Double, _ ca: Double) {
+        func note(_ us: Double, _ ca: Double) throws {
             for _ in 0..<3 {
-                record.note(own.playURL, seconds: us, duration: 600)
-                record.note(copy.playURL, seconds: ca, duration: 600)
+                record.note(try #require(own.directURL), seconds: us, duration: 600)
+                record.note(try #require(copy.directURL), seconds: ca, duration: 600)
             }
         }
-        note(1.7, 2.2)
+        try note(1.7, 2.2)
         for _ in 0..<4 { #expect(record.ordered([own, copy, permanent]) == [own, copy, permanent]) }
         clock.time += 2 * 3600
-        note(4.2, 2.4)
+        try note(4.2, 2.4)
         for _ in 0..<4 { #expect(record.ordered([own, copy, permanent]) == [copy, own, permanent]) }
         #expect(record.usualSeconds(duration: 600).map { abs($0 - 2.4) < 0.01 } == true)
     }
@@ -52,11 +52,11 @@ struct ServerRecordTests {
         let clock = Clock()
         let record = ServerRecord(now: { clock.time })
         let sources = [try source("dn1.us"), try source("dn2.ca"), try source("")]
-        func firsts() -> Set<String?> { Set((0..<4).map { _ in record.ordered(sources)[0].playURL.host }) }
+        func firsts() -> Set<String?> { Set((0..<4).map { _ in record.ordered(sources)[0].directURL?.host }) }
         #expect(firsts().count == 2 && record.usualSeconds(duration: 60) == nil)
-        for _ in 0..<2 { record.note(sources[0].playURL, seconds: 1, duration: 60) }
+        for _ in 0..<2 { record.note(try #require(sources[0].directURL), seconds: 1, duration: 60) }
         #expect(firsts().count == 2, "the other one still has to show what it can do")
-        for _ in 0..<2 { record.note(sources[1].playURL, seconds: 9, duration: 60) }
+        for _ in 0..<2 { record.note(try #require(sources[1].directURL), seconds: 9, duration: 60) }
         #expect(firsts() == ["dn1.us.archive.org"])
         clock.time += 600
         #expect(firsts().count == 2)
@@ -68,8 +68,8 @@ struct ServerRecordTests {
         let record = ServerRecord()
         let own = try source("dn1.us"), copy = try source("dn2.ca")
         for _ in 0..<3 {
-            record.note(own.playURL, seconds: 6, duration: 5400)
-            record.note(copy.playURL, seconds: 3, duration: 60)
+            record.note(try #require(own.directURL), seconds: 6, duration: 5400)
+            record.note(try #require(copy.directURL), seconds: 3, duration: 60)
         }
         #expect(record.ordered([copy, own]) == [own, copy])
     }
@@ -116,7 +116,7 @@ struct ServerRaceTests {
         queue.start()
         await eventually("ready from the other server", within: 5) { queue.next?.isReady == true }
         let odd = try #require(queue.next), expected = try server.url("ok")
-        #expect(odd.source?.playURL == expected && odd.attempts == 0 && odd.rival == nil)
+        #expect(odd.source?.directURL == expected && odd.attempts == 0 && odd.rival == nil)
         #expect(await library.lookupCount("odd") == 1)
         try await Task.sleep(for: .seconds(2.5))
         let sent = server.sentBytes(path: "/paced-9000/clip.mp4")
@@ -139,7 +139,7 @@ struct ServerRaceTests {
         await eventually("a second source is asked") { server.behavioursSeen.contains("silent") }
         await eventually("ready") { queue.next?.isReady == true }
         let expected = try server.url("slow-0.5")
-        #expect(queue.next?.source?.playURL == expected && queue.next?.rival == nil && queue.next?.attempts == 0)
+        #expect(queue.next?.source?.directURL == expected && queue.next?.rival == nil && queue.next?.attempts == 0)
         queue.endSession()
     }
 
@@ -193,7 +193,7 @@ struct ServerRaceTests {
         await eventually("plays from the other server") { queue.isPlayingCurrent && queue.current?.isReady == true }
         #expect(ProcessInfo.processInfo.systemUptime - began > 1.5)
         let expected = try server.url("ok", "a.mp4")
-        #expect(queue.current?.source?.playURL == expected)
+        #expect(queue.current?.source?.directURL == expected)
         await always("the next one waits", for: 1) { queue.next?.rival == nil }
         queue.endSession()
     }

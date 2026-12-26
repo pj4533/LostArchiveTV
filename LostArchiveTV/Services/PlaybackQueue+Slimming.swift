@@ -88,7 +88,8 @@ extension PlaybackQueue {
     }
 
     private func isTooLarge(_ slot: QueueSlot) -> Bool {
-        guard slot.holdsData, slot.state == .ready || slot.state == .idle && slot.isPrimed else { return false }
+        // The data of a stored film is in its session, which lets go of it by itself
+        guard !slot.isStored, slot.holdsData, slot.state == .ready || slot.state == .idle && slot.isPrimed else { return false }
         if let last = slot.slimmedAt, now - last < Self.slimmingPause { return false }
         // The last seconds of a video are small as they are, and playing starts over from there
         if slot === current {
@@ -113,7 +114,7 @@ extension PlaybackQueue {
     private func mayGoOnSlimming(_ copy: SlimCopy) -> Bool {
         let slot = copy.slot
         guard network.isGenerous, network.isSatisfied, memory == .normal, shortageBegan == nil, pauseReasons.isSubset(of: [.hidden]),
-              slot !== current || isResting, slot.holdsData, slot.source?.playURL == copy.source.playURL,
+              slot !== current || isResting, slot.holdsData, slot.source?.id == copy.source.id,
               allSlots.contains(where: { $0 === slot }), let place = place(of: slot) else { return false }
         // The user has been there in the meantime
         return abs(place - copy.place) < 0.05

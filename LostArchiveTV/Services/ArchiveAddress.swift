@@ -85,6 +85,11 @@ enum ArchiveAddress {
         return AVURLAsset(url: url, options: headers.isEmpty ? [:] : ["AVURLAssetHTTPHeaderFieldsKey": headers])
     }
 
+    /// For a video that is played from the byte store: its assets come from a `FilmSession`. This one cannot load anything, so a
+    /// place that forgets to ask the session fails at once, and does not play the film in a way that stays black.
+    /// Each video gets its own, because data that is shared is told by the identity of the asset.
+    static var placeholderAsset: AVURLAsset { AVURLAsset(url: URL(fileURLWithPath: "/no-such-film.mp4")) }
+
     // MARK: - Escaping
 
     private static let unreserved = CharacterSet(

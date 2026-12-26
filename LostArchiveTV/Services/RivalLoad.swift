@@ -27,7 +27,7 @@ final class RivalLoad {
     init(source: PlaybackSource, start: Double, onChange: @escaping @MainActor (RivalLoad, PlaybackFailure?) -> Void) {
         self.source = source
         self.start = start
-        asset = ArchiveAddress.asset(url: source.playURL)
+        asset = source.asset
         let item = AVPlayerItem(asset: asset)
         player = AVPlayer(playerItem: item)
         player.isMuted = true

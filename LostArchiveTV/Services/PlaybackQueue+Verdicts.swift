@@ -144,13 +144,13 @@ extension PlaybackQueue {
     private func forgetWays(_ slot: QueueSlot) {
         slot.round += 1
         slot.unfit = [:]
+        slot.tried = [:]
         slot.failures = [:]
     }
 
     private func conclude(_ slot: QueueSlot) {
-        let tried = slot.unfit.mapValues { _ in Set([PlaybackMethod.direct]) }
         // The place where it should have started, and the beginning
-        let found = DecodeEvidence(tried: tried, places: slot.startsOver ? 2 : 1, didDecodeAnother: now - lastPicture < 60)
+        let found = DecodeEvidence(tried: slot.tried, places: slot.startsOver ? 2 : 1, didDecodeAnother: now - lastPicture < 60)
         let proof = Proof.from(decoding: found, enabled: configuration.methods)
         end(slot, proof.map { .proven($0) } ?? .setAside(missingMethods))
     }

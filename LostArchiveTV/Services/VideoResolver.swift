@@ -7,16 +7,54 @@ import AVFoundation
 import Foundation
 import OSLog
 
-/// One place a video can be played from: a copy of it, on one address.
+/// One way to play a video: a copy of it, and how that reaches the player. With `.direct` that is one address.
 struct PlaybackSource: Equatable, Sendable {
     let file: ArchiveFile
-    /// Where to stream from now. Can name a server, so never store it.
-    let playURL: URL
+    let method: PlaybackMethod
+    /// Where the player loads from now. Can name a server, so never store it. Nil unless the method is `.direct`.
+    let directURL: URL?
+    /// For the byte store: every address of the file, in the order to try them. They can name servers too. Empty for `.direct`.
+    let mirrors: [URL]
     /// The permanent address of the same file, for favorites.
     let downloadURL: URL
+    /// AVFoundation cannot read the file itself, or leaves its sound out. So a part of it can only be saved from the film.
+    let needsPieces: Bool
+    /// Tells the ways to play a video apart, also those of one file.
+    let id: String
+
+    private init(file: ArchiveFile, method: PlaybackMethod, directURL: URL?, mirrors: [URL], downloadURL: URL, needsPieces: Bool) {
+        self.file = file
+        self.method = method
+        self.directURL = directURL
+        self.mirrors = mirrors
+        self.downloadURL = downloadURL
+        self.needsPieces = needsPieces
+        id = "\(method.rawValue)|\(file.name)|\(directURL?.absoluteString ?? "")"
+    }
+
+    /// The player loads the address itself.
+    static func direct(file: ArchiveFile, url: URL, download: URL) -> PlaybackSource {
+        PlaybackSource(file: file, method: .direct, directURL: url, mirrors: [], downloadURL: download, needsPieces: false)
+    }
+
+    /// From the byte store, see `FilmSession`.
+    static func stored(file: ArchiveFile, method: PlaybackMethod, mirrors: [URL], download: URL, needsPieces: Bool = false) -> PlaybackSource {
+        PlaybackSource(file: file, method: method, directURL: nil, mirrors: mirrors, downloadURL: download, needsPieces: needsPieces)
+    }
 
     /// Straight from a server that holds the item, without the redirect of the permanent address.
-    var isDirect: Bool { playURL != downloadURL }
+    var isDirect: Bool { method == .direct && directURL != downloadURL }
+    var isStored: Bool { method != .direct }
+
+    /// All places that this one loads from.
+    var addresses: [URL] { directURL.map { [$0] } ?? mirrors }
+    /// For the log. The store takes the servers as they come, so there is no single host.
+    var host: String { directURL.map { $0.host ?? "" } ?? method.rawValue }
+
+    /// A new asset. That of a stored film only keeps its place.
+    var asset: AVURLAsset { directURL.map(ArchiveAddress.asset(url:)) ?? ArchiveAddress.placeholderAsset }
+    /// For `FilmSessions`.
+    var film: FilmSource { FilmSource(file: file, method: method, mirrors: mirrors) }
 }
 
 /// A video together with every other way to play it.
@@ -31,6 +69,8 @@ struct ResolvedVideo {
     var primed: PrimedStart?
     /// The sources come from the item's list of files, and not only from an address that was stored long ago.
     var isListed = true
+    /// Of the first source, when somebody has prepared it. It comes with one owner, and that passes to whoever takes it.
+    var session: FilmSession?
 }
 
 extension ResolvedVideo {
@@ -45,7 +85,7 @@ extension ResolvedVideo {
         metadata.alternates = own.alternates
         let described = video.replacing(asset: video.asset, startPosition: video.startPosition, metadata: metadata)
         described.prepareText()
-        return ResolvedVideo(video: described, sources: sources, stillFrames: stillFrames, primed: primed, isListed: isListed)
+        return ResolvedVideo(video: described, sources: sources, stillFrames: stillFrames, primed: primed, isListed: isListed, session: session)
     }
 }
 
@@ -59,17 +99,46 @@ struct VideoResolver: Sendable {
     var startsAtBeginning: @Sendable () -> Bool = { PlaybackPreferences.shared.alwaysStartAtBeginning }
     /// Which of the possible places a video starts from, see `StartPositionPolicy`.
     var startShare: @Sendable (_ identifier: String) -> Double = { _ in .random(in: 0..<1) }
+    /// The ways of playing that are switched on. Read for each video.
+    var routing: @Sendable () -> MethodRouter.Settings = { .app }
+    /// What was found out about files before. Nothing is examined here: a lookup never waits for that.
+    var kinds = KindCache.shared
 
     /// Picks one video of an item. Items with several videos avoid the ones already in the feed.
     func resolve(_ descriptor: FeedDescriptor) async throws -> ResolvedVideo {
         let identifier = descriptor.identifier
         let metadata = try await archiveService.fetchMetadata(for: identifier.identifier, refresh: descriptor.isRetry)
+        return try await resolve(descriptor, in: metadata)
+    }
+
+    func resolve(_ descriptor: FeedDescriptor, in metadata: ArchiveMetadata) async throws -> ResolvedVideo {
+        let identifier = descriptor.identifier
         let files = await archiveService.findPlayableFiles(in: metadata)
-        guard let file = await choose(from: files, for: descriptor) else { throw PlayableFileSelector.reasonForNothing(in: metadata.files) }
-        let start = StartPositionPolicy.startPosition(duration: file.duration, startsAtBeginning: startsAtBeginning(),
-                                                      share: startShare(identifier.identifier))
-        return try Self.resolved(identifier: identifier, metadata: metadata, file: file, totalFiles: files.count,
-                                 startPosition: start, servers: servers)
+        let settings = routing(), known = await known(of: files, identifier.identifier, metadata, settings)
+        var left = files, reason: PlaybackFailure?
+        while let file = await choose(from: left, for: descriptor) {
+            let start = StartPositionPolicy.startPosition(duration: file.duration, startsAtBeginning: startsAtBeginning(),
+                                                          share: startShare(identifier.identifier))
+            do {
+                return try Self.resolved(identifier: identifier, metadata: metadata, file: file, totalFiles: files.count,
+                                         startPosition: start, servers: servers, settings: settings, kinds: known)
+            } catch PlaybackFailure.needs(let need) where descriptor.chosenFile == nil {
+                // This build cannot play the video. The item can hold others that it can.
+                reason = reason ?? .needs(need)
+                left.removeAll { $0.name == file.name }
+            }
+        }
+        throw reason ?? PlayableFileSelector.reasonForNothing(in: metadata.files, enabled: settings.methods)
+    }
+
+    /// What is known of these videos and their copies, by file name.
+    private func known(of files: [ArchiveFile], _ item: String, _ metadata: ArchiveMetadata, _ settings: MethodRouter.Settings) async -> [String: MediaKind] {
+        guard settings.methods != [.direct] else { return [:] }
+        var found: [String: MediaKind] = [:]
+        for file in files.flatMap({ Self.copies(of: $0, in: metadata) }) where found[file.name] == nil {
+            found[file.name] = await kinds.kind(of: StoreFile(identifier: item, file: file, metadata: metadata))
+        }
+        return found
     }
 
     private func choose(from files: [ArchiveFile], for descriptor: FeedDescriptor) async -> ArchiveFile? {
@@ -95,22 +164,23 @@ struct VideoResolver: Sendable {
         } catch {
             try Task.checkCancellation()
             Logger.metadata.warning("No metadata for favorite \(identifier), using its stored address")
-            return Self.stored(favorite, name: name, start: start, totalFiles: favorite.totalFiles)
+            return try await stored(favorite, name: name, start: start, totalFiles: favorite.totalFiles)
         }
 
         if metadata.files.isEmpty, isRetry { throw PlaybackFailure.itemMissing }
         let count = PlayableFileSelector.selectFiles(from: metadata.files).count
         guard let file = Self.file(ofFavorite: name, in: metadata.files) else {
-            var stored = Self.stored(favorite, name: name, start: start, totalFiles: max(count, 1))
+            var stored = try await stored(favorite, name: name, start: start, totalFiles: max(count, 1))
             // The list is complete, and says that the file is gone
             stored.isListed = !metadata.files.isEmpty
             return stored
         }
         if file.isPrivate { throw PlaybackFailure.everyVideoPrivate }
+        let settings = routing()
         let current = try Self.resolved(
             identifier: ArchiveIdentifier(identifier: identifier, collection: favorite.collection),
             metadata: metadata, file: file, totalFiles: max(count, 1), startPosition: start,
-            servers: servers)
+            servers: servers, settings: settings, kinds: await known(of: [file], identifier, metadata, settings))
         return ResolvedVideo(
             video: favorite.replacing(asset: current.video.asset, startPosition: start, totalFiles: max(count, 1),
                                       videoURL: current.video.videoURL, mp4File: file),
@@ -129,26 +199,41 @@ struct VideoResolver: Sendable {
         return videos.count == 1 ? videos.first : nil
     }
 
-    private static func stored(_ favorite: CachedVideo, name: String?, start: Double, totalFiles: Int) -> ResolvedVideo {
+    private func stored(_ favorite: CachedVideo, name: String?, start: Double, totalFiles: Int) async throws -> ResolvedVideo {
         // Rebuilt from the name, because older versions of the app stored addresses unescaped
         let url = name.flatMap { ArchiveAddress.download(identifier: favorite.identifier, file: $0) } ?? favorite.videoURL
+        let file = favorite.mp4File, settings = routing(), direct = PlaybackSource.direct(file: file, url: url, download: url)
+        var known: [String: MediaKind] = [:]
+        if settings.methods != [.direct] {
+            known[file.name] = await kinds.kind(of: PlaybackSource.stored(file: file, method: .indexed, mirrors: [url], download: url)
+                .film.stored(identifier: favorite.identifier))
+        }
+        let sources = try Self.routed([file], direct: [direct], settings: settings, kinds: known) { _ in ([url], url) }
         return ResolvedVideo(
-            video: favorite.replacing(asset: ArchiveAddress.asset(url: url), startPosition: start, totalFiles: totalFiles),
-            sources: [PlaybackSource(file: favorite.mp4File, playURL: url, downloadURL: url)],
+            video: favorite.replacing(asset: sources.first?.asset ?? direct.asset, startPosition: start, totalFiles: totalFiles),
+            sources: sources,
             stillFrames: [ArchiveAddress.itemPicture(identifier: favorite.identifier)].compactMap { $0 }, isListed: false)
     }
 
     /// - Parameter file: the copy to play first. The other copies of the same video follow, best first. Each comes from
     ///   the server that is faster at the moment, then from the other one.
+    /// - Parameters:
+    ///   - settings: the ways of playing that are switched on.
+    ///   - kinds: what is known of the copies, by file name.
+    /// - Throws: `.needs` when no way that is switched on plays the video.
     static func resolved(identifier: ArchiveIdentifier, metadata: ArchiveMetadata, file: ArchiveFile, totalFiles: Int,
-                         startPosition: Double, servers: ServerRecord) throws -> ResolvedVideo {
+                         startPosition: Double, servers: ServerRecord, settings: MethodRouter.Settings = .init(),
+                         kinds: [String: MediaKind] = [:]) throws -> ResolvedVideo {
         let id = identifier.identifier
-        let others = PlayableFileSelector.copies(of: file.name, in: metadata.files).filter { $0.name != file.name }
-        let sources = servers.ordered(([file] + others).flatMap { copy -> [PlaybackSource] in
-            guard let download = ArchiveAddress.download(identifier: id, file: copy.name) else { return [] }
-            return (ArchiveAddress.allDirect(metadata: metadata, file: copy.name) + [download])
-                .map { PlaybackSource(file: copy, playURL: $0, downloadURL: download) }
+        let copies = copies(of: file, in: metadata)
+        func places(_ copy: ArchiveFile) -> (all: [URL], download: URL)? {
+            guard let download = ArchiveAddress.download(identifier: id, file: copy.name) else { return nil }
+            return (ArchiveAddress.allDirect(metadata: metadata, file: copy.name) + [download], download)
+        }
+        let direct = servers.ordered(copies.flatMap { copy -> [PlaybackSource] in
+            places(copy).map { places in places.all.map { .direct(file: copy, url: $0, download: places.download) } } ?? []
         })
+        let sources = try routed(copies, direct: direct, settings: settings, kinds: kinds, places: places)
         guard let first = sources.first else { throw PlaybackFailure.fileMissing }
 
         let frame = StillFrameSelector.frame(of: file, near: startPosition, in: metadata.files).flatMap {
@@ -156,11 +241,39 @@ struct VideoResolver: Sendable {
         }
         let video = CachedVideo(identifier: id, collection: identifier.collection, metadata: metadata,
                                 mp4File: first.file, videoURL: first.downloadURL,
-                                asset: ArchiveAddress.asset(url: first.playURL), startPosition: startPosition,
+                                asset: first.asset, startPosition: startPosition,
                                 addedToFavoritesAt: nil, totalFiles: totalFiles)
         video.prepareText()
         return ResolvedVideo(video: video, sources: sources,
                              stillFrames: [frame, ArchiveAddress.itemPicture(identifier: id)].compactMap { $0 })
+    }
+
+    private static func copies(of file: ArchiveFile, in metadata: ArchiveMetadata) -> [ArchiveFile] {
+        [file] + PlayableFileSelector.copies(of: file.name, in: metadata.files).filter { $0.name != file.name }
+    }
+
+    /// Every way to play these copies of one video, best first.
+    ///
+    /// - Parameters:
+    ///   - direct: the addresses that the player can load itself, in the order to try them. As long as no other method is switched on,
+    ///     they are the answer, and nobody else is asked.
+    ///   - places: all addresses of a file for the byte store, and the permanent one.
+    static func routed(_ copies: [ArchiveFile], direct: [PlaybackSource], settings: MethodRouter.Settings, kinds: [String: MediaKind],
+                       places: (ArchiveFile) -> (all: [URL], download: URL)?) throws -> [PlaybackSource] {
+        guard settings.methods != [.direct] else { return direct }
+        let decodes: (MediaKind.Picture) -> Bool? = { DeviceDecoders.shared.knows($0) ? true : nil }
+        switch MethodRouter.routes(for: copies, kinds: kinds, settings: settings, decodes: decodes) {
+        case .play(let routes):
+            return routes.flatMap { route -> [PlaybackSource] in
+                guard route.method != .direct else { return direct.filter { $0.file.name == route.file.name } }
+                guard let (all, download) = places(route.file) else { return [] }
+                return [.stored(file: route.file, method: route.method, mirrors: all, download: download,
+                                needsPieces: route.method != .indexed || !MethodRouter.isReadWhole(kinds[route.file.name]))]
+            }
+        case .setAside(let need): throw PlaybackFailure.needs(need)
+        // Looks empty. Proving that takes the whole file, so for now it is only a video that no way plays.
+        case .nothing: throw PlaybackFailure.needs(.method([]))
+        }
     }
 }
 
@@ -168,7 +281,7 @@ extension CachedVideo {
     /// The same video from another source. Everything but the address stays as it was.
     /// - Parameter asset: when it was opened from that source already.
     func playing(from source: PlaybackSource, asset: AVURLAsset? = nil) -> CachedVideo {
-        replacing(asset: asset ?? ArchiveAddress.asset(url: source.playURL), startPosition: startPosition,
+        replacing(asset: asset ?? source.asset, startPosition: startPosition,
                   videoURL: source.downloadURL, mp4File: source.file)
     }
 

@@ -59,6 +59,8 @@ extension PlaybackQueue {
 
     func discard(_ slot: QueueSlot) {
         slot.releasePlayer()
+        // No film outlives its slots
+        if slot.isStored { slot.releaseData() }
         if !slot.isUnavailable { slot.state = .idle }
     }
 
@@ -67,6 +69,7 @@ extension PlaybackQueue {
         slot.round = 0
         slot.failures = [:]
         slot.unfit = [:]
+        slot.tried = [:]
         slot.waits = 0
         slot.isSlow = false
         slot.shortages = 0
@@ -107,7 +110,7 @@ extension PlaybackQueue {
         if resolved.isListed { itemIsListed(slot) }
         if slot.video == nil {
             slot.video = resolved.video
-            slot.source = resolved.sources.first
+            let isPlayable = resolved.sources.first.map { setSource(slot, $0, video: resolved.video, session: resolved.session) } ?? true
             slot.descriptor.chosenFile = resolved.video.mp4File.name
             // The same video somewhere else in the feed, or earlier
             if let verdict = endedVideos[slot.identifier]?[resolved.video.mp4File.name] { return end(slot, verdict) }
@@ -119,7 +122,9 @@ extension PlaybackQueue {
                 markPrimed(slot, at: primed.time)
                 slot.picture = primed.picture
             }
+            if !isPlayable { useNextSource(slot) }
         } else {
+            resolved.session?.release()
             useNextSource(slot)
         }
     }
@@ -139,15 +144,53 @@ extension PlaybackQueue {
     // MARK: - Sources
 
     private func nextSource(of slot: QueueSlot) -> PlaybackSource? {
-        slot.sources.first { slot.failures[$0.playURL] == nil && slot.unfit[$0.file.name] == nil }
+        slot.sources.first { slot.failures[$0.id] == nil && !isOver($0, for: slot) }
+    }
+
+    /// The file did not play in this way although everything was here, or this build does not have the way.
+    private func isOver(_ source: PlaybackSource, for slot: QueueSlot) -> Bool {
+        slot.unfit[source.file.name] != nil || slot.tried[source.file.name]?.contains(source.method) == true
+            || slot.failures[source.id]?.subject == .item
+    }
+
+    /// The only place where a slot gets a source, besides `QueueSlot.share`. A stored film gets its session with it.
+    ///
+    /// - Parameters:
+    ///   - video: when it is set up for this source already.
+    ///   - session: when somebody has prepared the film. It comes with one owner, which is the slot from now on.
+    /// - Returns: false when this build cannot play a source of this kind. That is noted, and the slot needs the next source.
+    @discardableResult
+    func setSource(_ slot: QueueSlot, _ source: PlaybackSource, video: CachedVideo? = nil, session: FilmSession? = nil) -> Bool {
+        let old = slot.session
+        slot.source = source
+        slot.video = video ?? slot.video?.playing(from: source)
+        slot.session = session
+        if source.isStored, session == nil { takeSession(slot) }
+        // Last, because it can be the same one
+        old?.release()
+        guard source.isStored, slot.session == nil else { return true }
+        slot.failures[source.id] = .needs(.method([source.method]))
+        Logger.videoPlayback.error("No \(source.method.rawValue) films in this build")
+        return false
+    }
+
+    /// The film of a stored source, with the slot as an owner. A slot whose data was let go gets it back with this.
+    @discardableResult
+    func takeSession(_ slot: QueueSlot) -> FilmSession? {
+        if let session = slot.session { return session }
+        guard let source = slot.source, source.isStored else { return nil }
+        slot.session = configuration.films.session(for: source.film, identifier: slot.identifier,
+                                                   start: slot.resumeTime ?? (slot.startsOver ? 0 : slot.video?.startPosition ?? 0),
+                                                   statedSeconds: source.file.duration)
+        slot.session?.retain()
+        return slot.session
     }
 
     private func useNextSource(_ slot: QueueSlot) {
         guard let source = nextSource(of: slot) else { return endRound(slot) }
         // Its requests go on for a minute otherwise, also without a player
         if let old = slot.video?.asset, !allSlots.contains(where: { $0 !== slot && $0.video?.asset === old }) { old.cancelLoading() }
-        slot.source = source
-        slot.video = slot.video?.playing(from: source)
+        guard setSource(slot, source) else { return useNextSource(slot) }
         slot.forgetData()
         slot.state = .idle
     }
@@ -155,28 +198,29 @@ extension PlaybackQueue {
     /// The source works, and the player still cannot use what it sends.
     private func wayFailed(_ slot: QueueSlot, _ failure: PlaybackFailure) {
         guard let source = slot.source else { return }
-        slot.failures[source.playURL] = failure
+        slot.failures[source.id] = failure
         let name = source.file.name
         // With an open file it is the file, wherever it comes from. Otherwise the copy on this server may be damaged, so the
-        // others that hold it are asked too. The permanent address leads to one of them.
-        let others = slot.sources.filter { $0.file.name == name && $0.isDirect && slot.failures[$0.playURL]?.subject != .method }
-        if failure == .noPicture || others.isEmpty {
-            slot.unfit[name] = failure
-            Logger.videoPlayback.warning("\(slot.identifier)/\(name) does not play: \(failure.logName)")
-        }
+        // others that hold it are asked too. The permanent address leads to one of them. A stored film has asked them all.
+        let others = source.isStored ? [] : slot.sources.filter { $0.file.name == name && $0.isDirect && slot.failures[$0.id]?.subject != .method }
+        guard failure == .noPicture || others.isEmpty else { return }
+        slot.tried[name, default: []].insert(source.method)
+        // It can still play in another way
+        guard slot.sources.allSatisfy({ $0.file.name != name || isOver($0, for: slot) }) else { return }
+        slot.unfit[name] = failure
+        Logger.videoPlayback.warning("\(slot.identifier)/\(name) does not play: \(failure.logName)")
     }
 
     /// Every source has failed once.
     private func endRound(_ slot: QueueSlot) {
-        let names = Set(slot.sources.map(\.file.name))
-        if !names.isEmpty, names.allSatisfy({ slot.unfit[$0] != nil }) { return everyWayFailed(slot) }
-        let failures = Array(slot.failures.values.filter { $0.subject != .method })
+        if !slot.sources.isEmpty, slot.sources.allSatisfy({ isOver($0, for: slot) }) { return everyWayFailed(slot) }
+        let failures = Array(slot.failures.values.filter { !$0.isAboutTheWay })
         slot.round += 1
         // Unless the servers are in trouble, something is wrong at this place. The beginning is the part of a file that is
         // most likely to be there.
         if !slot.hadPicture, failures.contains(where: { !$0.isServerTrouble && $0.subject != .absence }) { slot.startsOver = true }
         // What failed with everything it needed would fail again
-        slot.failures = slot.failures.filter { $0.value.subject == .method }
+        slot.failures = slot.failures.filter { $0.value.isAboutTheWay }
         if !failures.isEmpty, failures.allSatisfy({ $0.subject == .absence }) { return askServers(about: slot) }
         wait(slot, failures.first ?? .unknown("none"))
     }
@@ -196,7 +240,7 @@ extension PlaybackQueue {
     private func logRetry(_ slot: QueueSlot, _ failure: PlaybackFailure, step: String) {
         SwipeMetrics.event("slot_retry", ["feed": configuration.feedName, "id": slot.identifier,
                                           "reason": failure.logName, "attempt": "\(slot.attempts)", "step": step,
-                                          "host": slot.source?.playURL.host ?? ""])
+                                          "host": slot.source?.host ?? ""])
     }
 
     // MARK: - Player
@@ -321,7 +365,7 @@ extension PlaybackQueue {
                                            "ms": "\(Int((now - slot.loadStarted) * 1000))", "attempts": "\(slot.attempts)",
                                            "mb": String(format: "%.1f", Double(slot.heldBytes) / 1_000_000),
                                            "why": snapshot.summary,
-                                           "host": slot.source?.playURL.host ?? ""])
+                                           "host": slot.source?.host ?? ""])
         if slot.heldBytes > 0 {
             typicalBytes = (typicalBytes * 7 + slot.heldBytes) / 8
             slot.knownBytes = slot.heldBytes
@@ -412,7 +456,7 @@ extension PlaybackQueue {
         SwipeMetrics.event("slot_ready", ["feed": configuration.feedName, "id": slot.identifier, "slot": "\(slot.number)",
                                           "ms": "\(Int((now - slot.loadStarted) * 1000))", "attempts": "\(slot.attempts)",
                                           "primed": "\(slot.isPrimed)", "why": slot.lastReading?.summary ?? "",
-                                          "host": slot.source?.playURL.host ?? ""])
+                                          "host": slot.source?.host ?? ""])
         slot.state = .ready
         slot.isPrimed = false
         if slot === current, lastMove == 0 { flickHold = nil }
@@ -430,7 +474,7 @@ extension PlaybackQueue {
         if network.isSatisfied, failure == .timedOut || failure.isServerTrouble || failure.subject == .absence, let rival = slot.rival, let source = slot.source {
             slot.attempts += 1
             logRetry(slot, failure, step: "rival")
-            slot.failures[source.playURL] = failure
+            slot.failures[source.id] = failure
             return use(rival, for: slot)
         }
         rememberPosition(slot)
@@ -453,8 +497,8 @@ extension PlaybackQueue {
             wayFailed(slot, failure)
             useNextSource(slot)
         } else {
-            let isFirstInRound = slot.failures.values.allSatisfy { $0.subject == .method }
-            if let source = slot.source { slot.failures[source.playURL] = failure }
+            let isFirstInRound = slot.failures.values.allSatisfy(\.isAboutTheWay)
+            if let source = slot.source { slot.failures[source.id] = failure }
             if failure == .timedOut, nextSource(of: slot)?.isDirect == true {
                 // The server hangs, and another one holds the same item. Going there at once saves seconds.
                 useNextSource(slot)
@@ -559,7 +603,7 @@ extension PlaybackQueue {
                 slot.isSlow = true
                 isChanged = true
                 SwipeMetrics.event("slot_slow", ["feed": configuration.feedName, "id": slot.identifier,
-                                                 "state": "\(slot.state)", "host": slot.source?.playURL.host ?? ""])
+                                                 "state": "\(slot.state)", "host": slot.source?.host ?? ""])
             }
         }
         if isChanged { update() }
@@ -582,7 +626,7 @@ extension PlaybackQueue {
                 // After an error of the server the player can wait for ever without asking again. This makes it ask, and costs
                 // nothing when the server is only slow. `play()` does not help.
                 slot.nudgedAt = now
-                SwipeMetrics.event("slot_nudged", ["feed": configuration.feedName, "id": slot.identifier, "host": slot.source?.playURL.host ?? ""])
+                SwipeMetrics.event("slot_nudged", ["feed": configuration.feedName, "id": slot.identifier, "host": slot.source?.host ?? ""])
                 player.playImmediately(atRate: max(player.rate, 1))
             }
         } else {

@@ -28,7 +28,7 @@ struct ItemInspector: Sendable {
     /// The status with which each address answers now.
     func statuses(of sources: [PlaybackSource], item: String) async -> [URL: Int?] {
         await withTaskGroup(of: (URL, Int?).self) { group in
-            for url in Set(sources.map(\.playURL)) {
+            for url in Set(sources.flatMap(\.addresses)) {
                 group.addTask { (url, await store.status(of: ArchiveAddress.loadable(url), item: item)) }
             }
             var found: [URL: Int?] = [:]
@@ -43,7 +43,7 @@ struct ItemInspector: Sendable {
     /// Whether a server gives out the file, with the size that the metadata states. A page about some trouble in its place
     /// makes the player say that the file is of no known kind.
     func isServed(_ file: ArchiveFile, from sources: [PlaybackSource], item: String, within seconds: Double = 15) async -> Bool {
-        let stored = StoreFile(identifier: item, name: file.name, mirrors: sources.map { ArchiveAddress.loadable($0.playURL) }, size: file.byteCount)
+        let stored = StoreFile(identifier: item, name: file.name, mirrors: sources.flatMap(\.addresses), size: file.byteCount)
         let isServed = await withTaskGroup(of: Bool.self) { group in
             // The store itself would ask for ever
             group.addTask { (try? await store.bytes(0..<16, of: stored))?.isEmpty == false }

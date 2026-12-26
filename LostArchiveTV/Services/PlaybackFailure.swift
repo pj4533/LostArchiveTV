@@ -67,6 +67,9 @@ enum PlaybackFailure: Error, Equatable {
         }
     }
 
+    /// The way of playing has failed with everything it needed, or is not in this build. The same again would end the same.
+    var isAboutTheWay: Bool { subject == .method || subject == .item }
+
     /// The server or the way to it is in trouble, and not the file or the device.
     var isServerTrouble: Bool {
         switch self {

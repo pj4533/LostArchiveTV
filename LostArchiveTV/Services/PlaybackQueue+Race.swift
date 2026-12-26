@@ -13,9 +13,9 @@ extension PlaybackQueue {
     /// Called while a slot loads.
     func startRivalIfLate(_ slot: QueueSlot) {
         guard slot.rival == nil, !slot.hadRival, !slot.isPrimed, slot.state == .buffering, network.isSatisfied,
-              memory == .normal, shortageBegan == nil, let first = slot.source,
+              memory == .normal, shortageBegan == nil, let first = slot.source, first.method == .direct,
               let source = slot.sources.first(where: {
-                  $0.isDirect && $0.file.name == first.file.name && $0.playURL != first.playURL && slot.failures[$0.playURL] == nil
+                  $0.isDirect && $0.file.name == first.file.name && $0.directURL != first.directURL && slot.failures[$0.id] == nil
               }) else { return }
         let elapsed = now - slot.loadStarted
         if network.isGenerous {
@@ -33,7 +33,7 @@ extension PlaybackQueue {
         let rival = RivalLoad(source: source, start: slot.startTime) { [weak self, weak slot] rival, failure in
             guard let self, let slot, slot.rival === rival else { return }
             if let failure {
-                if failure != .noResources { slot.failures[source.playURL] = failure }
+                if failure != .noResources { slot.failures[source.id] = failure }
                 self.endRace(slot)
             } else {
                 self.lostBytes += slot.heldBytes
@@ -46,7 +46,7 @@ extension PlaybackQueue {
                    toleranceAfter: slot.isPositioned ? .zero : Self.firstTolerance.after)
         slot.rival = rival
         SwipeMetrics.event("rival_start", ["feed": configuration.feedName, "id": slot.identifier, "ms": "\(Int(elapsed * 1000))",
-                                           "first": first.playURL.host ?? "", "second": source.playURL.host ?? "",
+                                           "first": first.host, "second": source.host,
                                            "servers": configuration.servers.summary])
     }
 
@@ -61,7 +61,7 @@ extension PlaybackQueue {
     func firstDataArrived(_ slot: QueueSlot) {
         lastPicture = now
         slot.hadPicture = true
-        if !slot.isPrimed, slot.heldBytes > 0, let host = slot.source?.playURL.host {
+        if !slot.isPrimed, slot.heldBytes > 0, let host = slot.source?.directURL?.host {
             configuration.inspector.record.noteFile(of: slot.identifier, host: host)
         }
         if !slot.isTimed, !slot.isPrimed { usedBytes += slot.heldBytes }
@@ -71,9 +71,9 @@ extension PlaybackQueue {
 
     /// Notes how long the first source took, or has taken until now.
     func noteTime(of slot: QueueSlot, atLeast least: Double = 0) {
-        guard !slot.isTimed, !slot.isPrimed, let source = slot.source else { return }
+        guard !slot.isTimed, !slot.isPrimed, let url = slot.source?.directURL else { return }
         slot.isTimed = true
-        configuration.servers.note(source.playURL, seconds: max(least, now - slot.loadStarted), duration: slot.video?.mp4File.duration)
+        configuration.servers.note(url, seconds: max(least, now - slot.loadStarted), duration: slot.video?.mp4File.duration)
     }
 
     /// Lets the rival go.
@@ -94,8 +94,7 @@ extension PlaybackQueue {
         logEnd(slot, rival, winner: "second")
         slot.releasePlayer()
         slot.forgetData()
-        slot.source = rival.source
-        slot.video = slot.video?.playing(from: rival.source, asset: rival.asset)
+        setSource(slot, rival.source, video: slot.video?.playing(from: rival.source, asset: rival.asset))
         slot.state = .buffering
         slot.holdsData = true
         slot.hadRival = true

@@ -42,7 +42,7 @@ enum SwipeMetrics {
         event("landed", ["id": slot.identifier, "slot": "\(slot.number)", "dir": how, "feed": feed, "ready": "\(slot.isReady)",
                          "state": slot.landingState,
                          "age_ms": slot.loadBegan.map { "\(Int((start - $0) * 1000))" } ?? "",
-                         "host": slot.source?.playURL.host ?? "",
+                         "host": slot.source?.host ?? "",
                          "buffered": String(format: "%.1f", slot.bufferedAhead),
                          "itemStatus": "\(slot.lastReading?.status.rawValue ?? -1)",
                          "landing": landing, "kind": slot.kindName, "method": slot.methodName, "prepared": "\(slot.isSwipeReady)"])

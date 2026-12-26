@@ -127,7 +127,9 @@ final class PlaybackQueue: ObservableObject {
         /// Waits between rounds of attempts. The last one repeats.
         var backoff = [1.0, 2, 4, 8, 15, 30, 60]
         /// The ways to play a file that are switched on.
-        var methods: Set<PlaybackMethod> = [.direct]
+        var methods = MethodRouter.Settings.app.methods
+        /// The films that are played from the byte store.
+        var films = FilmSessions.shared
         /// Who asks the servers when a video seems to be gone, and what that takes to be true.
         var inspector = ItemInspector.shared
         var proof = Proof.Rules()
