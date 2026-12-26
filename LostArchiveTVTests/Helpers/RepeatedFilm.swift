@@ -36,7 +36,10 @@ struct RepeatedFilm: Sendable {
     ///   - isPlain: the sound is not compressed. Each of its 48,000 moments a second is a sample, and a packet is a chunk of them for
     ///     the tenth of a second that a picture lasts.
     ///   - pause: packets of sound that are missing in the middle. The one before lasts until the next one, as in real films.
-    init(times: Int, isApart: Bool = false, ballast: Int = 0, hasIndexAtEnd: Bool = false, soundAhead: Int = 0, isPlain: Bool = false, pause: Range<Int> = 0..<0) async throws {
+    ///   - hasHoles: in every fourth second there are five holes of 1.4 packets, as where a recording lost some. The sound has its place
+    ///     wherever there is any.
+    init(times: Int, isApart: Bool = false, ballast: Int = 0, hasIndexAtEnd: Bool = false, soundAhead: Int = 0, isPlain: Bool = false, pause: Range<Int> = 0..<0,
+         hasHoles: Bool = false) async throws {
         let clip = try Data(contentsOf: try MP4Suites.MP4IndexTests.clip("carried-aac.mp4")), index = try await MP4Suites.MP4IndexTests.open(clip)
         guard index.tracks.count == 2, index.tracks[0].kind == .picture else { throw MP4Error.damaged("not the expected clip") }
         let pictures = try await index.reader(for: index.tracks[0]).samples(0..<Int.max)
@@ -69,12 +72,26 @@ struct RepeatedFilm: Sendable {
             }
         }
 
-        if !pause.isEmpty {
-            var number = -1
-            order.removeAll { sample in
-                if !sample.isPicture { number += 1 }
-                return !sample.isPicture && pause.contains(number)
+        // How long each packet lasts until the next one, in packets, and which are gone
+        var lasting: [Double] = [], gone = Set(pause)
+        if hasHoles {
+            for time in 0..<times {
+                // Between the tone after the first second and the one after the third
+                var number = 125 * time / 2 + 21
+                for missing in [1, 1, 2, 1, 2] {
+                    number += 1
+                    gone.formUnion(number + 1...number + missing)
+                    number += missing + 1
+                }
             }
+        }
+        var number = -1
+        order.removeAll { sample in
+            guard !sample.isPicture else { return false }
+            number += 1
+            guard gone.contains(number) else { lasting.append(1); return false }
+            if !hasHoles { lasting[lasting.count - 1] += 1 } else if !gone.contains(number - 1) { lasting[lasting.count - 1] = 2.4 }
+            return true
         }
 
         func moov(_ start: Int) -> (Data, [[Int]]) {
@@ -91,13 +108,17 @@ struct RepeatedFilm: Sendable {
                 let isPlain = isPlain && number == 1, samples = isPlain ? count * Self.plainChunk : count, unit = isPlain ? 48_000 : Int(track.timescale)
                 let duration = isPlain ? 1 : Int(number == 0 ? pictures[0].duration : packets[0].duration), start = number == 0 ? pictures[0].offset : isPlain ? 0 : 1024
                 let list = isPlain ? Data() : Data(MP4Writer.table("    ", 0, sizes[number]).dropFirst(16))
-                let durations = number == 0 || pause.isEmpty ? MP4Writer.table("stts", 1, [samples, duration])
-                    : MP4Writer.table("stts", 3, [pause.lowerBound - 1, duration, 1, duration * (pause.count + 1), samples - pause.lowerBound, duration])
+                let rows = lasting.reduce(into: [(count: Int, duration: Int)]()) { rows, packets in
+                    let long = Int((packets * Double(duration)).rounded())
+                    if rows.last?.duration == long { rows[rows.count - 1].count += 1 } else { rows.append((1, long)) }
+                }
+                let durations = number == 0 || isPlain ? MP4Writer.table("stts", 1, [samples, duration])
+                    : MP4Writer.table("stts", rows.count, rows.flatMap { [$0.count, $0.duration] })
                 let tables = MP4Build.box("stbl", isPlain ? Self.plainDescription : track.descriptions, durations, extra,
                                           MP4Writer.table("stsc", 1, [1, samples / count, 1]),
                                           MP4Build.full("stsz", MP4Build.number(isPlain ? 2 : 0, 4), MP4Build.number(samples, 4), list),
                                           MP4Writer.table("stco", count, places[number]))
-                let head = MP4Build.full("mdhd", Data(count: 8), MP4Build.number(unit, 4), MP4Build.number((samples + (number == 0 ? 0 : pause.count)) * duration, 4), Data(count: 4))
+                let head = MP4Build.full("mdhd", Data(count: 8), MP4Build.number(unit, 4), MP4Build.number((samples + (number == 0 ? 0 : gone.count)) * duration, 4), Data(count: 4))
                 let handler = MP4Build.full("hdlr", Data(count: 4), Data((number == 0 ? "vide" : "soun").utf8), Data(count: 13))
                 let place = MP4Build.box("dinf", MP4Build.full("dref", MP4Build.number(1, 4), MP4Build.full("url ", flags: 1)))
                 let kind = number == 0 ? MP4Build.full("vmhd", flags: 1, Data(count: 8)) : MP4Build.full("smhd", Data(count: 4))

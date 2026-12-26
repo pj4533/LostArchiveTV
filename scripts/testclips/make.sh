@@ -116,6 +116,9 @@ ff -i flash-and-beep.wmv -an -vf "setpts=PTS-STARTPTS" "${x264[@]}" -g 50 "$tmp/
 he=(-i "$tmp/flash.mp4" -i "$tmp/beep.m4a" -map 0:v -map 1:a -map_metadata -1 -c copy -fflags +bitexact)
 ff "${he[@]}" mkv-he-aac.mkv
 ff "${he[@]}" -mpegts_m2ts_mode 0 -f mpegts ts-he-aac.m2ts
+# VP6 in Flash, which FFmpeg cannot make either. Both the encoder and the decoder of MP3 delay the sound, together by 1105 samples
+ff -f lavfi -i "aevalsrc='between(mod(t+1105/22050,2),1,1.2)*0.5*sin(2*PI*1000*(t+1105/22050))':s=22050:d=12" -c:a libmp3lame -b:a 16k -write_xing 0 -id3v2_version 0 -write_id3v1 0 -flags:a +bitexact "$tmp/tones.mp3"
+python3 "$here/vp6.py" "$tmp/tones.mp3" flv-vp6.flv
 # A DVD image. hdiutil writes the date into it, so this one file differs from run to run.
 mkdir -p "$tmp/dvd/VIDEO_TS"
 ff "${mux[@]}" -c:v mpeg2video -b:v 100k -g 12 -bf 2 -flags:v +bitexact -c:a mp2 -ar 48000 -b:a 32k -flags:a +bitexact -f vob "$tmp/dvd/VIDEO_TS/VTS_01_1.VOB"
@@ -136,6 +139,16 @@ carriedpicture() { n="$1"; shift; ff -f lavfi -i "$flash" -f lavfi -i "$(tone 16
 carriedsound aac.mp4 16000 -c:a aac -b:a 16k
 carriedsound aac-surround.mp4 48000 -c:a aac -ac 6 -b:a 48k
 carriedsound aac.mov 16000 -c:a aac -b:a 16k
+# HE-AAC, which FFmpeg cannot make, and the one for two channels. The header says what it is
+for kind in "aach 48000 he-aac" "aacp 32000 he-aac-v2"; do
+  read -r code bits name <<< "$kind"
+  ff -f lavfi -i "$(tone 48000)" -ac 2 "$tmp/$name.wav"; afconvert -f mp4f -d $code -b $bits "$tmp/$name.wav" "$tmp/$name.m4a"
+  ff -f lavfi -i "$flash" -i "$tmp/$name.m4a" "${h264[@]}" -c:a copy -map_metadata -1 "${index[@]}" "carried-$name.mp4"
+done
+# Twice as long, and between the tones packets of the sound are missing: two of every five
+ff -stream_loop 1 -i carried-he-aac.mp4 -map 0:v -an -c copy "$tmp/twice.mp4"
+ff -f lavfi -i "aevalsrc='between(mod(t,2),1,1.2)*0.5*sin(2*PI*1000*t)':s=48000:d=8" -ac 2 "$tmp/twice.wav"; afconvert -f mp4f -d aach -b 48000 "$tmp/twice.wav" "$tmp/twice.m4a"
+ff -i "$tmp/twice.mp4" -i "$tmp/twice.m4a" -map 0:v -map 1:a -c copy -bsf:a "noise=drop='(lt(mod(n*2048/48000,2),0.85)+gt(mod(n*2048/48000,2),1.4))*lt(mod(n,5),2)*gt(n,6)'" -map_metadata -1 "${index[@]}" he-aac-holes.mp4
 carriedsound ac3.mp4 32000 -c:a ac3 -b:a 32k
 carriedsound eac3.mp4 32000 -c:a eac3 -b:a 32k
 carriedsound mp3.mp4 44100 -c:a libmp3lame -b:a 32k

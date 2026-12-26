@@ -25,9 +25,14 @@ AVPlayer is in `docs/media_server.md`.
   had ended, or stands still for ever after a jump to it. Where the sound is missing there is silence in the same codec
   (`SampleEntry+Silence`), and where the picture is missing, the last keyframe stands. A film whose silence is not known is refused.
 - **No gap in the sound.** AVPlayer plays one packet right after the other, whatever their times say, until the next jump. A pause of 1.5 s
-  in one packet made all sound behind it come 1.5 s early, and late sound came up to a packet early. So `SilentPackets` counts silence
-  back from the sound behind it, through all fragments between. Before the first sound that is exact. In a pause it is wrong by at most
-  half a packet, 11 ms at 48 kHz. Kinds whose silence is not known are refused when they have a pause.
+  in one packet made all sound behind it come 1.5 s early, and what is left of many small holes adds up. So nothing is left.
+  `SoundLayout` gives each pause the number of silent packets that brings the sound nearest to its time, counting from the start of the
+  film, and moves the sound itself by the rest: at most half a packet (11 ms at 48 kHz), and never more than 32 ms early. `SilentPackets`
+  counts the silence back from the sound behind it, through all fragments between. Before the first sound that is exact. Kinds whose
+  silence is not known are refused when their pauses together would make sound more than 45 ms early.
+- **HE-AAC that the header names is stated 962 samples later** (`SampleEntry.isEarlyBy`, 20 ms at 48 kHz). AVPlayer leaves out that much
+  more of it at the start. In one start of several, and after most jumps up to the next fragment, it does not, and the sound is 20 ms
+  late. Its silence is HE-AAC too: with plain AAC in between, Apple's decoder lost a packet of 43 ms now and then.
 - **One duration and one size for all samples of a run that are alike.** In uncompressed sound every moment is a sample. With a row for each,
   AVPlayer took longer to read a fragment of 2 s than to play it, and stood still after a jump.
 

@@ -64,7 +64,7 @@ struct IndexedFilm: Sendable {
                                            header: pictureTrack.header, shift: plan.pictureShift)]
         if let soundTrack, let soundEntry {
             tracks.append(.init(id: soundTrack.id, isPicture: false, timescale: soundTrack.timescale, entry: soundEntry,
-                                header: soundTrack.header, shift: plan.soundShift))
+                                header: soundTrack.header, shift: plan.soundShift + Int64((soundEntry.isEarlyBy * Double(soundTrack.timescale)).rounded())))
         }
         plan = try await Self.existing(plan, index, picture, soundReader)
         silence = try await Self.silence(for: soundEntry, soundReader, plan, index, content)
@@ -75,8 +75,9 @@ struct IndexedFilm: Sendable {
         if let most = plan.pieces.map(\.sound.count).max(), most > MP4SampleReader.mostSamples {
             throw MP4Error.tooLarge("a fragment with \(most) samples of sound")
         }
-        // AVPlayer would close a pause and play the rest of the sound that much earlier
-        if let times = soundReader?.times, let soundTrack, silence == nil, times.longestDuration - (times.usualDuration ?? 0) > soundTrack.timescale / 5 {
+        // AVPlayer would close its pauses and play the rest of the sound that much earlier
+        if let soundReader, silence == nil, let first = plan.pieces.first, let last = plan.pieces.last,
+           SoundLayout.isEarlyWithoutSilence(soundReader.times, sound: first.sound.lowerBound..<last.sound.upperBound, timescale: soundReader.track.timescale) {
             throw MP4Error.unsupported("sound of kind \(soundEntry?.format ?? "") with a pause")
         }
         self.index = index
@@ -147,13 +148,13 @@ struct IndexedFilm: Sendable {
     private static func silence(for entry: SampleEntry?, _ reader: MP4SampleReader?, _ plan: FragmentPlan, _ index: MP4Index,
                                 _ content: any ByteRangeReader) async throws -> SilentPackets? {
         guard let entry, let reader, let sample = try await reader.samples(0..<1).first, index.holds(sample), sample.size > 0, sample.size <= mostSample,
-              let duration = reader.times.usualDuration, let first = plan.pieces.first, let last = plan.pieces.last else { return nil }
+              let first = plan.pieces.first, let last = plan.pieces.last else { return nil }
         // Only MP3 needs to see it, and there it has been read already
         let packet = entry.format == ".mp3" ? try await content.exactly(sample.place..<sample.place + Int64(sample.size)) : Data(count: sample.size)
-        return entry.silence(like: packet).map {
-            SilentPackets(packet: $0, duration: duration, times: reader.times, sound: first.sound.lowerBound..<last.sound.upperBound, mostBytes: mostFragment,
-                          moment: reader.track.timescale / 5)
-        }
+        guard let silence = entry.silence(like: packet) else { return nil }
+        let sound = first.sound.lowerBound..<last.sound.upperBound
+        guard let layout = SoundLayout(reader.times, sound: sound, timescale: reader.track.timescale) else { throw MP4Error.damaged("no order in the times of the sound") }
+        return SilentPackets(packet: silence, layout: layout, sound: sound, mostBytes: mostFragment, moment: reader.track.timescale / 5)
     }
 
     // MARK: - Fragments
@@ -261,7 +262,7 @@ struct IndexedFilm: Sendable {
     }
 }
 
-private extension MP4Sample {
+extension MP4Sample {
     func moved(to time: Int64, duration: Int64) -> MP4Sample {
         MP4Sample(number: number, time: time, duration: duration, offset: offset, place: place, size: size, isKey: isKey, description: description)
     }

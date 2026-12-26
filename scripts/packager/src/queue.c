@@ -36,6 +36,14 @@ packager_result queue_put(struct queue *queue, int index, AVPacket *packet, int6
     return PACKAGER_OK;
 }
 
+void queue_remove(struct queue *queue, int index) {
+    struct entry *entry = queue_at(queue, index);
+    if (!entry) return;
+    queue->bytes -= entry->packet->size;
+    av_packet_free(&entry->packet);
+    memmove(entry, entry + 1, (--queue->count - index) * sizeof *entry);
+}
+
 double queue_last(const struct queue *queue, AVRational unit) {
     const struct entry *last = queue_at(queue, queue->count - 1);
     return last ? seconds_of(last->place, unit) : -INFINITY;

@@ -53,13 +53,41 @@ struct MP4Times: Sendable {
     var usualDuration: Int64? {
         var counts: [Int64: Int] = [:]
         for (row, duration) in durations.enumerated() where duration > 0 {
-            counts[duration, default: 0] += (row + 1 < firsts.count ? firsts[row + 1] : sampleCount) - firsts[row]
+            counts[duration, default: 0] += count(of: row)
         }
         return counts.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key
     }
 
-    /// The longest that a sample lasts before the next one comes.
-    var longestDuration: Int64 { zip(firsts, durations).reduce(0) { $1.0 < sampleCount - 1 ? max($0, $1.1) : $0 } }
+    /// How long a packet of sound really lasts, when most of them have this duration. In units as rough as a millisecond, 21.33 are
+    /// written as 21, 21 and 22.
+    func trueDuration(_ usual: Int64) -> Double {
+        let near = usual / 100 + 1
+        var time: Int64 = 0, count: Int64 = 0
+        for (row, duration) in durations.enumerated() where abs(duration - usual) <= near && usual > 1 {
+            let samples = Int64(self.count(of: row))
+            time += samples * duration
+            count += samples
+        }
+        return count > 0 ? Double(time) / Double(count) : Double(usual)
+    }
+
+    /// Samples that follow each other and last equally long.
+    struct Row: Sendable {
+        let samples: Range<Int>
+        let start: Int64
+        let duration: Int64
+    }
+
+    /// All of them that have samples of a range, as far as they do.
+    func rows(within samples: Range<Int>) -> some Sequence<Row> {
+        let rows = samples.isEmpty || firsts.isEmpty ? 0..<0 : row(of: samples.lowerBound)..<row(of: samples.upperBound - 1) + 1
+        return rows.lazy.map { row in
+            let first = max(samples.lowerBound, firsts[row]), end = min(samples.upperBound, firsts[row] + count(of: row))
+            return Row(samples: first..<max(first, end), start: time(of: first), duration: durations[row])
+        }
+    }
+
+    private func count(of row: Int) -> Int { (row + 1 < firsts.count ? firsts[row + 1] : sampleCount) - firsts[row] }
 
     private func row(of sample: Int) -> Int { max(0, firsts.countUpTo(sample) - 1) }
 

@@ -156,9 +156,10 @@ extension QueueSuites {
             }
         }
 
-        /// The same for sound that is only copied. AVPlayer plays AAC earlier than its times say, and HE-AAC still earlier.
-        @Test(arguments: [("flash-and-beep", "mkv"), ("mkv-he-aac", "mkv"), ("ts-he-aac", "m2ts")])
-        func flashAndBeep_comeTogether_whereNothingIsConverted(name: String, type: String) async throws {
+        /// The same for sound that is only copied. AVPlayer plays AAC earlier than its times say, and HE-AAC still earlier. When the header
+        /// names HE-AAC, the reader for files does not leave out as much as the player (`CarriedFormatTests.heAAC_isHeardInTime`).
+        @Test(arguments: [("flash-and-beep", "mkv", 0), ("mkv-he-aac", "mkv", 962.0 / 48_000), ("ts-he-aac", "m2ts", 0)])
+        func flashAndBeep_comeTogether_whereNothingIsConverted(name: String, type: String, readerIsLate: Double) async throws {
             let clip = try await PackagedClip(name, type: type)
 
             let decoded = try await whole(clip)
@@ -167,7 +168,7 @@ extension QueueSuites {
             #expect(film.copiesSound && !film.convertsPicture)
             let flashes = zip(decoded.pictures, decoded.looks).filter { $0.1.brightness > 128 }.map(\.0)
             #expect(flashes.count == 12 && decoded.beeps.count == 12, "\(flashes) \(decoded.beeps)")
-            for (flash, beep) in zip(flashes, decoded.beeps) { #expect(abs(flash - beep) < 0.01, "\(flash) and \(beep)") }
+            for (flash, beep) in zip(flashes, decoded.beeps) { #expect(abs(flash + readerIsLate - beep) < 0.01, "\(flash) and \(beep)") }
         }
 
         // MARK: - Shape

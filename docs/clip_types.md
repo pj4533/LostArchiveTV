@@ -102,7 +102,7 @@ For the playback methods that are being built. Most have no test of their own ye
 `carried-*` are 4 s of a grey picture that turns white after 1 and 3 s, with a tone at the same moments. Each has another kind of
 picture or sound. `CarriedFormatTests` plays them through `IndexedSession`, looks for the white and listens for the tone.
 `CarriedFormats` holds exactly the kinds that pass. To allow one more, add a clip to `make.sh`, its name to the test, and the kind to
-the list. `carried-long-sound`, `carried-short-sound` and `carried-short-ac3` have sound that is longer or shorter than the picture.
+the list. `carried-he-aac` and `carried-he-aac-v2` are HE-AAC that the header names. `he-aac-holes` is twice as long and lacks packets between the tones. `carried-long-sound`, `carried-short-sound` and `carried-short-ac3` have sound that is longer or shorter than the picture.
 
 The disc image holds the date it was made, so it alone differs from one run of `make.sh` to the next.
 

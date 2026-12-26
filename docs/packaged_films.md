@@ -83,13 +83,19 @@ packets -> decoder (FFmpeg, dav1d) -> whole pictures (bwdif) -> size, shape, tur
   that is wrong; the right one is read from inside the picture (`correct_real_time`).
 - **After a jump** the decoder is a new one, because some old decoders stay at their end when they are only flushed. It gets
   the colour table again, which readers tell only once.
-- **AAC, copied or converted, is stated 2112 samples later than it belongs** (`AAC_IS_EARLY_BY`). AVPlayer takes that many
-  samples for the silence of an encoder in every fragmented film, also after a jump, whatever an edit list says. For HE-AAC
-  it is more (`sound_look_at`): 2112 of the slow rate, which are 4224, when nothing says that it is HE-AAC, and 5186 when
-  the header does. Measured in AVPlayer on a Mac with AAC-LC of 22 to 48 kHz and HE-AAC (v1, v2, each way to say it) of 32
-  to 48 kHz: without this, sound was 44 to 132 ms early, with it the beeps are on the flashes, as in the plain MP4 file. FFmpeg's own tools do not do that, so for
-  them the pieces seem to have late sound. AC-3 needs nothing.
-- **Sound** is laid exactly at its time after a jump. A distance that stays (more than 30 ms, four times in a row) is
+- **AAC, copied or converted, is stated 2112 samples later than it belongs** (`AAC_IS_EARLY_BY`). AVPlayer takes that many samples
+  for the silence of an encoder in every fragmented film, also after a jump, whatever an edit list says. For HE-AAC it is more
+  (`sound_look_at`): 2112 of the slow rate, which are 4224, when nothing says that it is HE-AAC, and 5186 when the header does. In
+  one start of several, and after a jump up to the next piece, AVPlayer takes 4224 all the same: 20 ms late. Measured in AVPlayer
+  on a Mac with AAC-LC of 22 to 48 kHz and HE-AAC (v1, v2, each way to say it) of 32 to 48 kHz: without this, sound was 44 to 132
+  ms early, with it the beeps are on the flashes, as in the plain MP4 file. FFmpeg's own tools do not do that, so for them the
+  pieces seem to have late sound. AC-3 needs nothing.
+- **Copied sound has no holes** (`fill.c`), for the same reason and in the same way as in `docs/indexed_films.md`: AVPlayer closes
+  every hole until the next jump. Silence is counted so that the next real packet comes nearest to its time, and that packet is
+  moved by the rest. Pieces are made in any order and have to fit, so all packets lie on one grid, which begins with the first
+  sound of the film. Every packet states its own length: a last one that was stated 5 ms shorter was cut, in every piece. Four
+  packets have to agree before anything is moved, because in recordings of broadcasts the times of single ones are off.
+- **Converted sound** is laid exactly at its time after a jump. A distance that stays (more than 30 ms, four times in a row) is
   corrected, for example after the first packet of WMA.
 
 `ConverterTurn` lets one film at a time convert, one piece at a time. The film on screen comes first and interrupts others;

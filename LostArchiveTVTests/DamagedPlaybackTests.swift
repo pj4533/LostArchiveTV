@@ -92,13 +92,30 @@ extension QueueSuites {
             withExtendedLifetime(web) {}
         }
 
+        /// The same as `filmWithManyHolesInItsSound_playsPackaged`.
+        @Test func filmWithManyHolesInItsSound_playsFromItsIndex() async throws {
+            let film = Damage.Film(data: try await RepeatedFilm(times: 5, hasHoles: true).data, seconds: 20)
+            let (session, web) = try await IndexedSession.serving(film.data)
+            try await play(session, film, tolerance: 0.05)
+            await session.end()
+            withExtendedLifetime(web) {}
+        }
+
         #if canImport(Packager)
         @Test(arguments: Damage.allCases)
         func film_playsPackaged(_ damage: Damage) async throws {
             // The metadata state the length of the whole film
             let film = try await damage.film(), clip = try await PackagedClip("", type: "", content: film.data, statedSeconds: 12, unindexed: .init(known: film.known))
-            // In every other part of the clip the tone is 32 ms early by itself, and the tap hears in steps. Without the shift for AAC it is 132 ms
-            try await play(clip.film, film, tolerance: damage == .noIndex ? nil : 0.1)
+            try await play(clip.film, film, tolerance: damage == .noIndex ? nil : 0.05)
+            await clip.film.close()
+        }
+
+        /// Five holes in every fourth second, none of them a whole number of packets. The player closes what is left of each, until
+        /// the next jump: without silence that makes up for it, the last tone comes a second early.
+        @Test func filmWithManyHolesInItsSound_playsPackaged() async throws {
+            let film = Damage.Film(data: try await RepeatedFilm(times: 5, hasHoles: true).data, seconds: 20)
+            let clip = try await PackagedClip("", type: "", content: film.data, statedSeconds: film.seconds)
+            try await play(clip.film, film, tolerance: 0.05)
             await clip.film.close()
         }
 
