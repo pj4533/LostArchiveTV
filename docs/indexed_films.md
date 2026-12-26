@@ -24,6 +24,12 @@ AVPlayer is in `docs/media_server.md`.
 - **Picture and sound in every fragment**, when the film has both. At a fragment that lacks one of them, AVPlayer stops as if the film
   had ended, or stands still for ever after a jump to it. Where the sound is missing there is silence in the same codec
   (`SampleEntry+Silence`), and where the picture is missing, the last keyframe stands. A film whose silence is not known is refused.
+- **No gap in the sound.** AVPlayer plays one packet right after the other, whatever their times say, until the next jump. A pause of 1.5 s
+  in one packet made all sound behind it come 1.5 s early, and late sound came up to a packet early. So `SilentPackets` counts silence
+  back from the sound behind it, through all fragments between. Before the first sound that is exact. In a pause it is wrong by at most
+  half a packet, 11 ms at 48 kHz. Kinds whose silence is not known are refused when they have a pause.
+- **One duration and one size for all samples of a run that are alike.** In uncompressed sound every moment is a sample. With a row for each,
+  AVPlayer took longer to read a fragment of 2 s than to play it, and stood still after a jump.
 
 All times in fragments are 10 s later than in the film, because they cannot be negative. AVPlayer counts from the first.
 
@@ -37,7 +43,7 @@ keyframes. Nothing is ever left out silently.
 An upload that broke off is as long as what there is of it: the last sample of every fragment on the list is in the file.
 
 A damaged index can promise anything. `MP4Error.tooLarge` stands for films of more than 48 hours or 100,000 fragments, fragments of
-more than 32 MB and single samples of more than 16 MB. Nothing is loaded for them.
+more than 32 MB, or of a million samples of sound, and single samples of more than 16 MB. Nothing is loaded for them.
 
 ## Listening to a player in tests
 

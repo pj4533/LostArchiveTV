@@ -25,6 +25,13 @@ struct FragmentWriter: Sendable {
         var samples: [MP4Sample]
         /// When the last sample ends, in the time of the track.
         let end: Int64
+
+        /// What all samples have in common, when they follow each other and are equally large and long.
+        fileprivate var alike: (duration: Int64, size: Int)? {
+            guard !track.isPicture, let first = samples.first, first.duration > 0, end - first.time == Int64(samples.count) * first.duration,
+                  samples.allSatisfy({ $0.size == first.size && $0.duration == first.duration }) else { return nil }
+            return (first.duration, first.size)
+        }
     }
 
     /// Sound begins a little before the film, and pictures are decoded before they are shown. The times in a fragment cannot be
@@ -79,6 +86,14 @@ struct FragmentWriter: Sendable {
         for run in runs {
             let track = run.track, time = (run.samples.first?.time ?? 0) + track.shift + base * track.timescale
             guard time >= 0 else { throw MP4Error.damaged("a sample long before the film") }
+            if let (duration, size) = run.alike {
+                // Every moment of uncompressed sound is a sample. With a row for each, AVPlayer needs longer to read a fragment than to play it
+                parts.append(MP4Build.box("traf", MP4Build.full("tfhd", flags: 0x20018, MP4Build.number(track.id, 4), MP4Build.number(Int(duration), 4), MP4Build.number(size, 4)),
+                                          MP4Build.full("tfdt", version: 1, MP4Build.number(Int(time), 8)),
+                                          MP4Build.full("trun", version: 1, flags: 1, MP4Build.number(run.samples.count, 4), MP4Build.number(place, 4))))
+                place += run.samples.count * size
+                continue
+            }
             // What a row holds: duration, size, and for pictures flags and the time until it is shown
             var rows = Data(capacity: run.samples.count * 16)
             for (index, sample) in run.samples.enumerated() {
