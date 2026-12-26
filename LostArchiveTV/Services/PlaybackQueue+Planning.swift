@@ -199,6 +199,8 @@ extension PlaybackQueue {
 
         let upcoming = isForward ? ahead : behind.reversed(), passed = isForward ? behind.reversed() : ahead
         let depth = primeDepth
+        countStore()
+        forgetEmptyMarks()
         shareData()
         let wanted = shortageBegan != nil ? [] : interleave(stockWindow(upcoming, depth.travel), stockWindow(passed, depth.other), isEven: false)
             .filter { !liveIDs.contains($0.id) }
@@ -263,17 +265,14 @@ extension PlaybackQueue {
     ///   - others: all of them. What is downloaded costs nothing more, and after a long run of flicks the way back is as long.
     private func affordable(_ wanted: [QueueSlot], others: [QueueSlot]) -> (stock: [QueueSlot], kept: Set<UUID>) {
         guard memory == .normal else { return ([], []) }
+        let liveSlots = allSlots.filter { liveIDs.contains($0.id) && $0.holdsData }
         // Shared with one that counts already
-        var counted = Set<ObjectIdentifier>()
-        let live = allSlots.reduce(Int64(0)) { sum, slot in
-            guard liveIDs.contains(slot.id), slot.holdsData, let asset = slot.video?.asset,
-                  counted.insert(ObjectIdentifier(asset)).inserted else { return sum }
-            return sum + slot.heldBytes
-        }
+        var counted = Set(liveSlots.compactMap(holding))
         let most = mostBytes
         plannedBytes = most
-        let limit = max(most / 4, most - live)
+        let limit = max(most / 4, most - heldBytes(of: liveSlots))
         var bytes: Int64 = 0
+        var heavy = Set<String>()
         /// A little more to stay than to come in. Otherwise one that turns out larger than expected is loaded for nothing.
         func fits(_ size: Int64, isLoaded: Bool) -> Bool {
             guard bytes + size <= (isLoaded ? limit / 4 * 5 : limit) else { return false }
@@ -282,9 +281,14 @@ extension PlaybackQueue {
         }
         var kept = Set<UUID>()
         let stock = wanted.filter { slot in
-            if slot.isPrimed, let asset = slot.video?.asset, !counted.insert(ObjectIdentifier(asset)).inserted { return true }
-            let known = slot.isPrimed && slot.heldBytes > 0 ? slot.heldBytes : slot.knownBytes
-            return fits(known ?? typicalBytes, isLoaded: slot.isPrimed || slot.state == .buffering)
+            if slot.isPrimed, let data = holding(slot), !counted.insert(data).inserted { return true }
+            let film = heavyFilm(slot)
+            if let film, !heavy.contains(film), heavy.count >= Self.heavyFilms { return false }
+            let held = heldBytes(of: slot)
+            let known = slot.isPrimed && held > 0 ? held : slot.knownBytes
+            guard fits(known ?? typicalBytes, isLoaded: slot.isPrimed || slot.state == .buffering) else { return false }
+            if let film { heavy.insert(film) }
+            return true
         }
         kept.formUnion(stock.map(\.id))
         let tried = Set(wanted.map(\.id)).union(liveIDs)
@@ -292,16 +296,60 @@ extension PlaybackQueue {
         // For those without a known size, only the distance is left to go by
         let near = Set((ahead.prefix(configuration.primeDepth) + behind.suffix(configuration.primeDepth)).map(\.id))
         for slot in others.prefix(reach) where slot.holdsData && !tried.contains(slot.id) {
-            guard let asset = slot.video?.asset, slot.heldBytes > 0 || near.contains(slot.id) else { continue }
-            if !counted.insert(ObjectIdentifier(asset)).inserted || fits(slot.heldBytes, isLoaded: true) { kept.insert(slot.id) }
+            let held = heldBytes(of: slot)
+            guard let data = holding(slot), held > 0 || near.contains(slot.id) else { continue }
+            if !counted.insert(data).inserted || fits(held, isLoaded: true) { kept.insert(slot.id) }
         }
         return (stock, kept)
     }
 
+    // MARK: - What is held
+
+    /// Heavy films in the stock at the same time, and from how many bits a second a film is one. Two groups of pictures of such a
+    /// film can take 24 MB. Only films from the byte store: the others stop by their size.
+    private static let heavyFilms = 2
+    private static let heavyBitrate = 4_000_000.0
+
+    private func heavyFilm(_ slot: QueueSlot) -> String? {
+        guard slot.isStored, let file = slot.source?.file, file.averageBitrate ?? 0 >= Self.heavyBitrate else { return nil }
+        return "\(slot.identifier)/\(file.name)"
+    }
+
+    /// What holds the data of a slot. Several slots can have it in common: a film from the byte store is in its session,
+    /// and everything else in the asset.
+    private func holding(_ slot: QueueSlot) -> ObjectIdentifier? {
+        slot.isStored ? slot.session.map(ObjectIdentifier.init) : slot.video.map { ObjectIdentifier($0.asset) }
+    }
+
+    /// A film grows and shrinks without its slot, which has no player to tell it.
+    private func heldBytes(of slot: QueueSlot) -> Int64 { slot.isStored ? slot.session?.heldBytes ?? 0 : slot.heldBytes }
+
+    /// What these videos hold together. What two of them share counts once.
+    func heldBytes(of slots: [QueueSlot]) -> Int64 {
+        Dictionary(slots.compactMap { slot in holding(slot).map { ($0, heldBytes(of: slot)) } }, uniquingKeysWith: max).values.reduce(0, +)
+    }
+
+    /// The blocks of the byte store are part of what all videos may hold, and it gets its share of that. Only once a film needs
+    /// it: most feeds have none.
+    private func countStore() {
+        guard configuration.mostBytes == nil, allSlots.contains(where: { $0.session != nil }) else { return }
+        ledger.count(configuration.films)
+    }
+
+    /// After a memory warning the pieces of a film without a player are gone, see `FilmSessions.memoryIsTight()`. It is primed in
+    /// name only, and has to load again, mostly from disk.
+    private func forgetEmptyMarks() {
+        for slot in behind + ahead where isPrimedInNameOnly(slot) { slot.isPrimed = false }
+    }
+
+    private func isPrimedInNameOnly(_ slot: QueueSlot) -> Bool {
+        memory != .normal && slot.isStored && slot.isPrimed && slot.state == .idle && slot.session?.heldBytes ?? 0 == 0
+    }
+
     /// All players, also those of second attempts from another server.
-    /// A film that is opening is about to have one.
+    /// A film that is opening is about to have one, unless it only gets its first seconds.
     var playerCount: Int {
-        allSlots.reduce(0) { $0 + ($1.player == nil && $1.opening == nil ? 0 : 1) + ($1.rival == nil ? 0 : 1) } + (slimming == nil ? 0 : 1)
+        allSlots.reduce(0) { $0 + ($1.player == nil && ($1.opening == nil || $1.isPreparing) ? 0 : 1) + ($1.rival == nil ? 0 : 1) } + (slimming == nil ? 0 : 1)
     }
 
     /// Neighbours that are primed get their players at once. Loads further away wait for that, the furthest first. They go on
@@ -325,7 +373,7 @@ extension PlaybackQueue {
         // its player it never would be. The same when the one on screen cannot be played: in Home, only a ready one takes its
         // place.
         guard slot.isPrimed || slot.isReady, slot !== current, let current, !current.isUnavailable else { return false }
-        let isEnough = !network.isGenerous || slot.isSlim || slot.heldBytes > configuration.fullBytes
+        let isEnough = !network.isGenerous || slot.isSlim || heldBytes(of: slot) > configuration.fullBytes
         // With memory to spare they keep their players on wifi. Getting one back takes a few tenths of a second, which is
         // what the swipe after a minute on one video waited for.
         // Not behind another screen, such as the trim screen, which needs the memory itself.
@@ -336,7 +384,7 @@ extension PlaybackQueue {
         return isFlicking ? slot.player == nil : isEnough
     }
 
-    /// Takes the players away from the neighbours that have loaded enough.
+    /// Called with every tick. Takes the players away from the neighbours that have loaded enough. Loads again what a memory warning took from films.
     func restNeighbours() {
         // Not while the pages move
         guard !isInteracting, isPaused || now - lastMove > 0.3 else { return }
@@ -355,6 +403,8 @@ extension PlaybackQueue {
             isChanged = true
         }
         if isChanged { publish() }
+        // Paused, nothing would load again
+        if !isPaused, (behind + ahead).contains(where: isPrimedInNameOnly) { update() }
     }
 
     /// A finger is on the video. By the time it lets go, the next and previous videos are about ready.
@@ -416,7 +466,9 @@ extension PlaybackQueue {
         for slot in stock where !slot.isPrimed {
             defer { nearer.append(slot) }
             if slot.state == .idle, slot.video != nil {
-                guard active < limit, total < most, players < configuration.mostPlayers || (total > active && freePlace()),
+                // A film can load without a player. It takes its part of the connection like any other.
+                guard active < limit, total < most,
+                      primesWithoutPlayer(slot) || players < configuration.mostPlayers || (total > active && freePlace()),
                       slot.holdsData || !nearer.contains(where: { $0.isSameVideo(as: slot) }) else { continue }
                 startLoading(slot)
                 active += 1
