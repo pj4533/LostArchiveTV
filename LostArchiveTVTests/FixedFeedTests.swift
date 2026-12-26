@@ -34,6 +34,22 @@ struct FixedFeedTests {
         #expect(ArchiveAddress.loadable(address) == address)
     }
 
+    /// The byte store counts connections and trouble by host and port.
+    @Test
+    func hostsWithAPortOfTheirOwn_areAskedThere() throws {
+        // Arrange
+        let hosts = "dn1.us.archive.org=82,dn2.ca.archive.org=83,nonsense,dn3.us.archive.org=no,dn4.us.archive.org=70000"
+        let feed = try #require(FixedFeed(arguments: ["LATV", "-FixedFeed", "http://127.0.0.1:81", "-FixedHosts", hosts]))
+
+        // Act
+        let asked = try ["dn1.us", "dn2.ca", "dn3.us", "dn4.us"].map { feed.local(try url("https://\($0).archive.org/a%20b.mp4")).absoluteString }
+
+        // Assert
+        #expect(asked == ["http://127.0.0.1:82/dn1.us.archive.org/a%20b.mp4", "http://127.0.0.1:83/dn2.ca.archive.org/a%20b.mp4",
+                          "http://127.0.0.1:81/dn3.us.archive.org/a%20b.mp4", "http://127.0.0.1:81/dn4.us.archive.org/a%20b.mp4"])
+        #expect(FixedFeed(arguments: ["LATV", "-FixedHosts", hosts]) == nil)
+    }
+
     @Test @MainActor
     func videosCome_inTheOrderOfTheList() async throws {
         // Arrange

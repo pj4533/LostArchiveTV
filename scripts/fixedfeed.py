@@ -2,7 +2,7 @@
 """A small Internet Archive on this Mac for `swipetest.py run --fixed`: always the same videos, delays and speeds.
 
   scripts/fixedfeed.py clips [DIR] [--kinds K,K]    make the videos (once, about 350 MB, needs ffmpeg with libx264 and libx265)
-  scripts/fixedfeed.py serve [DIR] [--kinds K,K]    serve them on 127.0.0.1, and print the address
+  scripts/fixedfeed.py serve [DIR] [--kinds K,K]    serve them on 127.0.0.1, and print the address and the ports of the servers
   scripts/fixedfeed.py list [--kinds K,K]           show the entries: video, delays in seconds, MB a second for each connection
 
 DIR is .build/fixedfeed, or $FIXED_CLIPS. A Debug build that is launched with `-FixedFeed http://127.0.0.1:PORT` asks this server
@@ -14,7 +14,8 @@ second for each connection. One entry in twelve is on a first server that hardly
 
 With --kinds the list is another one: the named kinds in turn, for films that the app plays from its byte store. They are
 ordinary, soundApart, largeIndex, heavy and relabelled, called like the causes in `MethodRouter`, and an entry has its kind in its
-name. The first list never changes for this, so that new builds can still be compared with old ones.
+name. The first list never changes for this, so that new builds can still be compared with old ones. The entries of a list of kinds
+are spread over 21 servers, each with a port of its own, because the byte store counts connections and trouble by host and port.
 soundApart, largeIndex and heavy are recognised by their metadata, relabelled only by the app's look into the file.
 
 When a list changes, change VERSION or KINDS_VERSION as well: only runs with the same version can be compared.
@@ -108,8 +109,9 @@ def film_entry(n, kinds):
     clip = turn % len(CLIPS)
     file, seconds, form = (name(clip), CLIPS[clip][0], "h.264") if kind == "ordinary" else (film_name(kind), FILMS[kind][0], FILMS[kind][3])
     e = {"id": f"{kind}-{n:03d}", "file": file, "seconds": seconds, "format": form, **servers(random.Random(f"{KINDS_VERSION}-{kind}-{turn}"))}
-    if turn % 12 == 11:  # by the turn, so that every kind gets its share of bad servers
-        e["us"] = {"delay": 2.0, "rate": 0.06}
+    e["hosts"] = {"us": f"ia8001{n % 10:02d}.us.archive.org", "ca": f"dn7107{turn % 10:02d}.ca.archive.org"}
+    if turn % 12 == 11:  # by the turn, so that every kind gets its share of the bad server
+        e["us"], e["hosts"]["us"] = {"delay": 2.0, "rate": 0.06}, "ia800199.us.archive.org"
     return e
 
 
@@ -133,8 +135,12 @@ def kinds_of(text):
 HOSTS = {"us": "ia800100.us.archive.org", "ca": "dn710701.ca.archive.org"}
 
 
+def hosts_of(e):
+    return e.get("hosts", HOSTS)
+
+
 def metadata(e, folder):
-    places = [{"server": h, "dir": f"/1/items/{e['id']}"} for h in HOSTS.values()]
+    places = [{"server": h, "dir": f"/1/items/{e['id']}"} for h in hosts_of(e).values()]
     title = f"Fixed video {e['id'][6:]}" if e["id"].startswith("fixed-") else e["id"]
     return {"server": places[0]["server"], "dir": places[0]["dir"], "alternate_locations": {"workable": places},
             "metadata": {"identifier": e["id"], "title": title, "description": "A generated video"},
@@ -187,7 +193,7 @@ async def answer(folder, known, method, path, headers, writer):
         return plain(open(f"{folder}/picture.jpg", "rb").read(), "image/jpeg")
     if rest[-1] != e["file"]:
         return plain(b"", status="404 Not Found")
-    place = e[next((k for k, h in HOSTS.items() if h == host), "org")]
+    place = e[next((k for k, h in hosts_of(e).items() if h == host), "org")]
     await asyncio.sleep(place["delay"])
     await send_file(writer, f"{folder}/{rest[-1]}", headers.get("range"), place, method == "HEAD")
 
@@ -208,8 +214,12 @@ async def client(folder, known, reader, writer):
 
 
 async def serve(folder, known):
-    server = await asyncio.start_server(lambda r, w: client(folder, known, r, w), "127.0.0.1", 0)
-    print(f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}", flush=True)
+    async def listen():
+        server = await asyncio.start_server(lambda r, w: client(folder, known, r, w), "127.0.0.1", 0)
+        return server, server.sockets[0].getsockname()[1]
+    server, port = await listen()
+    own = {host: await listen() for host in sorted({h for e in known.values() for h in e.get("hosts", {}).values()})}
+    print(f"http://127.0.0.1:{port}", ",".join(f"{host}={at[1]}" for host, at in own.items()), flush=True)
     async with server:
         await server.serve_forever()
 

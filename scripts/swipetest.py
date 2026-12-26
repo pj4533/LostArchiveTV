@@ -29,7 +29,7 @@ run options:
                                  keys. Only for home. Unless told otherwise it rests 25 s and then flicks 240 times, both ways, one
                                  swipe every 0.6 s
   --kinds K,K                    with --fixed: play another list, of these kinds of film in turn: ordinary, soundApart, largeIndex,
-                                 heavy, relabelled. Unless told otherwise it flicks 136 times in runs of five and six, two swipes
+                                 heavy, relabelled. Unless told otherwise it flicks 156 times in runs of 6, 12 and 8, two swipes
                                  a second, with a rest after each run
   --methods M,M                  let the app play in these ways: direct, indexed, packagedCopy ... (Debug builds only; default:
                                  what the build has switched on)
@@ -57,10 +57,11 @@ What the report means (every figure is split into next and prev):
   stalls_15s           videos that stood still again within 15 s after they began to move, and for how long
   by_kind              the landings by kind of file and by the way it reaches the player. In a list of --kinds: the kind of film
   by_method            the landings by the way the file reaches the player, those on prepared videos apart: with a player or
-                       without one at the landing, first seconds loaded with a player or without one, and from the fourth swipe
+                       without one at the landing, with one that is not ready yet, first seconds loaded with a player or without one, and from the fourth swipe
                        of a quick run on. A video left before it moved counts with the time the user waited
   films                the most sessions and ports of stored films at a landing, landings on films that lacked bytes, players that
-                       had to be replaced for that, and direct loads that got the other method beside them
+                       had to be replaced for that, and direct loads that got the other method beside them. With
+                       SIMCTL_CHILD_MAIN_STALLS=1 also how long the main thread did not answer, each time
   every_s              the real time between two swipes, at the median
   start_picture_ms     from the first landing (the end of the loading screen, or the tap on a list entry) until it moves
   launch_to_picture_s  the same from the start of the app, for home
@@ -158,7 +159,8 @@ def launch(udid, fresh=False, defaults=(), network=None, fixed=None, switches=()
     if network:
         env["SIMCTL_CHILD_SIMULATED_NETWORK"] = network
     r = subprocess.run(["xcrun", "simctl", "launch", "--terminate-running-process", udid, bundle,
-                        *(["-FixedFeed", fixed] if fixed else []), *switches], env=env, capture_output=True)
+                        *(["-FixedFeed", fixed[0]] if fixed else []), *(["-FixedHosts", fixed[1]] if fixed and fixed[1] else []),
+                        *switches], env=env, capture_output=True)
     if r.returncode:
         sys.exit("launch failed")  # stderr withheld: the environment holds secrets
     print("launched, keys passed:", ", ".join(passed) or "none")
@@ -263,10 +265,10 @@ def start_fixed(kinds):
     """Starts the server of the fixed list. It makes the videos first when they are not there."""
     server = subprocess.Popen([sys.executable, f"{ROOT}/scripts/fixedfeed.py", "serve", *(["--kinds", ",".join(kinds)] if kinds else [])],
                               stdout=subprocess.PIPE, text=True)
-    address = server.stdout.readline().strip()
+    address, _, hosts = server.stdout.readline().strip().partition(" ")
     if not address.startswith("http://127.0.0.1:"):
         sys.exit("the server of the fixed list did not start")
-    return server, address
+    return server, (address, hosts)
 
 
 def is_ready(events, direction):
@@ -550,6 +552,7 @@ def report(out):
         "by_kind": {k: group(g) for k, g in sorted(groups.items())},
         "by_method": by_method(rows),
         "films": {"most_sessions": count("sessions"), "most_ports": count("ports"), "landed_starved": sum(r["starved"] for r in rows),
+                  "main_stalled_ms": [int(e["ms"]) for e in during if e["evt"] == "main_stalled"],
                   "reopened": sum(e["evt"] == "slot_starved" for e in events), "method_rivals": sum(e["evt"] == "rival_start" and e.get("method", "direct") != "direct" for e in events)},
         "every_s": round(statistics.median(gaps), 2) if gaps else None, "load_at_end": load,
         "start_picture_ms": rows[0]["picture_ms"] if rows else None,
@@ -601,6 +604,7 @@ def prepared_groups(rows):
     g = [r for r in rows if r["prepared"]]
     return {"prepared": timed(g), "with a player": timed([r for r in g if r["player"]]),
             "without a player": timed([r for r in g if r["player"] is False]),
+            "not ready yet": timed([r for r in g if not r["ready"]]),
             "primed through a player": timed([r for r in g if r["primed_with_player"]]),
             "primed without a player": timed([r for r in g if r["primed_with_player"] is False]),
             f"swipe {RUN} of a run on": timed([r for r in g if r["run"] >= RUN])}
@@ -616,7 +620,7 @@ def by_method(rows):
 
 # ---------- gates ----------
 FIXED_PLAN = "n*20 p*10 " * 8
-KINDS_PLAN = "n*6 w*8 n*6 w*8 p*5 w*6 " * 8
+KINDS_PLAN = "n*6 w*8 n*12 w*10 p*8 w*6 " * 6  # the long run gets ahead of the videos that have a player
 RUN, G1_MEDIAN, G1_P95, G1_RUNS = 4, 200, 430, 40
 LEAST, MEDIAN, P95, MISSED = 200, 1.10, 1.20, 0.02
 
