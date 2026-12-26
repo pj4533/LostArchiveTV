@@ -68,11 +68,17 @@ struct SeenFile: Sendable {
         return distances.min().flatMap(distances.firstIndex)
     }
 
-    /// Whether the pictures are those of another copy, from this one on. The first must be the very one. Two in a row can look the
-    /// same after strong compression, so a few may seem to be the one beside.
+    /// Whether the pictures are those of another copy, from this one on: the first is the very one, and all together fit worse when
+    /// moved by one or more. Single ones can look like others after strong compression.
     func shows(_ other: SeenFile, from first: Int) -> Bool {
-        let steps = pictures.indices.map { (other.nearest(to: pictures[$0].look) ?? -9) - $0 - first }
-        return steps.first == 0 && steps.allSatisfy { abs($0) <= 1 } && steps.count { $0 != 0 } * 20 <= steps.count
+        guard let start = pictures.first, other.nearest(to: start.look) == first else { return false }
+        let sums = (-5...5).map { step in
+            pictures.indices.reduce(0) { sum, number in
+                let index = min(max(0, first + number + step), other.pictures.count - 1)
+                return sum + Self.distance(pictures[number].look, other.pictures[index].look)
+            }
+        }
+        return sums.min() == sums[5]
     }
 
     static func distance(_ one: Look, _ other: Look) -> Int { zip(one, other).reduce(0) { $0 + ($1.0 - $1.1) * ($1.0 - $1.1) } }

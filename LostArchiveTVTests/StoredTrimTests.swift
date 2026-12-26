@@ -34,10 +34,10 @@ struct StoredTrimTests {
         // Arrange
         let original = try await SeenFile(try QueueTestClips.file("ordinary", type: "mp4")), holds = Holds()
         let (session, web) = try await IndexedSession.serving("hevc-hev1.mp4")
-        let watching = QueueFeedViewModel.TrimStart(time: CMTime(seconds: 13.3, preferredTimescale: 600), duration: CMTime(seconds: 20, preferredTimescale: 600))
+        let watching = QueueFeedViewModel.TrimStart(time: CMTime(seconds: 6.3, preferredTimescale: 600), duration: CMTime(seconds: 20, preferredTimescale: 600))
 
         // Act
-        let (download, written) = try await start(FilmClip(film: session, place: 13.3, hold: holds.take))
+        let (download, written) = try await start(FilmClip(film: session, place: 6.3, hold: holds.take))
         let file = try #require(written, "\(download.errorMessage ?? "")"), start = watching.inside(file)
         var exported: SeenFile?
         let trim = VideoTrimViewModel(assetURL: file.url, currentPlaybackTime: start.time, duration: start.duration) { url, start, end in
@@ -52,8 +52,8 @@ struct StoredTrimTests {
         // Assert
         #expect(trim.isSaved, "\(trim.failure?.message ?? "")")
         let saved = try #require(exported), first = try #require(saved.pictures.first)
-        #expect(first.time == 0 && original.nearest(to: first.look) == 133)
-        #expect(abs(saved.seconds - 6.7) < 0.1 && saved.peak > 0.05)
+        #expect(first.time == 0 && original.nearest(to: first.look) == 63)
+        #expect(abs(saved.seconds - 13.7) < 0.1 && saved.peak > 0.05)
         #expect(holds.begun == 1 && holds.open == 0)
         #expect(!FileManager.default.fileExists(atPath: file.url.path))
         withExtendedLifetime(web) {}

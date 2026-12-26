@@ -5,6 +5,7 @@
 
 import Foundation
 import OSLog
+import os
 
 /// What the trim screen opens.
 enum ClipSource: Sendable {
@@ -57,17 +58,17 @@ struct ClipFile: Sendable {
     /// - Throws: `CocoaError.fileWriteOutOfSpace` before anything is loaded when the clip would not fit, or the error of the film.
     static func write(_ film: any ClipPieces, around place: Double, longest: Double = longest, free: (URL) -> Int64? = FreeSpace.bytes,
                       progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> ClipFile {
-        let marks = try await film.clipMarks(), window = window(marks, around: place, longest: longest)
+        let marks = try await unlessCancelled { try await film.clipMarks() }, window = window(marks, around: place, longest: longest)
         guard !window.isEmpty else { throw MP4Error.damaged("a film without pieces") }
         let length = marks[window.upperBound] - marks[window.lowerBound]
 
         let url = TrimmedVideoFile.makeDownloadURL()
-        let expected = Double(try await film.clipBytes()) * length / max(length, marks[marks.count - 1] - marks[0])
+        let expected = Double(try await unlessCancelled { try await film.clipBytes() }) * length / max(length, marks[marks.count - 1] - marks[0])
         // The selection is saved as a second file
         if let free = free(url.deletingLastPathComponent()), Double(free) < 2 * expected { throw CocoaError(.fileWriteOutOfSpace) }
 
         do {
-            var writer = try ClipWriter(url, header: try await film.clipHeader())
+            var writer = try ClipWriter(url, header: try await unlessCancelled { try await film.clipHeader() })
             defer { writer.close() }
             try await read(window, of: film) { piece, data in
                 try writer.add(data)
@@ -92,7 +93,7 @@ struct ClipFile: Sendable {
             while next < window.upperBound {
                 while asked < min(next + most, window.upperBound) {
                     let piece = asked, isFirst = !hasBegun
-                    group.addTask { (piece, try await film.clipPiece(piece, isFirst: isFirst)) }
+                    group.addTask { (piece, try await unlessCancelled { try await film.clipPiece(piece, isFirst: isFirst) }) }
                     asked += 1
                 }
                 guard let (piece, data) = try await group.next() else { break }
@@ -104,6 +105,27 @@ struct ClipFile: Sendable {
                     next += 1
                 }
             }
+        }
+    }
+
+    /// Ends at once when the task is cancelled. A film shares its work with others who may still need it, so it can go on waiting for
+    /// a silent server after that; it stops when the film is closed.
+    private static func unlessCancelled<Value: Sendable>(_ work: @escaping @Sendable () async throws -> Value) async throws -> Value {
+        let waiting = OSAllocatedUnfairLock<CheckedContinuation<Value, Error>?>(initialState: nil)
+        let task = Task { try await work() }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                waiting.withLock { $0 = continuation }
+                @Sendable func finish(_ result: Result<Value, Error>) {
+                    waiting.withLock { waiting in defer { waiting = nil }; return waiting }?.resume(with: result)
+                }
+                Task { finish(await task.result) }
+                // It may have been cancelled before anybody could be told
+                if Task.isCancelled { finish(.failure(CancellationError())) }
+            }
+        } onCancel: {
+            task.cancel()
+            waiting.withLock { waiting in defer { waiting = nil }; return waiting }?.resume(throwing: CancellationError())
         }
     }
 }

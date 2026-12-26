@@ -154,6 +154,18 @@ struct ClipFileTests {
         #expect(Self.leftFiles == before)
     }
 
+    /// The index of the film never comes, and others may be waiting for it, too.
+    @Test func cancelling_doesNotWaitForASilentServer() async throws {
+        let film = try await Film(Self.data("ordinary.mp4")) { _ in .silence }
+        let writing = Task { try await ClipFile.write(film.session, around: 1) }
+        while film.web.requests.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        let began = ProcessInfo.processInfo.systemUptime
+        writing.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await writing.value }
+        #expect(ProcessInfo.processInfo.systemUptime - began < 2)
+        await film.session.end()
+    }
+
     @Test func fileThatIsGone_givesItsError_andLeavesNothing() async throws {
         let before = Self.leftFiles, index = try await RepeatedFilm.long().index
         let film = try await Film(try await RepeatedFilm.long().data) { $0.range.lowerBound > index.upperBound + 2_000_000 ? .status(404) : .content }
@@ -185,6 +197,9 @@ struct ClipFileTests {
     @Test(arguments: [15.0, 24]) func packagedFilm_canBeginBetweenKeyframes(place: Double) async throws {
         let original = try await SeenFile(try MP4Suites.MP4IndexTests.clip("ordinary.mp4"))
         let clip = try await PackagedClip("ts-keyframes-10s", type: "mp4")
+        // The player was at the piece before, so the packager could simply go on
+        let window = ClipFile.window(try await clip.film.clipMarks(), around: place, longest: 6)
+        for piece in 0..<window.lowerBound { _ = try await clip.film.piece(piece, alone: piece == 0) }
 
         let (part, file) = try await Self.seen(clip.film, around: place, longest: 6)
 
