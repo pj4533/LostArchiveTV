@@ -18,10 +18,6 @@ struct BufferingProgressBar: View {
     let isActivelyBuffering: Bool
     let bufferFillRate: Double
     
-    // Animation states
-    @State private var pulseAnimation = false
-    @State private var dotOpacity: Double = 1.0
-    
     // Constants
     private let barHeight: CGFloat = 4
     private let cornerRadius: CGFloat = 2
@@ -46,7 +42,7 @@ struct BufferingProgressBar: View {
                     
                     // Pulsing dot at buffer position when downloading
                     if isActivelyBuffering && bufferProgress > 0 && bufferProgress < 1 {
-                        pulsingDotView
+                        PulsingDot()
                             .position(x: geometry.size.width * bufferProgress, y: barHeight / 2)
                     }
                 }
@@ -85,9 +81,6 @@ struct BufferingProgressBar: View {
                 }
             }
         }
-        .onAppear {
-            startPulsingAnimation()
-        }
     }
     
     // MARK: - Computed Properties
@@ -123,24 +116,20 @@ struct BufferingProgressBar: View {
             endPoint: .trailing
         )
     }
+}
+
+/// Pulses by itself. Only its size is animated, not its place in the bar, which can change at the same moment.
+private struct PulsingDot: View {
+    @State private var isLarge = false
     
-    // MARK: - Subviews
-    
-    private var pulsingDotView: some View {
+    var body: some View {
         Circle()
             .fill(Color.white)
             .frame(width: 6, height: 6)
-            .opacity(dotOpacity)
-            .scaleEffect(pulseAnimation ? 1.2 : 0.8)
-            .animation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true), value: pulseAnimation)
-    }
-    
-    // MARK: - Methods
-    
-    private func startPulsingAnimation() {
-        withAnimation {
-            pulseAnimation = true
-        }
+            .animation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true)) { dot in
+                dot.scaleEffect(isLarge ? 1.2 : 0.8)
+            }
+            .onAppear { isLarge = true }
     }
 }
 

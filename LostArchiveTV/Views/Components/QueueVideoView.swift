@@ -180,12 +180,13 @@ private struct SlotStatusView: View {
         .foregroundColor(.white)
         .shadow(radius: 4)
         .padding(.horizontal, 40)
-        .opacity(isVisible ? 1 : 0)
+        // Only the opacity: the page can be laid out at the same moment
+        .animation(.default) { $0.opacity(isVisible ? 1 : 0) }
         .allowsHitTesting(slot.isUnavailable)
         .task {
             // Most waits are over before this
             do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
-            withAnimation { isVisible = true }
+            isVisible = true
         }
     }
 

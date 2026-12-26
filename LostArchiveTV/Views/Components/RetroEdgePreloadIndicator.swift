@@ -37,7 +37,7 @@ struct RetroEdgePreloadIndicator: View {
                     // Static green border
                     preloadedBorder(size: geometry.size)
                 } else {
-                    AnimatedBorderView(isTransitioning: isTransitioning)
+                    AnimatedBorderView(size: geometry.size)
                 }
                 
                 // Add the transition overlay when transitioning
@@ -78,7 +78,6 @@ struct RetroEdgePreloadIndicator: View {
 struct TransitionOverlay: View {
     @State private var scale: CGFloat = 0.1
     @State private var opacity: CGFloat = 1.0
-    @State private var blurRadius: CGFloat = 0
     
     // Create a blend from blue to green
     @State private var animationProgress: CGFloat = 0.0
@@ -86,36 +85,28 @@ struct TransitionOverlay: View {
     var body: some View {
         ZStack {
             // Outer explosion
-            EdgeBorder(width: 25)
-                .stroke(transitionColor, lineWidth: 25)
-                .blur(radius: 40)
-                .opacity(opacity)
-                .scaleEffect(scale)
+            burst(width: 25, color: transitionColor, blur: 40, opacity: opacity, scale: scale)
             
             // Inner explosion
-            EdgeBorder(width: 15)
-                .stroke(transitionSecondaryColor, lineWidth: 15)
-                .blur(radius: 30)
-                .opacity(opacity * 0.9)
-                .scaleEffect(scale * 0.9)
+            burst(width: 15, color: transitionSecondaryColor, blur: 30, opacity: opacity * 0.9, scale: scale * 0.9)
         }
         .onAppear {
-            // Animate to full size quickly
-            withAnimation(.easeOut(duration: 0.2)) {
-                scale = 1.0
-                blurRadius = 40
-            }
-            
-            // Simultaneously animate the color transition
-            withAnimation(.easeInOut(duration: 0.5)) {
-                animationProgress = 1.0
-            }
-            
-            // Start fading out slightly delayed
-            withAnimation(.easeIn(duration: 0.4).delay(0.1)) {
-                opacity = 0
-            }
+            scale = 1.0
+            animationProgress = 1.0
+            opacity = 0
         }
+    }
+    
+    /// Each animation belongs to its own modifier. The page below may be laid out at the same moment, and must not join in.
+    private func burst(width: CGFloat, color: Color, blur: CGFloat, opacity: CGFloat, scale: CGFloat) -> some View {
+        EdgeBorder(width: width)
+            .stroke(color, lineWidth: width)
+            .animation(.easeInOut(duration: 0.5), value: animationProgress)
+            .blur(radius: blur)
+            // Fading out starts slightly delayed
+            .animation(.easeIn(duration: 0.4).delay(0.1)) { $0.opacity(opacity) }
+            // Full size quickly
+            .animation(.easeOut(duration: 0.2)) { $0.scaleEffect(scale) }
     }
     
     // Computed properties for color transition
@@ -139,12 +130,24 @@ struct TransitionOverlay: View {
 /// A pulsing border that runs through the colours of the rainbow. Both animations repeat by themselves, so nothing
 /// here runs on a timer.
 struct AnimatedBorderView: View {
-    let isTransitioning: Bool
-    
-    @State private var pulsing = false
+    let size: CGSize
     
     /// Steps round the colour wheel. A full turn in one step would show nothing, because it ends where it starts.
     private static let hues = Array(stride(from: 0.0, to: 360, by: 30))
+    
+    var body: some View {
+        // A new border for a new size, so that the size never changes while the endless animation begins
+        PulsingBorder()
+            .id([size.width, size.height])
+            .geometryGroup()
+            .phaseAnimator(Self.hues) { border, hue in
+                border.hueRotation(.degrees(hue))
+            } animation: { _ in .linear(duration: 13.5 / Double(Self.hues.count)) }
+    }
+}
+
+private struct PulsingBorder: View {
+    @State private var pulsing = false
     private let color = Color(hue: 0, saturation: 0.7, brightness: 0.9)
     
     var body: some View {
@@ -161,22 +164,9 @@ struct AnimatedBorderView: View {
                 .blur(radius: pulsing ? 4.0 : 2.0)
                 .opacity(pulsing ? 0.8 : 0.5)
         }
-        .phaseAnimator(Self.hues) { border, hue in
-            border.hueRotation(.degrees(hue))
-        } animation: { _ in .linear(duration: 13.5 / Double(Self.hues.count)) }
-        .onAppear { startAnimations() }
-        .onChange(of: isTransitioning) { _, isTransitioning in
-            // If we just finished transitioning, restart the animations
-            if !isTransitioning { startAnimations() }
-        }
-    }
-    
-    private func startAnimations() {
-        pulsing = false
-        
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) {
-            withAnimation(.easeInOut(duration: 0.5).repeatForever(autoreverses: true)) { pulsing = true }
-        }
+        // Not `withAnimation`: that would repeat every change of the whole screen that comes at the same moment
+        .animation(.easeInOut(duration: 0.5).repeatForever(autoreverses: true), value: pulsing)
+        .onAppear { pulsing = true }
     }
 }
 
