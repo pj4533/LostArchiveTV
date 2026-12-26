@@ -14,7 +14,7 @@ struct MediaProbe: Sendable {
     static let headBytes: Int64 = 65_536
     /// How much of the end is searched for an index that nothing leads to, one after the other. The index of a long film can be
     /// larger. Then the file stays unknown, which is no verdict.
-    private static let tails: [Int64] = [65_536, 1_048_576]
+    private static let tails: [Int64] = [65_536, 1 << 20, 4 << 20]
     /// No video is smaller.
     private static let fewBytes: Int64 = 256
 

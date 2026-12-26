@@ -57,7 +57,7 @@ enum MethodRouter {
                 missing.formUnion(ways)
             } else {
                 let isSilent = losesSound(kind)
-                found.append((rank(kind, ways), enabled.map { PlaybackRoute(file: file, method: $0, isSilent: isSilent && $0 == .direct) }))
+                found.append((rank(kind, ways), enabled.map { PlaybackRoute(file: file, method: $0, isSilent: isSilent && $0 == .direct || kind.findings.contains(.noIndex)) }))
             }
         }
         if let nothing, isAllNothing { return .nothing(nothing) }
@@ -68,7 +68,7 @@ enum MethodRouter {
 
     /// Whole copies that play without converting go first, then those that need it, then damaged ones.
     private static func rank(_ kind: MediaKind, _ ways: [PlaybackMethod]) -> Int {
-        if !kind.findings.isDisjoint(with: [.brokenOff, .endOnly]) { return 2 }
+        if !kind.findings.isDisjoint(with: [.brokenOff, .endOnly, .startOverwritten, .noIndex]) { return 2 }
         return ways.first == .packagedConvert || kind.picture?.isAdvancedSimple == true ? 1 : 0
     }
 
@@ -78,10 +78,11 @@ enum MethodRouter {
     ///
     /// - Parameter decodes: whether the device decodes the picture. Nil when that is not known.
     static func ways(of kind: MediaKind, _ file: ArchiveFile, _ settings: Settings, decodes: Bool?) -> [PlaybackMethod] {
-        // Nobody can play these yet: the index has to be made anew
-        guard kind.findings.isDisjoint(with: [.startOverwritten, .noIndex, .zerosAtStart, .nothingInside]) else { return [] }
+        guard kind.findings.isDisjoint(with: [.zerosAtStart, .nothingInside]) else { return [] }
+        // See `DamagedFilm`. Without an index there are only pictures, which are copied or nothing
+        if kind.findings.contains(.noIndex) { return [.packagedCopy] }
         let packaged: [PlaybackMethod] = decodes != false && kind.picture.map(isCopied) ?? true ? [.packagedCopy, .packagedConvert] : [.packagedConvert]
-        if kind.findings.contains(.endOnly) { return packaged }
+        if !kind.findings.isDisjoint(with: [.endOnly, .startOverwritten]) { return [.indexed] + packaged }
 
         switch kind.container {
         case .mp4, .quickTime: return boxed(kind, file, settings, decodes: decodes, packaged: packaged)

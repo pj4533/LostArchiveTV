@@ -8,7 +8,8 @@ import Foundation
 /// A film with its index at the start, of which the first few hundred bytes were overwritten. What says where the samples of the first
 /// track lie comes later in the index and is whole, and so are all other tracks. What is lost can be worked out from them.
 ///
-/// Not known afterwards: the edits of the first track. Of sound they leave out the start-up of the encoder, 20 to 50 ms.
+/// Not known afterwards: the edits of the first track. Pictures begin with the first one that is shown, as in nearly all films. Of sound
+/// the edits leave out the start-up of the encoder, so it can come 20 to 50 ms late.
 struct LostIndexFront {
     let source: any ByteRangeReader
     let content: any ByteRangeReader
@@ -19,6 +20,8 @@ struct LostIndexFront {
     private static let leastBytes = 24 + 108 + 8 + 92 + 8 + 32 + 33
 
     func restored(_ head: MediaHead) async throws -> RestoredFile? {
+        // In a small file all of the head is here, and with it an index that lost nothing
+        guard head.find(Array("mvhd".utf8), from: 0) == nil else { return nil }
         var from = 0
         while let at = head.find(Array("minf".utf8), from: from) {
             from = at + 4
@@ -58,30 +61,53 @@ struct LostIndexFront {
         let tables = try await boxes.children(of: inner.first { $0.type == "stbl" }?.body ?? 0..<0)
         guard let times = tables.first(where: { $0.type == "stts" }), let entries = tables.first(where: { $0.type == "stsd" }) else { return nil }
         let rows = MP4Bytes.words(try await boxes.read(times.body, most: 32 << 20)).dropFirst(2)
-        var units: Int64 = 0
+        var units: Int64 = 0, step = (length: Int64(0), count: Int64(0))
         for row in stride(from: rows.startIndex, to: rows.endIndex - 1, by: 2) {
+            if Int64(rows[row]) > step.count { step = (Int64(rows[row + 1]), Int64(rows[row])) }
             units = try Checked.sum(units, Checked.product(Int64(rows[row]), Int64(rows[row + 1])))
         }
         let entry = MP4Bytes(try await boxes.read(entries.body)), isPicture = kind.type == "vmhd"
-        guard let unit = try Self.unit(of: units, seconds: longest, entry, isPicture: isPicture) else {
+        guard let unit = try Self.unit(of: units, seconds: longest, step: step.length, entry, isPicture: isPicture) else {
             throw MP4Error.damaged("nothing tells how fast the first track runs")
         }
         let number = (1...).first { !used.contains($0) } ?? 1
-        let made = try front(upTo: Int(place), indexEnd: end, minf: minf, track: number, isPicture: isPicture, unit: unit, units: units, filmUnit: filmUnit, entry)
+        let made = try front(upTo: Int(place), indexEnd: end, minf: minf, track: number, isPicture: isPicture, unit: unit, units: units, filmUnit: filmUnit,
+                             begin: isPicture ? try await firstShown(tables, rows) : 0, entry)
         return RestoredFile(.startOverwritten, [.made(made), .original(place..<size)], content: content)
     }
 
-    /// Units per second. All tracks of a film are equally long, and sound most often counts its samples.
-    private static func unit(of units: Int64, seconds: Double, _ entry: MP4Bytes, isPicture: Bool) throws -> Int? {
+    /// When the first picture is shown, in units of the track: pictures are stored in another order than they are shown.
+    private func firstShown(_ tables: [MP4Box], _ times: ArraySlice<UInt32>) async throws -> Int64 {
+        guard let box = tables.first(where: { $0.type == "ctts" }) else { return 0 }
+        let start = box.body.lowerBound, first = MP4Bytes.words(try await source.exactly(start..<min(box.end, start + 8 + 8 * 40)))
+        let offsets = first.dropFirst(2)
+        let duration = Int64(times.dropFirst().first ?? 0)
+        var time: Int64 = 0, least = Int64.max
+        for row in stride(from: offsets.startIndex, to: offsets.endIndex - 1, by: 2) {
+            guard least > time else { break }       // none is shown before it is decoded
+            least = min(least, time + Int64(Int32(truncatingIfNeeded: offsets[row + 1])))
+            time += duration * Int64(offsets[row])
+        }
+        return least > 0 && least < 40 * max(1, duration) ? least : 0
+    }
+
+    private static let pictureRates = [10, 12, 12.5, 14.985, 15, 18, 20, 24000 / 1001.0, 24, 25, 30000 / 1001.0, 30, 48, 50, 60000 / 1001.0, 60]
+
+    /// Units per second. All tracks of a film are about equally long. Sound most often counts its samples, and pictures come at one of a
+    /// few speeds. The nearest is taken, or else sound and picture would drift apart by what one track is longer than the other.
+    ///
+    /// - Parameter step: how long most samples are.
+    private static func unit(of units: Int64, seconds: Double, step: Int64, _ entry: MP4Bytes, isPicture: Bool) throws -> Int? {
         let rate = isPicture ? 0 : try entry.u32(40) >> 16
         guard seconds > 0, units > 0 else { return rate > 0 ? rate : nil }
-        let measured = Double(units) / seconds
-        if rate > 0, abs(measured / Double(rate) - 1) < 0.02 { return rate }
-        return measured >= 1 && measured < 10_000_000 ? Int(measured.rounded()) : nil
+        let measured = Double(units) / seconds, likely = isPicture ? pictureRates.map { $0 * Double(step) } : [Double(rate)]
+        guard measured >= 1, measured < 10_000_000 else { return nil }
+        let nearest = likely.min { abs($0 - measured) < abs($1 - measured) } ?? 0
+        return Int((nearest > 0 && abs(nearest / measured - 1) < (isPicture ? 0.005 : 0.02) ? nearest : measured).rounded())
     }
 
     private func front(upTo place: Int, indexEnd: Int64, minf: MP4Box, track: Int, isPicture: Bool, unit: Int, units: Int64, filmUnit: Int,
-                       _ entry: MP4Bytes) throws -> Data {
+                       begin: Int64, _ entry: MP4Bytes) throws -> Data {
         let matrix = [0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x4000_0000].reduce(Data()) { $0 + MP4Build.number($1, 4) }
         let length = Int(Double(units) / Double(unit) * Double(filmUnit))
         let movie = MP4Build.full("mvhd", Data(count: 8), MP4Build.number(filmUnit, 4), MP4Build.number(length, 4), MP4Build.number(0x10000, 4),
@@ -94,9 +120,11 @@ struct LostIndexFront {
         func opened(_ type: String, _ body: Int) -> Data { MP4Build.number(body + 8, 4) + Data(type.utf8) }
 
         let tables = Int(minf.end - minf.start), media = timing.count + handler.count + tables
-        let inside = header + opened("mdia", media) + timing + handler
         // Everything behind it keeps its place. What is left over goes into the first box
-        let brands = place - movie.count - inside.count - 8 - 8 - 8
+        let room = place - movie.count - header.count - timing.count - handler.count - 8 - 8 - 8 - 8
+        let edits = begin == 0 || room < 36 + 8 ? Data()
+            : MP4Build.box("edts", MP4Build.full("elst", MP4Build.number(1, 4), MP4Build.number(length, 4), MP4Build.number(Int(begin), 4), MP4Build.number(0x10000, 4)))
+        let inside = header + edits + opened("mdia", media) + timing + handler, brands = room - edits.count
         guard brands >= 8 else { throw MP4Error.damaged("no room for the lost part of the index") }
         let type = opened("ftyp", brands) + Data("isom".utf8) + Data(count: brands - 4)
         return type + opened("moov", Int(indexEnd) - type.count - 8) + movie + opened("trak", inside.count + tables) + inside

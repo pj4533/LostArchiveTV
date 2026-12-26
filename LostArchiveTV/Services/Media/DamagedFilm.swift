@@ -33,10 +33,12 @@ struct DamagedFilm {
             // The readers of Flash find their way from any tag on. Only the header has to be there: picture and sound follow
             let header = Data("FLV".utf8) + Data([1, 5, 0, 0, 0, 9, 0, 0, 0, 0])
             found = RestoredFile(.startOverwritten, [.made(header), .original(Int64(tag)..<size)], content: content)
+        } else if let file = try await LostIndexFront(source: source, content: content, size: size).restored(head) {
+            found = file
         } else if let index = try await indexAtEnd() {
             found = try await withIndex(index, damaged: head.isWebPage ? Self.textBytes(head) : 0)
         } else {
-            found = try await LostIndexFront(source: source, content: content, size: size).restored(head)
+            found = nil
         }
         if let found { Logger.network.info("Restored a film: \(found.damage.rawValue, privacy: .public), \(found.size) of \(size) bytes") }
         return found

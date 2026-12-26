@@ -31,9 +31,8 @@ final class PackagerSource: @unchecked Sendable {
     /// How far to load ahead once a film is read in order.
     private static let ahead: Int64 = 1 << 20
 
-    let file: StoreFile
     let size: Int64
-    private let store: RangeStore
+    private let film: @Sendable (Range<Int64>, StorePriority) async throws -> Data
     private let state = OSAllocatedUnfairLock(initialState: State())
 
     // The rest is only touched on the queue of the session.
@@ -45,9 +44,14 @@ final class PackagerSource: @unchecked Sendable {
     private(set) var failure: Error?
 
     init(_ file: StoreFile, size: Int64, store: RangeStore) {
-        self.file = file
         self.size = size
-        self.store = store
+        film = { try await store.bytes($0, of: file, priority: $1) }
+    }
+
+    /// A film that was damaged. Whoever made it tells the store for whom it reads.
+    init(_ restored: RestoredFile) {
+        size = restored.size
+        film = { range, _ in try await restored.bytes(range) }
     }
 
     deinit { streams.forEach { $0.task.cancel() } }
@@ -119,9 +123,9 @@ final class PackagerSource: @unchecked Sendable {
         let result = OSAllocatedUnfairLock<Result<Data, Error>>(initialState: .failure(CancellationError()))
         let isHere = DispatchSemaphore(value: 0)
         let priority = state.withLock { $0.priority }
-        let task = Task.detached(priority: .userInitiated) { [store, file] in
+        let task = Task.detached(priority: .userInitiated) { [film] in
             let bytes: Result<Data, Error>
-            do { bytes = .success(try await store.bytes(range, of: file, priority: priority)) } catch { bytes = .failure(error) }
+            do { bytes = .success(try await film(range, priority)) } catch { bytes = .failure(error) }
             result.withLock { $0 = bytes }
             isHere.signal()
         }
@@ -151,9 +155,9 @@ final class PackagerSource: @unchecked Sendable {
         while streams.count > 2 { streams.removeFirst().task.cancel() }
         let rest = range.upperBound..<max(range.upperBound, loadsTo)
         let priority = state.withLock { $0.priority }
-        let task = Task.detached { [store, file] in
+        let task = Task.detached { [film] in
             guard !rest.isEmpty else { return }
-            _ = try? await store.bytes(rest, of: file, priority: priority)
+            _ = try? await film(rest, priority)
         }
         streams.append((range.upperBound, loadsTo, task))
     }

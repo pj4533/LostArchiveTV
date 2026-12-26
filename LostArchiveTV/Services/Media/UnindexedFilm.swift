@@ -122,8 +122,16 @@ struct UnindexedFilm {
         let places = units.filter { $0 < end }
         guard let first = places.first, let last = places.last else { return nil }
         let data = try await content.exactly(first..<last), known = known
-        let samples = zip(places, places.dropFirst()).map { data.subdata(in: Int($0 - first)..<Int($1 - first)) }
-        return await Task.detached(priority: .userInitiated) { known.first { Self.decodes(samples, $0) } }.value
+        // Remarks for the decoder stand in front of the picture that they belong to
+        var samples: [Data] = [], open = Data()
+        for (place, next) in zip(places, places.dropFirst()) {
+            let unit = data.subdata(in: Int(place - first)..<Int(next - first))
+            open += unit
+            guard [1, 5].contains(unit[4] & 31) else { continue }
+            samples.append(open)
+            open = Data()
+        }
+        return await Task.detached(priority: .userInitiated) { [samples] in known.first { Self.decodes(samples, $0) } }.value
     }
 
     /// Decoders notice a wrong description, because then the bits of a picture make no sense.

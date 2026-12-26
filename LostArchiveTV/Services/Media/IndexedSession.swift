@@ -88,9 +88,8 @@ actor IndexedSession: StoredFilm {
             let size = try await store.size(of: file, priority: priority.withLock { $0 })
             let content = StoredFile(store: store, file: file) { priority.withLock { $0 } }, source = StoredIndex(content, size: size)
             await self?.reads(source)
-            let index = try await MP4Index.open(source, fileBytes: size)
-            await source.indexIs(at: index.place)
-            let film = try await IndexedFilm(index: index, content: content, limits: limits, pictures: carried.pictures, sounds: carried.sounds)
+            let (index, data) = try await Self.index(source, content, size: size)
+            let film = try await IndexedFilm(index: index, content: data, limits: limits, pictures: carried.pictures, sounds: carried.sounds)
             ledger.open(seconds: film.plan.seconds)
             let took = ProcessInfo.processInfo.systemUptime - began
             Logger.network.info("Opened a film in \(film.plan.pieces.count) fragments, index \(index.place.count) bytes, after \(took, format: .fixed(precision: 2)) s")
@@ -103,6 +102,19 @@ actor IndexedSession: StoredFilm {
             // What the file is does not change. What the servers said can
             if !(error is MP4Error), opening == task { opening = nil }
             throw error
+        }
+    }
+
+    /// The index of the film, and who reads its pictures and sound. Both can be of a damaged film that was restored.
+    private static func index(_ source: StoredIndex, _ content: StoredFile, size: Int64) async throws -> (MP4Index, any ByteRangeReader) {
+        do {
+            let index = try await MP4Index.open(source, fileBytes: size)
+            await source.indexIs(at: index.place)
+            return (index, content)
+        } catch let error as MP4Error {
+            // Without an index there are pictures only, for `PackagedFilm`
+            guard let restored = try await DamagedFilm(source: source, content: content, size: size).restored(), restored.damage != .noIndex else { throw error }
+            return (try await MP4Index.open(restored, fileBytes: restored.size), restored)
         }
     }
 

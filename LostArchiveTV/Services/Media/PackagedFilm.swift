@@ -32,6 +32,7 @@ actor PackagedFilm: StoredFilm {
     private var opening: Task<Void, Error>?
     private var session: PackagerSession?
     private var source: PackagerSource?
+    private let priority = OSAllocatedUnfairLock(initialState: StorePriority.current)
     private var header = Data()
     private var isClosed = false
     private(set) var description: PackagerSession.Description?
@@ -119,7 +120,10 @@ actor PackagedFilm: StoredFilm {
     // MARK: - Around the player
 
     /// Whether the film is on screen, next to it or further away. Its bytes come before those of lower films.
-    func setPriority(_ priority: StorePriority) { source?.setPriority(priority) }
+    func setPriority(_ priority: StorePriority) {
+        self.priority.withLock { $0 = priority }
+        source?.setPriority(priority)
+    }
 
     /// Where a jump may go. AVPlayer waits for ever when it jumps to where it was already told that nothing is.
     func reachable(_ seconds: Double) -> Double {
@@ -145,8 +149,11 @@ actor PackagedFilm: StoredFilm {
 
     private func openSession() async throws {
         let size = try await store.size(of: file, priority: .current)
-        let source = PackagerSource(file, size: size, store: store), session = PackagerSession(source)
-        let (description, header) = try await session.open(start: wantedStart, statedSeconds: statedSeconds, copiesAV1: copiesAV1)
+        let restored = try await restored(size)
+        let source = restored.map(PackagerSource.init) ?? PackagerSource(file, size: size, store: store), session = PackagerSession(source)
+        // Of a damaged film the metadata state the length of the whole one
+        let stated = restored == nil ? statedSeconds : restored?.seconds
+        let (description, header) = try await session.open(start: wantedStart, statedSeconds: stated, copiesAV1: copiesAV1)
         guard !isClosed else { throw CancellationError() }
         self.source = source
         self.session = session
@@ -160,6 +167,18 @@ actor PackagedFilm: StoredFilm {
             \(description.sound ?? "no sound", privacy: .public) \(description.copiesSound ? "copied" : "converted", privacy: .public), \
             \(description.pieces) pieces by \(description.places, privacy: .public)
             """)
+    }
+
+    /// The film as an intact file, if it is damaged in a way that can be mended. If it cannot, the library may still find a way.
+    /// For intact films this loads what the library reads next anyway.
+    private func restored(_ size: Int64) async throws -> RestoredFile? {
+        let content = StoredFile(store: store, file: file) { [priority] in priority.withLock { $0 } }
+        do {
+            return try await DamagedFilm(source: content, content: content, size: size).restored()
+        } catch let error as MP4Error {
+            Logger.network.info("A damaged film cannot be restored: \(String(describing: error), privacy: .public)")
+            return nil
+        }
     }
 
     private func playlist(_ description: PackagerSession.Description) -> String {
