@@ -7,6 +7,16 @@ import AVFoundation
 import Foundation
 import OSLog
 
+/// One way to play one file of an item.
+struct Way: Hashable {
+    let file: String
+    let method: PlaybackMethod
+}
+
+extension PlaybackSource {
+    var way: Way { Way(file: file.name, method: method) }
+}
+
 /// One video of a feed, from the moment it is planned until it leaves the queue.
 ///
 /// Only `PlaybackQueue` changes a slot. Views may observe it, for example to show `stillFrames` until `isReady`.
@@ -94,6 +104,18 @@ final class QueueSlot: ObservableObject, Identifiable {
     var startsOver = false
     /// It has shown a picture, or was ready to.
     var hadPicture = false
+    /// The copies that did, each in the way that showed it. Such a copy can be played in that way, whatever happens later, with
+    /// another copy or in another way.
+    var shown: Set<Way> = []
+    /// When it last showed one.
+    var picturedAt = -Double.infinity
+    /// Copies whose picture failed while no other video showed one either, so that it may be the device.
+    /// By way, because a failure of one way never counts against another.
+    var doubts: Set<Way> = []
+    /// Places in a row that no copy could show, and that were passed over.
+    var skips = 0
+    /// The length that the player found.
+    var length: Double?
     /// This load has had a rival, or its time was noted.
     var hadRival = false
     var isTimed = false
@@ -151,6 +173,8 @@ final class QueueSlot: ObservableObject, Identifiable {
     var failures: [String: PlaybackFailure] = [:]
     /// The methods that failed for a file with everything they needed, by its name. They would fail again, from wherever.
     var tried: [String: Set<PlaybackMethod>] = [:]
+    /// Why each of them failed.
+    var reasons: [Way: PlaybackFailure] = [:]
     /// Files that are here and did not play in any way, by name. They are not loaded again.
     var unfit: [String: PlaybackFailure] = [:]
     /// Waits in a row. Each is longer than the one before.

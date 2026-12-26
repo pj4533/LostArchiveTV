@@ -120,6 +120,8 @@ final class MemoryLedger {
         weak var owner: AnyObject?
         let held: @MainActor () -> Int64
         let changed: @MainActor () -> Void
+        /// It had room to spare a moment ago.
+        var wasRoomy = false
     }
 
     var rules = MemoryBudget.Rules()
@@ -183,6 +185,16 @@ final class MemoryLedger {
     func bytes(for owner: AnyObject) -> Int64 {
         let others = holders.reduce(Int64(0)) { $0 + ($1.owner == nil || $1.owner === owner ? 0 : $1.held()) }
         return max(rules.least, budget.bytes - others)
+    }
+
+    /// Whether there is room to spare for `owner`. The whole app may have it while a list that has opened does not: Home and the
+    /// rows hold their part.
+    func isRoomy(for owner: AnyObject) -> Bool {
+        let share = bytes(for: owner)
+        guard let index = holders.firstIndex(where: { $0.owner === owner }) else { return budget.isRoomy }
+        let isRoomy = budget.isRoomy && share >= rules.roomy - (holders[index].wasRoomy ? rules.roomyMargin : 0)
+        holders[index].wasRoomy = isRoomy
+        return isRoomy
     }
 
     private func remove(_ reservation: Reservation) {

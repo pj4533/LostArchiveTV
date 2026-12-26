@@ -88,6 +88,12 @@ struct StatusEvidence: Sendable {
         let at: Double
         /// For every address of every copy that the metadata names. Nil: no answer.
         let statuses: [URL: Int?]
+        /// The server that gave the answer, where that is not the one in the address. The permanent one leads to others.
+        var hosts: [URL: String] = [:]
+
+        func host(_ url: URL) -> String { hosts[url] ?? url.host ?? "" }
+        /// The servers that have, or may have, the file and do not give it to this client.
+        var refusing: Set<String> { Set(statuses.filter { $0.value == 401 || $0.value == 403 }.keys.map(host)) }
     }
 
     var looks: [Look] = []
@@ -95,6 +101,10 @@ struct StatusEvidence: Sendable {
     var listings: [Double] = []
     /// When a host served a file of another item.
     var served: [String: [Double]] = [:]
+    /// Hosts of which this client knows no other item, so that nobody can ask them for one.
+    var strangers: Set<String> = []
+    /// When the permanent address of another item led to its file. That speaks for this client at a stranger too.
+    var elsewhere: [Double] = []
     var isBlocked = false
 }
 
@@ -104,16 +114,19 @@ extension Proof {
               last.at - first.at >= rules.gap, !first.statuses.isEmpty, !last.statuses.isEmpty,
               evidence.listings.contains(where: { $0 > first.at && $0 < last.at }) else { return nil }
         var found = Set<Int>()
-        for (url, status) in Array(first.statuses) + Array(last.statuses) {
-            switch status {
-            case 404?, 410?: break
-            case 401?, 403?:
-                // Whoever is blocked gets this for everything
-                let times = evidence.served[url.host ?? ""] ?? []
-                guard times.contains(where: { $0 > first.at && $0 < last.at }) else { return nil }
-            default: return nil
+        for look in [first, last] {
+            for (url, status) in look.statuses {
+                switch status {
+                case 404?, 410?: break
+                case 401?, 403?:
+                    // Whoever is blocked gets this for everything
+                    let host = look.host(url)
+                    let times = (evidence.served[host] ?? []) + (evidence.strangers.contains(host) ? evidence.elsewhere : [])
+                    guard times.contains(where: { $0 > first.at && $0 < last.at }) else { return nil }
+                default: return nil
+                }
+                if let status { found.insert(status) }
             }
-            if let status { found.insert(status) }
         }
         return Proof(.goneEverywhere(statuses: found.sorted()))
     }

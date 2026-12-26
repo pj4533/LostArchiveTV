@@ -6,6 +6,13 @@
 import Foundation
 import OSLog
 
+/// What a server says to a request for the first byte of a file.
+struct StatusAnswer: Equatable, Sendable {
+    let status: Int
+    let host: String
+    var isServed: Bool { (200..<300).contains(status) }
+}
+
 extension RangeStore {
     /// One run of blocks on its way, over as many requests as it takes. Only used on the actor.
     final class Load {
@@ -333,7 +340,12 @@ extension RangeStore {
     /// The status that a server answers to a request for the first byte, or nil without an answer in time. Always asks the
     /// server, and never keeps anything. For the question whether a film is gone.
     func status(of url: URL, item: String? = nil, within seconds: Double = 20) async -> Int? {
-        await withTaskGroup(of: Int?.self) { group in
+        await answer(of: url, item: item, within: seconds)?.status
+    }
+
+    /// The same with the server that said it, at the end of all redirects.
+    func answer(of url: URL, item: String? = nil, within seconds: Double = 20) async -> StatusAnswer? {
+        await withTaskGroup(of: StatusAnswer?.self) { group in
             group.addTask { await self.askStatus(url, item: item ?? Self.item(of: url), silence: seconds) }
             group.addTask {
                 try? await Task.sleep(for: .seconds(seconds))
@@ -344,7 +356,7 @@ extension RangeStore {
         }
     }
 
-    private func askStatus(_ url: URL, item: String, silence: Double) async -> Int? {
+    private func askStatus(_ url: URL, item: String, silence: Double) async -> StatusAnswer? {
         var url = url
         for _ in 0...Self.mostRedirects {
             let host = Self.host(url)
@@ -360,7 +372,7 @@ extension RangeStore {
             await throttle.note(status: answer.statusCode, host: host, item: item,
                                 retryAfter: RangeAnswer.retryAfter(answer), began: began)
             guard (301...308).contains(answer.statusCode), let place = answer.value(forHTTPHeaderField: "Location"),
-                  let target = URL(string: place, relativeTo: url)?.absoluteURL else { return answer.statusCode }
+                  let target = URL(string: place, relativeTo: url)?.absoluteURL else { return StatusAnswer(status: answer.statusCode, host: host) }
             url = target
         }
         return nil

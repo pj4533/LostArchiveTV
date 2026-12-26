@@ -42,14 +42,15 @@ struct ProofTests {
     // MARK: - Servers
 
     private func proof(_ first: [String: Int?], _ last: [String: Int?], at times: (Double, Double) = (100, 131), listings: [Double] = [110],
-                       served: [String: [Double]] = [:], isBlocked: Bool = false) -> Proof.Reason? {
+                       served: [String: [Double]] = [:], strangers: Set<String> = [], elsewhere: [Double] = [], hosts: [String: String] = [:],
+                       isBlocked: Bool = false) -> Proof.Reason? {
         func look(_ time: Double, _ statuses: [String: Int?]) -> StatusEvidence.Look {
-            StatusEvidence.Look(at: time, statuses: Dictionary(uniqueKeysWithValues: statuses.compactMap { host, status in
-                URL(string: "https://\(host)/a.mp4").map { ($0, status) }
-            }))
+            func url(_ host: String) -> URL? { URL(string: "https://\(host)/a.mp4") }
+            return StatusEvidence.Look(at: time, statuses: Dictionary(uniqueKeysWithValues: statuses.compactMap { host, status in url(host).map { ($0, status) } }),
+                                       hosts: Dictionary(uniqueKeysWithValues: hosts.compactMap { host, end in url(host).map { ($0, end) } }))
         }
         return Proof.from(statuses: StatusEvidence(looks: [look(times.0, first), look(times.1, last)], listings: listings, served: served,
-                                                   isBlocked: isBlocked))?.reason
+                                                   strangers: strangers, elsewhere: elsewhere, isBlocked: isBlocked))?.reason
     }
 
     @Test
@@ -76,6 +77,26 @@ struct ProofTests {
         #expect(proof(refused, refused, served: ["b": [110]]) == nil, "another server")
         #expect(proof(refused, refused, served: ["a": [99, 132]]) == nil, "at another time")
         #expect(proof(refused, refused, served: ["a": [110]]) == .goneEverywhere(statuses: [status, 404].sorted()))
+    }
+
+    /// The permanent address only leads to the server that refuses.
+    @Test
+    func refusal_isJudgedByTheServerAtTheEndOfTheRedirect() {
+        let refused: [String: Int?] = ["a": 403, "archive": 403]
+        #expect(proof(refused, refused, served: ["a": [110]]) == nil)
+        #expect(proof(refused, refused, served: ["a": [110]], hosts: ["archive": "a"]) == .goneEverywhere(statuses: [403]))
+        #expect(proof(refused, refused, served: ["a": [110]], hosts: ["archive": "b"]) == nil)
+    }
+
+    /// The Archive has hundreds of servers, and of most of them the app knows one item.
+    @Test
+    func refusalOfAStranger_countsWhileTheArchiveServesAnotherItem() {
+        let refused: [String: Int?] = ["a": 403]
+        #expect(proof(refused, refused, strangers: ["a"]) == nil)
+        #expect(proof(refused, refused, elsewhere: [110]) == nil, "somebody could have asked this server itself")
+        #expect(proof(refused, refused, strangers: ["a"], elsewhere: [99, 132]) == nil, "at another time")
+        #expect(proof(refused, refused, strangers: ["a"], elsewhere: [110], isBlocked: true) == nil)
+        #expect(proof(refused, refused, strangers: ["a"], elsewhere: [110]) == .goneEverywhere(statuses: [403]))
     }
 
     // MARK: - Bytes and pictures
@@ -134,6 +155,23 @@ struct ProofTests {
         #expect(record.metadataTimes(besides: "a").isEmpty && record.metadataTimes(besides: "b") == [50])
         #expect(record.fileTimes(host: "one", besides: "b") == [50])
         #expect(record.fileTimes(host: "one", besides: "a").isEmpty && record.fileTimes(host: "two", besides: "b").isEmpty)
+    }
+
+    @Test
+    func addresses_areThoseOfOtherItems_onTheSameServer_servedOnesFirst() throws {
+        let record = ControlRecord()
+        func source(_ host: String, _ item: String) throws -> PlaybackSource {
+            PlaybackSource.direct(file: ArchiveFile(name: "a.mp4", format: "h.264", size: nil, length: nil),
+                                  url: try #require(URL(string: "https://\(host)/\(item)/a.mp4")),
+                                  download: try #require(URL(string: "https://archive.org/download/\(item)/a.mp4")))
+        }
+        for item in ["a", "b", "c"] { record.noteAddresses(of: item, [try source(item == "c" ? "two" : "one", item)]) }
+        record.noteAddresses(of: "a", [try source("one", "a")])
+        #expect(record.addresses(on: "one", besides: "c").map(\.item) == ["a", "b"])
+        #expect(record.addresses(on: "two", besides: "c").isEmpty)
+        record.noteFile(of: "b", host: "elsewhere")
+        #expect(record.addresses(on: "one", besides: "c").map(\.item) == ["b", "a"])
+        #expect(record.permanentAddresses(besides: "b").map(\.item) == ["a", "c"])
     }
 }
 

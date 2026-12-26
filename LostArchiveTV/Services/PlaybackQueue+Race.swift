@@ -61,6 +61,9 @@ extension PlaybackQueue {
     func firstDataArrived(_ slot: QueueSlot) {
         lastPicture = now
         slot.hadPicture = true
+        slot.picturedAt = now
+        if let way = slot.source?.way { slot.shown.insert(way) }
+        deviceDecodes(slot)
         if !slot.isPrimed, slot.heldBytes > 0, let host = slot.source?.directURL?.host {
             configuration.inspector.record.noteFile(of: slot.identifier, host: host)
         }

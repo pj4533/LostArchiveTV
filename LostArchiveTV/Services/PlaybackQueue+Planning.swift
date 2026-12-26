@@ -102,10 +102,19 @@ extension PlaybackQueue {
         let isEnough: ([QueueSlot]) -> Bool = { slots in
             slots.count >= wanted * 2 || slots.filter { !$0.isSlow && !$0.isUnavailable }.count >= wanted
         }
-        // Also with nothing ahead: when everything is gone, that would be one lookup after the other without a pause
         while planHold == nil, !isEnough(ahead),
               let descriptor = source.descriptor(after: (ahead.last ?? current)?.descriptor.position, context: context) {
             ahead.append(QueueSlot(descriptor: descriptor))
+            if source.isUnordered { remember(descriptor.identifier.identifier) }
+        }
+        // During a hold only one, so that there is always a page to swipe to. It is not looked up before the hold ends or the user
+        // lands on it: when everything is gone, that would be one lookup after the other without a pause.
+        if let planHold, ahead.isEmpty, current != nil,
+           let descriptor = source.descriptor(after: current?.descriptor.position, context: context) {
+            let slot = QueueSlot(descriptor: descriptor)
+            slot.state = .waiting
+            slot.retryAt = planHold
+            ahead.append(slot)
             if source.isUnordered { remember(descriptor.identifier.identifier) }
         }
         while !isEnough(behind), let first = (behind.first ?? current)?.descriptor.position,

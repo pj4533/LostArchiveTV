@@ -19,6 +19,7 @@ The rules it follows:
 | `PlaybackQueue+Planning` | Which videos come next, and which of them load |
 | `PlaybackQueue+Loading` | Lookup, player, retries, deadlines |
 | `PlaybackQueue+Verdicts`, `Proof`, `Need` | When the queue stops trying to play a video, and what that takes |
+| `PlaybackQueue+Damage` | Damage in a film that plays, and a device that decodes nothing for a while |
 | `PlaybackQueue+PuttingBack` | Home: a video with lasting trouble goes back to the feed and comes again later |
 | `ItemInspector`, `ControlRecord` | Ask the servers whether a video is gone, and remember whether they served others |
 | `QueueSlot` | One place in the feed: its video, player, state and playing position |
@@ -173,12 +174,13 @@ that uses most when the device runs short. So `MemoryBudget` is a rule without s
 - The queue lets its videos hold up to a quarter more than it plans with, so the rest is divided by 1.25.
 - The result is between 48 and 320 MB, in steps of 8. It falls at once and rises by 8 MB a second.
 - With 230 MB or more there is "room to spare": next and previous keep their players, and four more videos are primed ahead.
-  It ends below 198 MB, so that it does not come and go with the memory that those players take.
+  It ends below 198 MB, so that it does not come and go with the memory that those players take. For each queue this is measured by its
+  own share: a list beside a Home that holds 100 MB may have no room although the app has.
 
 | Device | Videos may hold |
 | --- | --- |
 | 3 GB (iPhone SE, 2nd generation) | about 160 MB, as before |
-| 4 GB | about 280 MB |
+| 4 GB | about 280 MB, all feeds together |
 | 6 GB and more | 320 MB |
 | Simulator | 320 MB. `SIMULATED_MEMORY_GB=3` in the environment of a Debug build makes it plan as a small phone |
 
@@ -229,7 +231,11 @@ A `Proof` can only be made by the functions in `Proof.swift`, from evidence:
 | --- | --- |
 | `takenDown` | `is_dark` in the metadata. Or two answers without a list of files, 30 seconds apart, while the service answered properly about another item in between. When no other lookup shows that, the queue asks about a random item. |
 | `noVideoInItem`, `everyVideoPrivate` | One complete list of files. Whatever could be a video leaves the question open. |
-| `goneEverywhere` | Every address of every copy answers 404 or 410 to a request for one byte, twice, 30 seconds apart, with fresh metadata in between. For 401 and 403 the same server must also have served another item in between. |
+| `goneEverywhere` | Every address of every copy answers 404 or 410 to a request for one byte, twice, 30 seconds apart, with fresh metadata in between. For 401 and 403 the server at the end of the redirects must also have served another item in between, see below. |
+
+Whether a server that refuses one item serves another is hardly ever seen by chance, so after a refusal the queue asks it for one byte
+of another item it knows there (`askForAnother`). The Archive has hundreds of servers, and of most of them the app knows no other item.
+Then the permanent address of any other item has to lead to its file.
 
 A client that is blocked is refused everything. After refusals for more than three items within a minute
 (`ArchiveThrottle.isBlocked`), nothing of the second kind counts.
@@ -239,7 +245,17 @@ only kinds of video that are not offered yet. It is not loaded again before the 
 megabytes and end the same; "Try Again" on the error screen does examine it again. What it had downloaded is let go at
 once, also in a list, where it keeps its place: up to 30 MB that nobody can watch would come off what the other videos may
 hold. A file that the player does not recognise is first checked with the byte store, because a page about some trouble in
-its place looks the same. A video that has once shown its picture is never set aside.
+its place looks the same. A copy that has once shown its picture is never the
+reason to set a video aside, and what another copy does says nothing about it. The one exception: the same copy later shows no picture at all.
+
+**The device may be the reason.** `decodeFailed` and `noPicture` count only when another video has shown its picture since the load began, or
+since the last such failure. Until then a video with a decoder error waits and tries again at its place. One without an error and without
+a picture is set aside, but examined again as soon as another video shows a picture, when the app or the network returns, and when the user
+lands on it.
+
+**Damage in the middle of a film.** The other servers and the other copies are asked for the same place. When none can show it, the film goes
+on 5 seconds later, then 15, 45 and so on until it plays (`EVT damage_passed`). It never goes back to its beginning for that, where it would only
+play up to the same damage again. When nothing is left behind the damage, it starts again like every video after its end.
 
 Proofs from servers are forgotten when the app returns or the network does. Those from metadata and set-aside videos stay for the
 session. Home does not offer what is in `unplayable`, not even when nothing else is left. While a video has trouble, other places in the
@@ -249,7 +265,8 @@ The player reports status 403 as a file of no known kind too (iOS 27), so the se
 source, the old asset is told to stop (`cancelLoading()`): its requests otherwise went on for a minute without a player, and after 31 of
 them in a row the main thread stood still for almost four minutes.
 
-When five videos in a row are passed over, Home waits up to 4 seconds before it plans more, also with nothing left to swipe to.
+When five videos in a row are passed over, Home waits up to 4 seconds before it plans more. Meanwhile there is one page to swipe to when nothing
+else is left. It is looked up when the wait ends, or at once when the user lands on it.
 
 The login cookie goes only to archive.org hosts over HTTPS, see `ArchiveAddress`.
 
@@ -275,7 +292,7 @@ The login cookie goes only to archive.org hosts over HTTPS, see `ArchiveAddress`
 ## Checking it
 
 `SwipeMetrics` logs lines that start with `EVT` in the `metrics` category: `landed`, `playing`, `watched`, `ready`, `slot_slow`,
-`slot_retry`, `slot_failed` (proven), `set_aside`, `slot_inspected`, `deferred`, `redrawn`, `slot_slimmed`, `slot_nudged`, `queue_rest`, `rows_rest`, `rival_start`, `rival_end` and
+`slot_retry`, `slot_failed` (proven), `set_aside`, `slot_inspected`, `damage_passed`, `deferred`, `redrawn`, `slot_slimmed`, `slot_nudged`, `queue_rest`, `rows_rest`, `rival_start`, `rival_end` and
 others. `scripts/swipetest.py` drives the app in the simulator and summarises them:
 
 ```bash
@@ -306,6 +323,6 @@ meanwhile.
 
 `--network cellular` and `--network low` make a Debug build believe that it is on such a network.
 
-The unit tests are in `PlaybackQueue*Tests`, `PrimingTests`, `SlimmingTests`, `ClipTypeTests`, `ServerRaceTests`, `EndStateTests`, `MemoryBudgetTests`, `RecoveryTests`, `HomeFeedTests`, `ListFeedTests` and
+The unit tests are in `PlaybackQueue*Tests`, `PrimingTests`, `SlimmingTests`, `ClipTypeTests`, `ServerRaceTests`, `EndStateTests`, `DamageTests`, `MemoryBudgetTests`, `RecoveryTests`, `HomeFeedTests`, `ListFeedTests` and
 `RowPreparerTests`. They use real
 players and a small local server that can be slow, silent or cut off.

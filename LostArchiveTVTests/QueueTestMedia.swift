@@ -121,6 +121,7 @@ actor QueueTestClips {
 /// every case: `/ok/x.mp4`, `/status-503/x.mp4`, `/silent/x.mp4`, `/slow-2/x.mp4`, `/stop-20000/x.mp4`, `/noise/x.mp4`. `/cut-20000/x.mp4` stops only while `isCutOff` is true.
 /// `/paced-300000/x.mp4` sends that many bytes a second, and `/begins-10000-23000/x.mp4` does so for the first 23000 bytes of
 /// the file only. While `isCutOff` is true, `/page/x.mp4` sends a web page, `/refused/x.mp4` answers 403 and `/lost/x.mp4` 404. `/flaky-70000/x.mp4` is paced, and while `isCutOff` is true it hangs up and answers 503.
+/// `/leads/ok/x.mp4` redirects to `/ok/x.mp4` on the host "localhost", which is this server too.
 final class TestVideoServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "TestVideoServer")
@@ -240,6 +241,10 @@ final class TestVideoServer: @unchecked Sendable {
             send("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \(page.count)\r\nConnection: close\r\n\r\n", page, connection)
         case "refused" where cutOff, "lost" where cutOff:
             send("HTTP/1.1 \(parts.first == "lost" ? 404 : 403) Status\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", Data(), connection)
+        case "leads":
+            // To the same server under another name, as the permanent address of the Archive leads to one that has the file
+            let place = "http://localhost:\(listener.port?.rawValue ?? 0)" + path.dropFirst("/leads".count)
+            send("HTTP/1.1 302 Found\r\nLocation: \(place)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", Data(), connection)
         case "stop":
             sendFile(lines, file, connection, limit: Int(number))
         case "cut":

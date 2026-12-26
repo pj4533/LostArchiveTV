@@ -168,23 +168,38 @@ struct EndStateTests {
         queue.endSession()
     }
 
-    @Test
-    func oneRefusedVideo_isGone_whileItsServerServesOthers() async throws {
+    /// As at the Archive: a server refuses the file, and the permanent address leads to another one that does too. The others have
+    /// loaded before the second look, so nothing shows whether the servers refuse this client, unless somebody asks.
+    @Test(arguments: [false, true])
+    func oneRefusedVideo_isGone_onlyWhileTheServersGiveOutOthers(refusesAll: Bool) async throws {
         let good = try await QueueTestClips.shared.clip(seconds: 30)
         let server = try await TestVideoServer.start(serving: good)
         defer { server.stop() }
-        var entries: [String: Library.Entry] = ["odd": .plays([try server.url("status-403")])]
-        for name in ["a", "b", "c", "d", "e"] { entries[name] = .plays([try server.url("ok", "\(name).mp4")]) }
-        let library = Library(good: good, entries)
-        let queue = makeQueue(list(["a", "odd", "b", "c", "d", "e"]), library)
-        queue.start()
-        // The others have loaded before the second look. Somebody else has to be served meanwhile.
-        for _ in 0..<100 where slot("odd", in: queue)?.isUnavailable != true {
-            queue.configuration.inspector.record.noteFile(of: "a", host: "127.0.0.1")
-            try await Task.sleep(for: .milliseconds(100))
+        var entries: [String: Library.Entry] = [
+            "odd": .direct(try server.url("status-403", "odd.mp4"), fallback: try server.url("leads/status-403", "odd.mp4")),
+        ]
+        for name in ["a", "b", "c", "d", "e"] {
+            entries[name] = .direct(try server.url("refused", "\(name).mp4"), fallback: try server.url("leads/refused", "\(name).mp4"))
         }
-        #expect(slot("odd", in: queue)?.proven == .goneEverywhere(statuses: [403]))
-        #expect(SlotStatusView.explanation(slot("odd", in: queue)?.state ?? .idle) == "This video is no longer available on Archive.org")
+        var configuration = PlaybackQueue.Configuration.quick
+        // The others have loaded by then
+        configuration.proof.gap = 3
+        let queue = makeQueue(list(["a", "odd", "b", "c", "d", "e"]), Library(good: good, entries), configuration)
+        queue.start()
+        await eventually("the others are there", within: 3) {
+            queue.isPlayingCurrent && ["b", "c", "d", "e"].allSatisfy { name in queue.allSlots.contains { $0.identifier == name && $0.isSwipeReady } }
+        }
+        // From here on they are asked for only one byte
+        server.isCutOff = refusesAll
+        // What they served so far must not count
+        for key in Array(queue.evidence.keys) { queue.evidence[key] = nil }
+        if refusesAll {
+            await always("open", for: 9) { slot("odd", in: queue)?.isUnavailable == false }
+        } else {
+            await eventually("proven") { slot("odd", in: queue)?.isUnavailable == true }
+            #expect(slot("odd", in: queue)?.proven == .goneEverywhere(statuses: [403]))
+            #expect(SlotStatusView.explanation(slot("odd", in: queue)?.state ?? .idle) == "This video is no longer available on Archive.org")
+        }
         queue.endSession()
     }
 
@@ -243,6 +258,32 @@ struct EndStateTests {
         let count = await library.lookupCount("odd")
         #expect(count <= (failure == .itemIsDark ? 1 : 5), "\(count) lookups")
         #expect(queue.unplayable.isEmpty == (failure != .itemIsDark))
+        queue.endSession()
+    }
+
+    /// Nearly everything of a preset was taken down. New ones are asked for slowly, and still there is always a page to swipe to.
+    @Test
+    func manyGoneVideos_neverRefuseASwipe() async throws {
+        let gone = Dictionary(uniqueKeysWithValues: (1..<400).map { ("v\($0)", Library.Entry.fails(.itemIsDark)) })
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.backoff = [2]
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), gone)
+        let queue = makeQueue(countingSource(), library, configuration)
+        queue.start()
+        await eventually("held") {
+            queue.current?.identifier == "v0" && queue.planHold != nil && queue.ahead.count == 1 && queue.next?.state == .waiting
+        }
+        let before = await library.lookups.count
+        await always("a page ahead", for: 1) { queue.canAdvance && queue.next != nil }
+        #expect(await library.lookups.count == before, "nothing is asked for during the hold")
+        for _ in 0..<8 {
+            #expect(queue.planHold == nil || queue.ahead.count == 1)
+            #expect(queue.advance() != nil)
+            try await Task.sleep(for: .milliseconds(60))
+            #expect(queue.canAdvance)
+        }
+        // The user landed on it, so it is looked up at once
+        await eventually("asked for", within: 1) { queue.current?.state != .waiting && queue.current?.identifier != "v0" }
         queue.endSession()
     }
 
