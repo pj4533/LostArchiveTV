@@ -14,6 +14,8 @@ struct RepeatedFilm: Sendable {
     let seconds: Double
     /// Where the bytes of the pictures end and those of the sound begin. Nil when they lie next to each other.
     let split: Int?
+    /// Where the keyframes begin. There is one every two seconds.
+    let keyframes: [Int]
 
     static let secondsEach = 4.0
 
@@ -28,8 +30,10 @@ struct RepeatedFilm: Sendable {
     private static let together = Task { try await RepeatedFilm(times: 1500, isApart: false) }
     private static let apart = Task { try await RepeatedFilm(times: 1500, isApart: true) }
 
-    /// - Parameter ballast: bytes that mean nothing in every keyframe, for a film that is not small.
-    init(times: Int, isApart: Bool = false, ballast: Int = 0) async throws {
+    /// - Parameters:
+    ///   - ballast: bytes that mean nothing in every keyframe, for a film that is not small.
+    ///   - soundAhead: so many packets of sound come before the pictures that they belong to. Each lasts 64 ms.
+    init(times: Int, isApart: Bool = false, ballast: Int = 0, hasIndexAtEnd: Bool = false, soundAhead: Int = 0) async throws {
         let clip = try Data(contentsOf: try MP4Suites.MP4IndexTests.clip("carried-aac.mp4")), index = try await MP4Suites.MP4IndexTests.open(clip)
         guard index.tracks.count == 2, index.tracks[0].kind == .picture else { throw MP4Error.damaged("not the expected clip") }
         let pictures = try await index.reader(for: index.tracks[0]).samples(0..<Int.max)
@@ -51,6 +55,16 @@ struct RepeatedFilm: Sendable {
             }
         }
         order += later
+        if soundAhead > 0 {
+            // The first ones go to the front, and each of the others to where an earlier one was
+            let sounds = order.filter { !$0.isPicture }
+            var next = soundAhead
+            order = sounds.prefix(soundAhead) + order.compactMap { sample in
+                guard !sample.isPicture else { return sample }
+                defer { next += 1 }
+                return next < sounds.count ? sounds[next] : nil
+            }
+        }
 
         func moov(_ start: Int) -> (Data, [[Int]]) {
             var place = start, places: [[Int]] = [[], []], sizes: [[Int]] = [[], []]
@@ -78,14 +92,17 @@ struct RepeatedFilm: Sendable {
             return (MP4Build.box("moov", [movie] + tracks), places)
         }
         let type = MP4Build.box("ftyp", Data("isom".utf8), Data(count: 4), Data("isommp42".utf8))
-        let start = type.count + moov(0).0.count + 8, (made, places) = moov(start)
-        var data = type + made
-        self.index = type.count..<data.count
+        let start = type.count + (hasIndexAtEnd ? 0 : moov(0).0.count) + 8, (made, places) = moov(start)
+        var data = hasIndexAtEnd ? type : type + made
         let media = order.reduce(0) { $0 + ($1.isPicture ? pictureBytes[$1.number].count : packetBytes[$1.number].count) }
         data.append(MP4Build.number(media + 8, 4) + Data("mdat".utf8))
         data.reserveCapacity(data.count + media)
         for sample in order { data.append(sample.isPicture ? pictureBytes[sample.number] : packetBytes[sample.number]) }
+        let indexStart = hasIndexAtEnd ? data.count : type.count
+        if hasIndexAtEnd { data.append(made) }
+        self.index = indexStart..<indexStart + made.count
         self.data = data
+        keyframes = keys.map { places[0][$0 - 1] }
         seconds = Double(times) * Self.secondsEach
         split = isApart ? places[1].first : nil
     }

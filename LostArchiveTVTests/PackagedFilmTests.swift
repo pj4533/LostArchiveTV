@@ -12,6 +12,7 @@ extension QueueSuites {
     struct PackagedFilmTests {
         struct Kind: CustomTestStringConvertible, Sendable {
             let name: String, type: String, picture: String, sound: String, copiesSound: Bool, places: String
+            var converts = false, rate = 10.0
             var testDescription: String { "\(name).\(type)" }
         }
 
@@ -59,7 +60,7 @@ extension QueueSuites {
                 #expect(abs(try #require(shown.last) - (to - 0.1)) < 0.11)
                 #expect(try #require(decoded.pictures.first) > from - 0.11, "Pictures before the piece move the player's clock")
                 #expect(decoded.loudness > -40, "\(decoded.loudness) dB in piece \(piece)")
-                #expect(abs(decoded.soundFrom - from) < 0.15)
+                #expect(abs(decoded.soundFrom - from) < 0.13)
             }
         }
 
@@ -341,8 +342,8 @@ extension QueueSuites {
         }
 
         /// Packets that every reader passes over make the clip larger than what the store loads at once. It lasts 30 s.
-        private static func padded() throws -> Data {
-            let packet = 188, clip = try Data(contentsOf: QueueTestClips.file("ts-keyframes-10s", type: "mp4"))
+        static func padded(_ name: String = "ts-keyframes-10s", type: String = "mp4") throws -> Data {
+            let packet = 188, clip = try Data(contentsOf: QueueTestClips.file(name, type: type))
             let nothing = Data([0x47, 0x1f, 0xff, 0x10]) + Data(repeating: 0xff, count: packet - 4)
             let padding = (0..<40).reduce(into: Data()) { all, _ in all += nothing }
             var content = Data()

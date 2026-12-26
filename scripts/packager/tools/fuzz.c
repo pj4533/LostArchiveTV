@@ -4,7 +4,7 @@
 //     fuzz ROUNDS FIRST_SEED FILE...
 //
 // It prints the seed before a round that fails or takes too long; `fuzz 1 SEED FILE` repeats it.
-#include "Packager.h"
+#include "../src/internal.h"
 
 #include <math.h>
 #include <pthread.h>
@@ -99,14 +99,14 @@ static void wants(bool is_true, const char *what, uint64_t seed) {
 
 static uint64_t current;
 static char current_path[300];
-static void one_round(struct film whole, uint64_t seed, int64_t counts[8]) {
+static void one_round(struct film whole, uint64_t seed, int64_t counts[9]) {
     state = seed * 0x9E3779B97F4A7C15 + 1;
     for (int i = 0; i < 5; i++) any();
     struct pipe pipe = {.film = damage(whole), .failure = any() % 2 ? PACKAGER_NEEDS_BYTES : PACKAGER_CANCELLED};
     if (any() % 4 == 0) pipe.fails_at = 1 + below(60);
     packager_source source = {&pipe, pipe.film.size + (any() % 8 ? 0 : below(100000)), read_bytes, is_cancelled};
     packager_options options = {.start = any() % 3 ? below(40) : NAN, .stated_seconds = any() % 2 ? below(100) : 0,
-                                .piece_seconds = any() % 4 ? 0 : 0.1 * below(50), .copies_av1 = true};
+                                .piece_seconds = any() % 4 ? 0 : 0.1 * below(50), .copies_av1 = any() % 2, .converts = any() % 8 != 0};
     pthread_t thread;
     bool has_thread = any() % 8 == 0 && !pthread_create(&thread, NULL, cancel_soon, &pipe);
     packager_session *session = NULL;
@@ -126,15 +126,22 @@ static void one_round(struct film whole, uint64_t seed, int64_t counts[8]) {
                   "pieces are not in order", seed);
         packager_bytes bytes;
         packager_piece_facts facts;
-        wants(packager_header(session, &bytes) == PACKAGER_OK && bytes.count > 16, "no header", seed);
-        free(bytes.data);
+        for (int i = 0; i < 2; i++) {       // a converted picture is needed for it, for which there may be no bytes yet
+            result = packager_header(session, &bytes);
+            wants((result == PACKAGER_OK) == (bytes.data && bytes.count > 16), "header and result differ", seed);
+            wants(result == PACKAGER_OK || film.converts_picture, "no header", seed);
+            free(bytes.data);
+        }
         for (int i = 0, piece = film.first_piece; i < 6; i++) {
             if (any() % 5 == 0) { pipe.reads = 0; pipe.fails_at = 1 + below(20); }
+            if (any() % 12 == 0) packager_rest(session);
+            if (any() % 12 == 0) encoder_break(&session->painter, any() % 4 ? 0 : 1 + (int)below(3));
             result = packager_piece(session, piece, any() % 2, &bytes, &facts);
             wants(result != PACKAGER_OK || (bytes.data && bytes.count > 16 && facts.pictures + facts.sounds > 0), "OK without a piece", seed);
             wants(result >= PACKAGER_OK || !bytes.data, "a piece without OK", seed);
             wants(isfinite(facts.from) && isfinite(facts.to), "times make no sense", seed);
-            counts[result == PACKAGER_OK ? 6 : 7]++;
+            wants(packager_memory(session) >= 0 && packager_memory(session) < (1LL << 31), "absurd memory", seed);
+            counts[result >= PACKAGER_OK ? 7 : 8]++;
             free(bytes.data);
             piece = any() % 3 ? piece + 1 : (int)below(film.pieces + 1);
         }
@@ -165,7 +172,7 @@ int main(int count, char **arguments) {
     pthread_create(&watcher, NULL, watch, NULL);
     for (int i = 3; i < count; i++) {
         struct film whole = load(arguments[i]);
-        int64_t counts[8] = {0};
+        int64_t counts[9] = {0};
         double slowest = 0;
         snprintf(current_path, sizeof current_path, "%s", arguments[i]);
         const char *name = strrchr(arguments[i], '/');
@@ -179,8 +186,8 @@ int main(int count, char **arguments) {
             if (seconds > 1) fprintf(stderr, "slow, %.1f s: seed %llu %s\n", seconds, (unsigned long long)current, current_path);
             slowest = fmax(slowest, seconds);
         }
-        printf("%-28s opened %lld, needs bytes %lld, cancelled %lld, not this way %lld, broken %lld, memory %lld; pieces %lld, none %lld; slowest %.2f s\n",
-               name ? name + 1 : arguments[i], counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], counts[6], counts[7], slowest);
+        printf("%-28s opened %lld, needs bytes %lld, cancelled %lld, not this way %lld, broken %lld, memory %lld, no encoder %lld; pieces %lld, none %lld; slowest %.2f s\n",
+               name ? name + 1 : arguments[i], counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], counts[6], counts[7], counts[8], slowest);
         fflush(stdout);
         free(whole.data);
     }

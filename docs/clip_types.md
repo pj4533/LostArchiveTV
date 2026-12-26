@@ -72,6 +72,8 @@ For the playback methods that are being built. Most have no test of their own ye
 | `ts-late-mp2.m2ts` | The same with MP2 after 35 s, called "private data" as on Blu-ray discs |
 | `mkv-late-eac3.mkv` | Matroska whose E-AC-3 begins after 20 s. The header of its fragments needs a packet of the sound |
 | `mkv-late-ac3.mkv` | The same with AC-3 after 35 s |
+| `ts-late-ac3-mpeg2.m2ts` | Transport stream with MPEG-2 pictures, which are converted, and AC-3 after 20 s |
+| `mkv-late-ac3-mpeg4.mkv` | The same in Matroska, with MPEG-4 pictures and after 35 s |
 | `ts-no-sound.m2ts` | Transport stream that announces AAC and has none |
 | `mpeg2-ps.mpg` | Interlaced MPEG-2 and MP2 in a program stream |
 | `dvd-image.iso` | ISO 9660 disc image with `VIDEO_TS/VTS_01_1.VOB` (MPEG-2, MP2) |
@@ -81,10 +83,20 @@ For the playback methods that are being built. Most have no test of their own ye
 | `vp9-webm.webm` | WebM with VP9 and Opus |
 | `theora-ogv.ogv` | Ogg with Theora and Vorbis |
 | `wmv2.wmv` | Windows Media 8 with WMA. No cover picture: ffmpeg cannot write one into this container |
+| `avi-msmpeg4.avi` | AVI with Microsoft MPEG-4 v3 (DivX 3) and MP3 |
+| `wmv1.wmv` | Windows Media 7 with WMA 1 |
+| `mov-svq1.mov` | QuickTime with Sorenson Video 1 and mu-law sound |
+| `vp8-webm.webm` | WebM with VP8 and Vorbis |
+| `mpeg1-ps.mpg` | MPEG-1 and MP2 in a system stream |
+| `mpeg4-turned.mp4` | MPEG-4 with dots 4/3 as wide as high, to be turned by a quarter |
+| `flash-and-beep.wmv` | A white picture and a beep at each full second, Windows Media 8. For checking that both stay together |
+| `flash-and-beep.mkv` | The same as H.264 and AAC, which are only copied |
+| `mkv-he-aac.mkv` | The same with HE-AAC, and a header that says so |
+| `ts-he-aac.m2ts` | The same HE-AAC in a transport stream, where it looks like slow AAC until it is decoded |
 | `rm-rv10.rm` | RealMedia with RealVideo 1.0 and RealAudio 14.4 |
 | `end-only.mov` | Only the last two thirds of a QuickTime file: noise at the start, index at the end with positions of the whole file |
 | `start-overwritten.mov` | A web page over the first 325 bytes, index at the end and whole |
-| `no-index.mp4` | The data of `ordinary.mp4` without its index |
+| `no-index.mp4` | The data of `ordinary.mp4` without its index. Refused: its kind is not known, see `docs/damaged_films.md`. `DamagedFilmTests` makes the clips that can be played |
 | `wrong-length.mp4` | `ordinary.mp4` with an index that states 42 s for 40 s of data |
 
 ### Kinds that AVPlayer plays in fragments

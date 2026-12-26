@@ -1,6 +1,6 @@
 // Packages a film from the command line, for trying the C code on a Mac.
 //   film FILE [START] [FOLDER]     with a folder: also writes the header, the pieces and a list that plays
-#include "Packager.h"
+#include "../src/internal.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -36,7 +36,7 @@ int main(int argc, char **argv) {
     if (!f.file || stat(argv[1], &about)) { perror(argv[1]); return 2; }
     packager_source source = {.context = &f, .size = about.st_size, .read = read_file};
     packager_options options = {.start = argc > 2 ? atof(argv[2]) : 0, .stated_seconds = getenv("STATED") ? atof(getenv("STATED")) : 0,
-                                .copies_av1 = true};
+                                .copies_av1 = !getenv("NO_AV1"), .converts = !getenv("COPY")};
     char message[200];
     packager_session *s;
     double begun = now();
@@ -73,6 +73,9 @@ int main(int argc, char **argv) {
     for (int step = -3; step < d.pieces; step++) {
         int i = step == -3 ? d.first_piece : step == -2 ? d.pieces - 1 : step == -1 ? d.pieces / 2 : step;
         packager_piece_facts facts;
+        // As when the app was in the background
+        if (getenv("BREAK") && step % 3 == 0) encoder_break(&s->painter, 0);
+        if (getenv("BREAK") && step % 3 == 1) packager_rest(s);
         double at = now();
         int64_t before = f.bytes; int jumps = f.jumps;
         result = packager_piece(s, i, step < 0, &bytes, &facts);

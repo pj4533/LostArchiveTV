@@ -13,8 +13,48 @@
 #define FORMAT AV_SAMPLE_FMT_S16
 /// Times in containers are rough. Only a difference that somebody could notice is corrected.
 #define NOTICEABLE_SECONDS 0.12
+/// Less than this is no matter, even when it stays.
+#define AUDIBLE_SECONDS 0.03
 /// A longer hole is left as a hole.
 #define MOST_SILENCE_SECONDS 20
+
+int64_t sound_heard_at(const packager_session *s, int64_t time) {
+    return time - s->sound_is_early_by;
+}
+
+static const int aac_rates[] = {96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350};
+
+/// Up to 24 bits of a header, from this bit on. Zeros behind its end.
+static uint32_t bits_of(const AVCodecParameters *sound, int from, int count) {
+    uint32_t bits = 0;
+    for (int i = from; i < from + count; i++) {
+        int bit = i / 8 < sound->extradata_size ? sound->extradata[i / 8] >> (7 - i % 8) & 1 : 0;
+        bits = bits << 1 | (uint32_t)bit;
+    }
+    return bits;
+}
+
+/// HE-AAC is slow AAC with a description of the upper half of the sound. Its header may say so, in front or behind. When it
+/// does not, players find out from the packets, and count the silence of the encoder at the slow rate.
+void sound_look_at(packager_session *s, const AVPacket *packet) {
+    const AVCodecParameters *sound = s->sound.output;
+    s->sound_is_early_by = 0;
+    if (sound->codec_id != AV_CODEC_ID_AAC) return;
+    s->sound_is_early_by = AAC_IS_EARLY_BY;
+    if (s->converts_sound) return;
+    uint32_t index = 15;
+    if (sound->extradata_size >= 2) {
+        enum { LOW = 2, SBR = 5, PS = 29, EXTENSION = 0x2B7 };
+        uint32_t type = bits_of(sound, 0, 5);
+        index = bits_of(sound, 5, 4);
+        bool is_said = type == SBR || type == PS
+            || (type == LOW && index < 13 && bits_of(sound, 16, 11) == EXTENSION && bits_of(sound, 27, 5) == SBR && bits_of(sound, 32, 1));
+        if (is_said) { s->sound_is_early_by = HE_AAC_IS_EARLY_BY; return; }
+    } else if (packet && packet->size > 2 && packet->data[0] == 0xFF && (packet->data[1] & 0xF0) == 0xF0) {
+        index = packet->data[2] >> 2 & 15;
+    }
+    if (index < sizeof aac_rates / sizeof *aac_rates && aac_rates[index] * 2 == sound->sample_rate) s->sound_is_early_by *= 2;
+}
 
 static int output_rate(int rate) {
     static const int known[] = {48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000};
@@ -82,11 +122,11 @@ void sound_close(struct converter *c) {
 }
 
 /// What comes out of the encoder next begins at this block of the grid. Its first packets are later than what it is
-/// given by the silence that it adds, which is not a whole number of blocks.
+/// given by the silence that it adds, which is not a whole number of blocks. The player undoes that.
 static void set_position(packager_session *s, int64_t block) {
     struct converter *c = &s->converter;
     c->next_packet = block * BLOCK;
-    c->position = c->next_packet + c->padding;
+    c->position = c->next_packet + c->padding - AAC_IS_EARLY_BY;
 }
 
 void sound_begin(packager_session *s, double from) {
@@ -97,7 +137,8 @@ void sound_begin(packager_session *s, double from) {
     // After its end an encoder stays at its end, and a new one is opened with the first sound
     if (c->has_finished) avcodec_free_context(&c->encoder);
     else if (c->encoder) avcodec_flush_buffers(c->encoder);
-    c->has_finished = false;
+    c->has_finished = c->is_placed = false;
+    c->strays = 0;
     set_position(s, (int64_t)ceil(from * s->sound.out.den / BLOCK - 1e-6) - BLOCKS_BEFORE);
 }
 
@@ -137,7 +178,7 @@ static packager_result encode(packager_session *s, bool all) {
         c->block->pts = c->position;
         c->position += BLOCK;
         int error = avcodec_send_frame(c->encoder, c->block);
-        if (error < 0) return fail_av(s, error, PACKAGER_BROKEN, "the sound cannot be encoded");
+        if (error < 0) return fail_av(s, error, PACKAGER_NO_MEMORY, "the sound cannot be encoded");
         packager_result result = take_packets(s);
         if (result != PACKAGER_OK) return result;
     }
@@ -180,6 +221,18 @@ static packager_result open_resampler(packager_session *s, const AVFrame *frame)
     return PACKAGER_OK;
 }
 
+/// Containers are not exact, so a small distance means nothing. But one that stays is an error, as after the first
+/// packet of WMA, of which decoders leave out a part.
+static int64_t lasting(struct converter *c, int64_t off, int rate) {
+    bool is_same = c->strays && (off > 0) == (c->least_stray > 0);
+    if (llabs(off) < AUDIBLE_SECONDS * rate) { c->strays = 0; return 0; }
+    c->least_stray = is_same && llabs(c->least_stray) < llabs(off) ? c->least_stray : off;
+    c->strays = is_same ? c->strays + 1 : 1;
+    if (c->strays < 4) return 0;
+    c->strays = 0;
+    return c->least_stray;
+}
+
 static packager_result add_frame(packager_session *s, AVFrame *frame) {
     struct converter *c = &s->converter;
     if (frame->nb_samples <= 0 || frame->sample_rate <= 0 || frame->ch_layout.nb_channels <= 0) return PACKAGER_OK;
@@ -195,13 +248,14 @@ static packager_result add_frame(packager_session *s, AVFrame *frame) {
     int count = swr_convert(c->resampler, &samples, room, (const uint8_t *const *)frame->extended_data, frame->nb_samples);
 
     int64_t due = c->position + av_audio_fifo_size(c->waiting), time = frame->best_effort_timestamp;
+    // Some decoders forget the time, or only the first of several frames has it
+    if (time == NONE && !c->is_placed) time = c->first_time;
+    if (!c->is_placed) c->first_time = time == NONE ? NONE : time + count;
     int64_t off = time == NONE ? 0 : time - due;
     int skipped = 0;
-    if (!s->run.has_sound) {
-        s->run.has_sound = true;
-    } else if (llabs(off) < NOTICEABLE_SECONDS * rate) {
-        off = 0;
-    }
+    s->run.has_sound = true;
+    // The first one that is heard after a jump is laid exactly where it belongs, for all others follow it
+    if (c->is_placed && llabs(off) < NOTICEABLE_SECONDS * rate) off = time == NONE ? 0 : lasting(c, off, rate);
     if (off > MOST_SILENCE_SECONDS * (int64_t)rate) {
         // What waits is less than a block. It and what the encoder still holds lie before the hole.
         av_audio_fifo_reset(c->waiting);
@@ -212,6 +266,7 @@ static packager_result add_frame(packager_session *s, AVFrame *frame) {
     if (off > 0) result = add_silence(s, off);
     else skipped = (int)FFMIN(-off, FFMAX(count, 0));
     if (result == PACKAGER_OK && count > skipped) {
+        c->is_placed = true;
         void *rest = samples + skipped * channels * sizeof(int16_t);
         if (av_audio_fifo_write(c->waiting, &rest, count - skipped) < count - skipped)
             result = fail(s, PACKAGER_NO_MEMORY, "no memory for a sound");
@@ -238,6 +293,7 @@ packager_result sound_add(packager_session *s, const AVPacket *packet, int64_t t
     if (!copy) return fail(s, PACKAGER_NO_MEMORY, "no memory for a sound");
     copy->pts = copy->dts = time;
     copy->duration = 0;
+    if (!s->run.has_sound) s->converter.first_time = time;
     packager_result result = decode(s, copy);
     av_packet_free(&copy);
     return result;

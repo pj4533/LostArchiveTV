@@ -8,8 +8,6 @@
 
 /// Added to every time, so that none is negative: decoding begins before the first picture is shown.
 #define LEAD_SECONDS 10
-/// How far to read on for a track that has nothing at this place.
-#define PATIENCE_SECONDS 6
 
 static int collect(void *opaque, const uint8_t *data, int count) {
     packager_session *s = opaque;
@@ -65,7 +63,7 @@ static packager_result open_writer(packager_session *s, AVFormatContext **result
     av_dict_set_int(&options, "video_track_timescale", s->picture.out.den, 0);
     if (error >= 0) error = avformat_write_header(writer, &options);
     av_dict_free(&options);
-    if (error < 0) { close_writer(writer); return fail_av(s, error, PACKAGER_NOT_THIS_WAY, "the writer refuses the tracks"); }
+    if (error < 0) { close_writer(writer); return fail_av(s, error, s->header ? PACKAGER_NO_MEMORY : PACKAGER_NOT_THIS_WAY, "the writer refuses the tracks"); }
     *result = writer;
     return PACKAGER_OK;
 }
@@ -104,29 +102,41 @@ static size_t box_at(const packager_session *s, uint32_t kind) {
 
 // ---- The header -----------------------------------------------------------------------------------------
 
-packager_result pieces_make_header(packager_session *s) {
+const struct queue *pieces_pictures(const packager_session *s) { return s->converts_picture ? &s->run.coded : &s->pictures; }
+
+packager_result pieces_find_sound(packager_session *s) {
     bool needs_packet = s->sound.index >= 0 && (s->sound_filter || s->sound.output->codec_id == AV_CODEC_ID_AC3
                                                 || s->sound.output->codec_id == AV_CODEC_ID_EAC3);
+    const struct queue *pictures = pieces_pictures(s);
     packager_result result = PACKAGER_OK;
-    while (result == PACKAGER_OK && (!s->pictures.count || (needs_packet && !s->sounds.count))) {
-        struct entry *last = queue_at(&s->pictures, s->pictures.count - 1);
-        struct entry *first = queue_at(&s->pictures, 0);
+    while (result == PACKAGER_OK && (!pictures->count || (needs_packet && !s->sounds.count))) {
+        struct entry *last = queue_at(pictures, pictures->count - 1);
+        struct entry *first = queue_at(pictures, 0);
         if (last && seconds_of(last->place - first->place, s->picture.out) > 2 * PATIENCE_SECONDS) break;
+        if (pictures->bytes > MOST_AHEAD_BYTES) break;
         result = run_read(s);
     }
     if (result < 0) return result;
-    if (!s->pictures.count) return fail(s, PACKAGER_BROKEN, "no picture in the film");
+    if (!pictures->count) return fail(s, PACKAGER_BROKEN, "no picture in the film");
     if (needs_packet && !s->sounds.count && (result = late_find_packet(s)) != PACKAGER_OK) return result;
+    struct entry *sound = queue_at(&s->sounds, 0);
+    if (!s->converts_picture || !needs_packet || !sound || s->header_sound) return PACKAGER_OK;
+    // By the time the first picture is converted, the film may have been read from its beginning again
+    s->header_sound = av_packet_clone(sound->packet);
+    return s->header_sound ? PACKAGER_OK : fail(s, PACKAGER_NO_MEMORY, "no memory for a sound");
+}
 
+packager_result pieces_make_header(packager_session *s) {
+    if (!s->pictures.count) return fail(s, PACKAGER_BROKEN, "no picture in the film");
     AVFormatContext *writer;
-    result = open_writer(s, &writer, s->sound.index >= 0, 1);
+    packager_result result = open_writer(s, &writer, s->sound.index >= 0, 1);
     if (result != PACKAGER_OK) return result;
     int error = 0;
-    struct queue *queues[] = {&s->pictures, &s->sounds};
+    const struct entry *sound = s->sound.index >= 0 ? queue_at(&s->sounds, 0) : NULL;
+    const AVPacket *firsts[] = {queue_at(&s->pictures, 0)->packet, s->sound.index < 0 ? NULL : sound ? sound->packet : s->header_sound};
     for (int i = 0; i < 2 && error >= 0; i++) {
-        struct entry *first = queue_at(queues[i], 0);
-        if (!first || (i && s->sound.index < 0)) continue;
-        AVPacket *packet = av_packet_clone(first->packet);
+        if (!firsts[i]) continue;
+        AVPacket *packet = av_packet_clone(firsts[i]);
         error = packet ? write_packet(s, writer, packet) : AVERROR(ENOMEM);
         av_packet_free(&packet);
     }
@@ -136,15 +146,6 @@ packager_result pieces_make_header(packager_session *s) {
     s->header_count = box_at(s, MKBETAG('m','o','o','f'));
     if (s->header_count < 16 || !(s->header = malloc(s->header_count))) return fail(s, PACKAGER_NO_MEMORY, "no header");
     memcpy(s->header, s->written, s->header_count);
-    return PACKAGER_OK;
-}
-
-packager_result packager_header(packager_session *s, packager_bytes *header) {
-    *header = (packager_bytes){0};
-    header->data = malloc(s->header_count);
-    if (!header->data) return fail(s, PACKAGER_NO_MEMORY, "no memory for the header");
-    memcpy(header->data, s->header, s->header_count);
-    header->count = s->header_count;
     return PACKAGER_OK;
 }
 
@@ -161,16 +162,15 @@ static bool begins(const packager_session *s, const struct entry *picture, int p
     return (is_key(picture) && place >= start->time - tolerance) || place >= start->time + tolerance;
 }
 
-static double last_place(const struct queue *queue, AVRational unit) {
-    const struct entry *last = queue_at(queue, queue->count - 1);
-    return last ? seconds_of(last->place, unit) : -INFINITY;
+double pieces_end(const packager_session *s, int piece) {
+    // A film can be longer than it says, but the last piece must stay a piece
+    return piece + 1 >= s->places.count ? s->places.starts[piece].time + 60 : s->places.starts[piece + 1].time;
 }
 
 /// Reads until the first packets of the next piece are here. PACKAGER_END when the film ends before.
 static packager_result read_piece(packager_session *s, int piece) {
     bool is_final = piece + 1 >= s->places.count;
-    // A film can be longer than it says, but the last piece must stay a piece
-    double end = is_final ? s->places.starts[piece].time + 60 : s->places.starts[piece + 1].time;
+    double end = pieces_end(s, piece);
     int checked = 0;
     bool has_pictures = false;
     for (;;) {
@@ -178,13 +178,21 @@ static packager_result read_piece(packager_session *s, int piece) {
             const struct entry *picture = queue_at(&s->pictures, checked);
             has_pictures = is_final ? seconds_of(picture->place, s->picture.out) >= end : begins(s, picture, piece + 1);
         }
-        bool has_sounds = s->sound.index < 0 || last_place(&s->sounds, s->sound.out) >= end;
+        bool has_sounds = s->sound.index < 0 || queue_last(&s->sounds, s->sound.out) >= end;
         if (has_pictures && has_sounds) return PACKAGER_OK;
-        if (has_pictures && last_place(&s->pictures, s->picture.out) > end + PATIENCE_SECONDS) return PACKAGER_OK;
-        if (has_sounds && s->sound.index >= 0 && last_place(&s->sounds, s->sound.out) > end + 2 * PATIENCE_SECONDS) return PACKAGER_OK;
+        if (has_pictures && queue_last(&s->pictures, s->picture.out) > end + PATIENCE_SECONDS) return PACKAGER_OK;
+        if (has_sounds && s->sound.index >= 0 && queue_last(&s->sounds, s->sound.out) > end + 2 * PATIENCE_SECONDS) return PACKAGER_OK;
         packager_result result = run_read(s);
         if (result != PACKAGER_OK) return result;
         if (s->pictures.bytes + s->sounds.bytes > MOST_PIECE_BYTES) return fail(s, PACKAGER_NO_MEMORY, "a piece is too large");
+    }
+}
+
+/// After a jump there is sound from before the piece.
+void pieces_drop_sound_before(packager_session *s, double start) {
+    while (s->sounds.count && seconds_of(queue_at(&s->sounds, 0)->place, s->sound.out) < start - 0.002) {
+        AVPacket *packet = queue_take(&s->sounds);
+        av_packet_free(&packet);
     }
 }
 
@@ -197,11 +205,7 @@ static void trim(packager_session *s, int piece) {
         if (is_key(picture) && seconds_of(picture->place, s->picture.out) <= latest) keyframe = i;
     }
     for (int i = 0; i < keyframe; i++) { AVPacket *packet = queue_take(&s->pictures); av_packet_free(&packet); }
-    double first = s->places.starts[piece].time - 0.002;
-    while (s->sounds.count && seconds_of(queue_at(&s->sounds, 0)->place, s->sound.out) < first) {
-        AVPacket *packet = queue_take(&s->sounds);
-        av_packet_free(&packet);
-    }
+    pieces_drop_sound_before(s, s->places.starts[piece].time);
 }
 
 static int compare_times(const void *a, const void *b) {
@@ -255,7 +259,7 @@ static packager_result squeeze(packager_session *s, int piece, int pictures) {
 }
 
 /// How many packets at the front of each queue belong to the piece.
-static void count_piece(const packager_session *s, int piece, int *pictures, int *sounds) {
+void pieces_count(const packager_session *s, int piece, int *pictures, int *sounds) {
     bool is_final = piece + 1 >= s->places.count;
     *pictures = s->pictures.count;
     *sounds = s->sounds.count;
@@ -286,7 +290,7 @@ static packager_result write_piece(packager_session *s, int piece, double shown_
     // Where only sound is left, the last picture stays
     double only_sound_to = 0;
     if (s->pictures.count == pictures && sounds)
-        only_sound_to = seconds_of(queue_at(&s->sounds, sounds - 1)->packet->pts, s->sound.out);
+        only_sound_to = seconds_of(sound_heard_at(s, queue_at(&s->sounds, sounds - 1)->packet->pts), s->sound.out);
     if (only_sound_to < shown_to + 0.5) only_sound_to = 0;
     int error = 0;
     for (int i = 0; i < pictures + sounds && error >= 0; i++) {
@@ -297,7 +301,7 @@ static packager_result write_piece(packager_session *s, int piece, double shown_
         // The last one may have been moved to the beginning of the piece
         if (i < pictures && !next && s->run.has_ended) length = FFMAX(frame / 2, units_of(fmax(shown_to, only_sound_to), s->picture.out) - packet->pts);
         packet->duration = length > 0 ? length : 1;
-        if (i >= pictures) facts->sound_to = seconds_of(packet->pts + packet->duration, s->sound.out);
+        if (i >= pictures) facts->sound_to = seconds_of(sound_heard_at(s, packet->pts + packet->duration), s->sound.out);
         if (i < pictures) {
             // Decoding is ahead of showing. The player ends with the last time of decoding, a few pictures too early
             if (!next && s->run.has_ended) packet->duration += FFMAX(0, packet->pts - packet->dts);
@@ -316,13 +320,23 @@ static packager_result write_piece(packager_session *s, int piece, double shown_
     return close_and_flush(s, writer, true);
 }
 
+packager_result pieces_write(packager_session *s, int piece, double shown_to, int pictures, int sounds, packager_piece_facts *facts) {
+    packager_result result = write_piece(s, piece, shown_to, pictures, sounds, facts);
+    if (result != PACKAGER_OK) return result;
+    s->run.next = piece + 1;
+    s->run.has_given_pictures = s->run.has_given_pictures || pictures;
+    bool is_empty = !s->pictures.count && !s->sounds.count && !(s->converts_picture && painter_has_more(s));
+    facts->is_last = piece + 1 >= s->places.count || (s->run.has_ended && is_empty);
+    if (facts->is_last && (facts->pictures || facts->sounds)) {
+        // A little more sound than pictures is usual and does not count
+        s->seconds = facts->sound_to > facts->to + 0.5 ? facts->sound_to : facts->to;
+        s->has_exact_end = true;
+    }
+    return PACKAGER_OK;
+}
+
 static packager_result make_piece(packager_session *s, int piece, bool alone, packager_piece_facts *facts) {
     packager_result result = PACKAGER_OK;
-    if (s->is_stale) {
-        result = tracks_reopen(s);
-        if (result != PACKAGER_OK) return result;
-        s->is_stale = false;
-    }
     bool is_new = !s->run.is_open || s->run.next != piece;
     if (!is_new && alone && s->run.next != s->places.first) {
         while (result == PACKAGER_OK && !s->pictures.count) result = run_read(s);
@@ -335,18 +349,18 @@ static packager_result make_piece(packager_session *s, int piece, bool alone, pa
     if (is_new || piece == s->places.first) trim(s, piece);
 
     int pictures, sounds;
-    count_piece(s, piece, &pictures, &sounds);
+    pieces_count(s, piece, &pictures, &sounds);
     if (!is_new && !pictures && sounds && !s->pictures.count && s->run.has_given_pictures) {
         // Only sound is left. AVPlayer would end the film with the last picture, so each piece gets it again
         is_new = true;
         if ((result = places_go(s, piece)) != PACKAGER_OK || (result = read_piece(s, piece)) < 0) return result;
         trim(s, piece);
-        count_piece(s, piece, &pictures, &sounds);
+        pieces_count(s, piece, &pictures, &sounds);
     }
     // After the end of the film a jump arrives at the last keyframe
     double start = s->places.starts[piece].time;
     bool is_beyond = s->run.has_ended && !sounds
-        && !(pictures && last_place(&s->pictures, s->picture.out) >= start - s->frame);
+        && !(pictures && queue_last(&s->pictures, s->picture.out) >= start - s->frame);
     if (!pictures && !sounds) is_beyond = true;
     if (is_beyond) {
         if (s->run.has_ended) {
@@ -370,16 +384,32 @@ static packager_result make_piece(packager_session *s, int piece, bool alone, pa
     double shown_to = end_of_pictures(s, pictures);
     if (is_new && (result = squeeze(s, piece, pictures)) != PACKAGER_OK) return result;
     if ((result = fill_piece(s, piece, shown_to, &pictures, &sounds)) != PACKAGER_OK) return result;
-    result = write_piece(s, piece, shown_to, pictures, sounds, facts);
-    if (result != PACKAGER_OK) return result;
-    s->run.next = piece + 1;
-    s->run.has_given_pictures = s->run.has_given_pictures || pictures;
-    facts->is_last = piece + 1 >= s->places.count || (s->run.has_ended && !s->pictures.count && !s->sounds.count);
-    if (facts->is_last && (facts->pictures || facts->sounds)) {
-        // A little more sound than pictures is usual and does not count
-        s->seconds = facts->sound_to > facts->to + 0.5 ? facts->sound_to : facts->to;
-        s->has_exact_end = true;
+    return pieces_write(s, piece, shown_to, pictures, sounds, facts);
+}
+
+/// - Parameter piece: -1 for the header of a converted film.
+static packager_result make(packager_session *s, int piece, bool alone, packager_piece_facts *facts) {
+    packager_result result = PACKAGER_OK;
+    if (s->is_stale && (result = tracks_reopen(s)) == PACKAGER_OK) s->is_stale = false;
+    if (result == PACKAGER_OK) result = (s->converts_picture ? converted_make : make_piece)(s, piece, alone, facts);
+    if (result < 0) {
+        s->run.is_open = false;
+        // The reader may have stopped in the middle of anything
+        s->is_stale = s->is_stale || (result != PACKAGER_BROKEN && result != PACKAGER_NO_ENCODER) || s->source.failure != PACKAGER_OK;
     }
+    return result;
+}
+
+packager_result packager_header(packager_session *s, packager_bytes *header) {
+    *header = (packager_bytes){0};
+    if (!s->header) {
+        packager_result result = make(s, -1, false, &(packager_piece_facts){0});
+        if (result != PACKAGER_OK) return result < 0 ? result : fail(s, PACKAGER_BROKEN, "no picture in the film");
+    }
+    header->data = malloc(s->header_count);
+    if (!header->data) return fail(s, PACKAGER_NO_MEMORY, "no memory for the header");
+    memcpy(header->data, s->header, s->header_count);
+    header->count = s->header_count;
     return PACKAGER_OK;
 }
 
@@ -389,16 +419,11 @@ packager_result packager_piece(packager_session *s, int piece, bool alone, packa
     if (piece < 0) return fail(s, PACKAGER_NOT_THIS_WAY, "there is no piece %d", piece);
     if (piece >= s->places.count) return PACKAGER_END;
     s->written_count = 0;
-    packager_result result = make_piece(s, piece, alone, facts);
-    if (result < 0) {
-        s->run.is_open = false;
-        // The reader may have stopped in the middle of anything
-        s->is_stale = s->is_stale || result != PACKAGER_BROKEN || s->source.failure != PACKAGER_OK;
-    }
+    packager_result result = make(s, piece, alone, facts);
     if (result < 0 || !s->written_count) return result;
 
     size_t start = box_at(s, MKBETAG('m','o','o','f'));
-    if (start + 16 > s->written_count) return fail(s, PACKAGER_BROKEN, "the writer gave nothing");
+    if (start + 16 > s->written_count) return fail(s, PACKAGER_NO_MEMORY, "the writer gave nothing");
     memmove(s->written, s->written + start, s->written_count - start);
     *bytes = (packager_bytes){s->written, s->written_count - start};
     s->written = NULL;

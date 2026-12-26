@@ -11,13 +11,18 @@ RangeStore -> PackagerSource -> C session (FFmpeg) -> PackagerSession -> Package
 `scripts/packager/include/Packager.h` describes the C side, `scripts/packager/README.md` how it is built and fuzzed. Without
 the library (`PackagerLibrary.isIncluded` is false) `PackagedFilm` does not exist.
 
+With `converts: true`, a film whose pictures iOS does not play is converted to H.264 on the way (see below). Without it such
+a film is `notThisWay`.
+
 ## Errors
 
 | What `open()` throws | What it means |
 | --- | --- |
 | `PackagerError.notThisWay` | It was read properly, but the pictures or the sound must be converted, or no reader knows it |
 | `PackagerError.broken` | A known container whose contents make no sense, for example MP4 without its index |
+| `UnindexedFilm.NoDecoder` | The system gives no decoder now, for example in the background. Nothing is known against the film |
 | `PackagerError.noMemory` | Nothing is known against the film |
+| `PackagerError.noEncoder` | The system gave no encoder for ten seconds. Nothing is known against the film |
 | `RangeStoreError` | The bytes cannot be had. Nothing is known against the film |
 | `CancellationError` | The task was cancelled, or the film was closed |
 
@@ -62,3 +67,55 @@ Measured on macOS 27.2 and in the simulator. Each of these cost a wrong picture 
 Once a player has asked for a piece, the film makes what follows for 8 seconds (`keep(ahead:)`, more at double speed), and then
 its first two pieces, with the lowest priority: the way back to the beginning is a search in some containers. Those two and the
 two at the start position are never given up. A piece that the player asks for goes before all of this.
+
+## Converting pictures
+
+```
+packets -> decoder (FFmpeg, dav1d) -> whole pictures (bwdif) -> size, shape, turn (shape.c) -> VideoToolbox (encoder.c) -> pieces
+```
+
+- **Pictures are pulled** (`painter.c`). Nothing is decoded while a place is searched, and never more than one picture beyond
+  the piece. At most 16 pictures are in the encoder.
+- **Every piece begins with a keyframe at exactly its beginning.** Where the film has no picture there, it is the one that is
+  still shown. So pieces lie on an even grid, also with an index. The first one lasts 1.1 seconds, the others 2.
+- **Half pictures** become whole ones from the first picture on that says it is interlaced. Whole pictures between them pass
+  through as they are. The film keeps its number of pictures.
+- **The size of what is encoded never changes**: square dots, upright, at most 1920x1080 (or 1080x1920). When the film
+  changes its shape, there are black bars. The dots themselves are turned and stretched, so nothing depends on how
+  the player follows notes about them.
+- **Colours** keep their matrix. Films that do not say which it is are taken for SD (BT.601) below 720 lines, else for
+  BT.709, as everywhere. Films with full range or RGB get the usual range.
+- **Times**: AVI only counts pictures, and the first one is at zero. RealVideo stamps pictures between two others with a time
+  that is wrong; the right one is read from inside the picture (`correct_real_time`).
+- **After a jump** the decoder is a new one, because some old decoders stay at their end when they are only flushed. It gets
+  the colour table again, which readers tell only once.
+- **AAC, copied or converted, is stated 2112 samples later than it belongs** (`AAC_IS_EARLY_BY`). AVPlayer takes that many
+  samples for the silence of an encoder in every fragmented film, also after a jump, whatever an edit list says. For HE-AAC
+  it is more (`sound_look_at`): 2112 of the slow rate, which are 4224, when nothing says that it is HE-AAC, and 5186 when
+  the header does. Measured in AVPlayer on a Mac with AAC-LC of 22 to 48 kHz and HE-AAC (v1, v2, each way to say it) of 32
+  to 48 kHz: without this, sound was 44 to 132 ms early, with it the beeps are on the flashes, as in the plain MP4 file. FFmpeg's own tools do not do that, so for
+  them the pieces seem to have late sound. AC-3 needs nothing.
+- **Sound** is laid exactly at its time after a jump. A distance that stays (more than 30 ms, four times in a row) is
+  corrected, for example after the first packet of WMA.
+
+`ConverterTurn` lets one film at a time convert, one piece at a time. The film on screen comes first and interrupts others;
+among equals, one that takes longer than 4 seconds lets the others go first. A film that loses its turn lets go of decoder and
+encoder, and so does a film beside the screen once it can start (`rest`). `PackagedFilm.converterBytes` says how much memory
+converting takes now. While the app is not on screen nobody converts, because the system takes encoders away. An encoder that
+is lost all the same is replaced, and the piece is made again. So is one that says nothing for ten seconds, and one whose
+pictures would not fit the header that the player has. What an interrupted piece left in the encoder is thrown away.
+
+Converted pieces are not kept on disk: the bytes of the film are, and converting them again is faster than playing.
+
+Measured with `tools/film` on a Mac (Apple silicon, one film at a time):
+
+| Film | Pictures per second | Most memory of the whole tool |
+| --- | --- | --- |
+| 640x480 MPEG-4, MPEG-2 interlaced, H.264 4:4:4, VP9 | 820-880 | 32-38 MB |
+| 1280x720 VC-1, AV1 with dav1d | 385-405 | 68-74 MB |
+| 1080x1920 MPEG-4 | 210 | 105 MB |
+| 3840x2160 VP9, made smaller | 94 | 127 MB |
+
+Every kind was compared with FFmpeg's own decoding, picture by picture. To do that again, run `tools/film FILE 0 FOLDER` and
+put `init.mp4` and the pieces together; with `ALONE=1` it also writes each piece as after a jump, and with `BREAK=1` it takes
+the encoder away again and again.

@@ -97,8 +97,9 @@ static packager_result fill_sound(packager_session *s, double begin, double end,
     for (int i = 0; i <= *count; i++) {
         const struct entry *next = i < *count ? queue_at(&s->sounds, i) : NULL;
         int64_t until = next ? FFMIN(next->packet->pts, limit) : limit;
-        // Less is only imprecise
-        bool is_hole = until - time > 3 * block;
+        // Less is only imprecise. But the player leaves out sound before the first packet that it gets after a jump, and
+        // some of the next, so there the packets begin at once
+        bool is_hole = until - time > (i ? 3 * block : block);
         // One grid for the whole film, so that silence goes on from piece to piece. The converter has the same.
         if (is_hole) time = (time + block - 1) / block * block;
         for (; is_hole && (next ? time + block <= until : time < until); time += block, i++) {

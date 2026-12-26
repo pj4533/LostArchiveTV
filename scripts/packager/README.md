@@ -22,11 +22,18 @@ It needs Xcode and the Internet, nothing else: meson and ninja go into a Python 
 | `tools/` | For the Mac: `film` packages a file and describes every piece, `fuzz` gives damaged films to the C code |
 | `requirements.txt`, `ThirdParty/sources.lock` | Build tools and source code, with checksums |
 
-After a change in `src/`, let damaged films try to break it (every line must say `opened`, with no seed before it):
+After a change in `src/`, let damaged films try to break it (every line must say `opened`, with no seed before it that says more than "slow"):
 
 ```bash
 scripts/packager/build.sh --mac && scripts/packager/tools/make.sh fuzz
 .build/packager/tools/fuzz 1000 1 LostArchiveTVTests/Clips/*
+```
+
+`tools/make.sh trouble` makes a second one: it lets memory run out at one moment after the other, lets the encoder hang, and
+expects that the next call works as if nothing had happened. Every film given to it must be one that is converted:
+
+```bash
+scripts/packager/tools/make.sh trouble && .build/packager/tools/trouble LostArchiveTVTests/Clips/wmv2.wmv
 ```
 
 Releases (`scripts/testflight.sh`, `ci_scripts/ci_pre_xcodebuild.sh`) run `build.sh` and stop when it fails.

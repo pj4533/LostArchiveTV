@@ -5,6 +5,7 @@
 
 #if canImport(Packager)
 import Foundation
+import os
 import Packager
 
 /// Why a film cannot be packaged. Missing bytes are not among these: they come as the error of the store.
@@ -14,6 +15,8 @@ enum PackagerError: Error, Equatable {
     /// A known container with contents that make no sense.
     case broken(String)
     case noMemory
+    /// The system gives no encoder now, as always when the app is not on screen. The film is not to blame.
+    case noEncoder
 }
 
 /// One film in the C library. Calls wait for each other on a queue of its own, and for the bytes of the film.
@@ -29,6 +32,9 @@ final class PackagerSession: @unchecked Sendable {
         let soundTracks: Int
         /// There is a sound track, and nothing was found in it. The film plays without sound.
         let lacksSound: Bool
+        /// The pictures become H.264. Only one film at a time should do that, see `ConverterTurn`.
+        let convertsPicture: Bool
+        /// Of the pictures in the film. Those of converted films can come out smaller, turned, or with another shape.
         let width: Int
         let height: Int
         /// How places in the film are found.
@@ -58,6 +64,7 @@ final class PackagerSession: @unchecked Sendable {
     private let queue = DispatchQueue(label: "PackagerSession", qos: .userInitiated)
     /// Only used on the queue.
     private var session: OpaquePointer?
+    private let converterMemory = OSAllocatedUnfairLock(initialState: 0)
 
     init(_ source: PackagerSource) { self.source = source }
 
@@ -72,8 +79,10 @@ final class PackagerSession: @unchecked Sendable {
 
     // MARK: - Calls
 
-    /// - Parameter start: where playing is to begin. Pieces are laid out so that one begins there.
-    func open(start: Double, statedSeconds: Double?, copiesAV1: Bool) async throws -> (Description, header: Data) {
+    /// - Parameters:
+    ///   - start: where playing is to begin. Pieces are laid out so that one begins there.
+    ///   - converts: also open films whose pictures must be converted. Nothing is converted yet.
+    func open(start: Double, statedSeconds: Double?, copiesAV1: Bool, converts: Bool) async throws -> Description {
         try await call { [self] in
             var callbacks = packager_source(
                 context: Unmanaged.passUnretained(source).toOpaque(), size: source.size,
@@ -85,19 +94,61 @@ final class PackagerSession: @unchecked Sendable {
                     guard let context else { return true }
                     return Unmanaged<PackagerSource>.fromOpaque(context).takeUnretainedValue().isCancelled
                 })
-            var options = packager_options(start: start, stated_seconds: statedSeconds ?? 0, piece_seconds: 0, copies_av1: copiesAV1)
+            var options = packager_options(start: start, stated_seconds: statedSeconds ?? 0, piece_seconds: 0, copies_av1: copiesAV1,
+                                           converts: converts)
             var opened: OpaquePointer?
             var message = [CChar](repeating: 0, count: 240)
             let result = packager_open(&callbacks, &options, &opened, &message, message.count)
             guard let opened else { throw error(result, Self.text(message)) }
             if let session { packager_close(session) }
             session = opened
-
-            var bytes = packager_bytes()
-            let header = packager_header(opened, &bytes)
-            guard header == PACKAGER_OK else { throw error(header, String(cString: packager_message(opened))) }
-            return (description(of: opened), Self.data(bytes))
+            return description(of: opened)
         }
+    }
+
+    /// What stands before the pieces. Of a film that is converted, this converts one picture.
+    func header() async throws -> Data {
+        try await call { [self] in
+            guard let session else { throw PackagerError.broken("the film is not open") }
+            var bytes = packager_bytes()
+            let result = packager_header(session, &bytes)
+            noteMemory(session)
+            guard result == PACKAGER_OK else { throw error(result, String(cString: packager_message(session))) }
+            return Self.data(bytes)
+        }
+    }
+
+    /// Lets go of what converting needs. The next piece brings it back.
+    func rest() async {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                if let session {
+                    packager_rest(session)
+                    noteMemory(session)
+                }
+                continuation.resume()
+            }
+        }
+    }
+
+    #if DEBUG
+    /// What the system does while the app is not on screen: it takes the encoder away and refuses the next ones.
+    func loseEncoder(refusals: Int = 0) async {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                if let session { packager_lose_encoder(session, Int32(refusals)) }
+                continuation.resume()
+            }
+        }
+    }
+    #endif
+
+    /// About how many bytes converting takes now. What the encoder of the system needs for itself is not known.
+    var converterBytes: Int { converterMemory.withLock { $0 } }
+
+    private func noteMemory(_ session: OpaquePointer) {
+        let bytes = Int(packager_memory(session))
+        converterMemory.withLock { $0 = bytes }
     }
 
     /// - Parameter alone: the player has not got the piece before this one.
@@ -107,6 +158,7 @@ final class PackagerSession: @unchecked Sendable {
             var bytes = packager_bytes()
             var facts = packager_piece_facts()
             let result = packager_piece(session, Int32(index), alone, &bytes, &facts)
+            noteMemory(session)
             guard result == PACKAGER_OK || result == PACKAGER_END else {
                 throw error(result, String(cString: packager_message(session)))
             }
@@ -139,6 +191,7 @@ final class PackagerSession: @unchecked Sendable {
         switch result {
         case PACKAGER_NOT_THIS_WAY: PackagerError.notThisWay(message)
         case PACKAGER_NO_MEMORY: PackagerError.noMemory
+        case PACKAGER_NO_ENCODER: PackagerError.noEncoder
         case PACKAGER_CANCELLED, PACKAGER_NEEDS_BYTES: source.failure ?? CancellationError()
         default: PackagerError.broken(message)
         }
@@ -148,7 +201,8 @@ final class PackagerSession: @unchecked Sendable {
         let film = packager_describe(session)
         let sound = String(cString: film.sound)
         return Description(container: String(cString: film.container), picture: String(cString: film.picture),
-                           sound: sound.isEmpty ? nil : sound, copiesSound: film.copies_sound, soundTracks: Int(film.sound_tracks), lacksSound: film.lacks_sound,
+                           sound: sound.isEmpty ? nil : sound, copiesSound: film.copies_sound, soundTracks: Int(film.sound_tracks),
+                           lacksSound: film.lacks_sound, convertsPicture: film.converts_picture,
                            width: Int(film.width), height: Int(film.height), places: String(cString: film.places),
                            start: film.start, firstPiece: Int(film.first_piece),
                            marks: (0...max(0, film.pieces)).map { packager_piece_start(session, $0) }, hasExactEnd: film.has_exact_end)

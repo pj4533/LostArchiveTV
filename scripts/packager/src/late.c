@@ -63,10 +63,11 @@ static packager_result use_noted(packager_session *s) {
 /// Reads on from the present place until there is sound, or no hope of it here. The end of the film is no failure.
 static packager_result read_here(packager_session *s, bool (*is_done)(const packager_session *s)) {
     packager_result result = PACKAGER_OK;
+    const struct queue *pictures = pieces_pictures(s);
     while (result == PACKAGER_OK && !is_done(s)) {
-        const struct entry *first = queue_at(&s->pictures, 0), *last = queue_at(&s->pictures, s->pictures.count - 1);
+        const struct entry *first = queue_at(pictures, 0), *last = queue_at(pictures, pictures->count - 1);
         if (last && seconds_of(last->place - first->place, s->picture.out) > SECONDS_PER_LOOK) break;
-        if (s->pictures.bytes > BYTES_PER_LOOK) break;
+        if (pictures->bytes > BYTES_PER_LOOK) break;
         result = run_read(s);
     }
     return FFMIN(result, PACKAGER_OK);
@@ -111,5 +112,5 @@ packager_result late_find_packet(packager_session *s) {
         s->sound.index = -1;
         s->lacks_sound = true;
     }
-    return s->pictures.count ? PACKAGER_OK : fail(s, PACKAGER_BROKEN, "no picture in the film");
+    return pieces_pictures(s)->count ? PACKAGER_OK : fail(s, PACKAGER_BROKEN, "no picture in the film");
 }

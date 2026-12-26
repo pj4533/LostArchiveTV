@@ -58,7 +58,8 @@ enum FilmFailure: Error, Equatable {
         guard let error = error as? PackagerError else { return nil }
         switch error {
         case .notThisWay, .broken: return .wrongMethod
-        case .noMemory: return .noResources
+        // The system gives no encoder now. Like memory, that says nothing about the film or the method
+        case .noMemory, .noEncoder: return .noResources
         }
         #else
         return nil

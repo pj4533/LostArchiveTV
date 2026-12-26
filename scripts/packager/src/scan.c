@@ -11,9 +11,14 @@ static bool is_container(const packager_session *s, const char *names) {
     return av_match_name(s->reader->iformat->name, names);
 }
 
+bool scan_must(const packager_session *s) {
+    // FFmpeg's search in RealMedia only accepts keyframes with a certain number, which many films do not have
+    return is_container(s, "rm");
+}
+
 bool scan_knows(const packager_session *s) {
     // These find their way from any byte by themselves
-    return is_container(s, "mpegts,mpeg,mpegvideo,h264,hevc,m4v") || is_container(s, "flv") || is_container(s, "matroska,webm");
+    return scan_must(s) || is_container(s, "mpegts,mpeg,mpegvideo,h264,hevc,m4v") || is_container(s, "flv") || is_container(s, "matroska,webm");
 }
 
 /// Three Flash tags in a row, each of which states its size before and after its data.

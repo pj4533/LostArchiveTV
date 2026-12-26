@@ -13,8 +13,8 @@ const char *packager_configuration(void);
 // ---- Films ----------------------------------------------------------------------------------------------
 //
 // A session reads one film, in whatever container it comes, and gives it out as an MP4 header and numbered
-// pieces (fragments) that begin at known times. Pictures are copied, never decoded. Sound that every iPhone
-// plays is copied too, other sound becomes AAC.
+// pieces (fragments) that begin at known times. Pictures and sound that every iPhone plays are copied. Other
+// pictures become H.264 with the encoder of the system, if that is allowed, and other sound becomes AAC.
 //
 // One thread at a time may use a session. Sessions know nothing of each other.
 
@@ -32,6 +32,8 @@ typedef enum packager_result {
     /// A container that is known, with contents that make no sense.
     PACKAGER_BROKEN = -4,
     PACKAGER_NO_MEMORY = -5,
+    /// The system gives no encoder now, or took it away, as it does in the background. The same call works later.
+    PACKAGER_NO_ENCODER = -6,
 } packager_result;
 
 /// Where the bytes come from. The functions are only called during a call for the session, on its thread.
@@ -55,13 +57,17 @@ typedef struct packager_options {
     double piece_seconds;
     /// Copy AV1. Only for devices that decode it.
     bool copies_av1;
+    /// Convert pictures that cannot be copied. Else such a film is PACKAGER_NOT_THIS_WAY.
+    bool converts;
 } packager_options;
 
 typedef struct packager_description {
     const char *container;
     const char *picture;
     const char *sound;          // "" when the film has none
+    /// Of a film whose pictures are converted: the size in the film, and once there is a header, of what comes out.
     int width, height;
+    bool converts_picture;
     double pictures_per_second; // 0 when unknown
     int sound_tracks;           // all of them; one is used
     bool copies_sound;
@@ -110,6 +116,7 @@ packager_description packager_describe(const packager_session *session);
 double packager_piece_start(const packager_session *session, int piece);
 
 /// `ftyp` and `moov`. Always the same bytes for a session.
+/// When pictures are converted, the first call decodes and encodes one, so it can take as long and fail like a piece.
 packager_result packager_header(packager_session *session, packager_bytes *header);
 
 /// `moof` and `mdat` of a piece. In order they need no jumps.
@@ -119,6 +126,15 @@ packager_result packager_header(packager_session *session, packager_bytes *heade
 /// - Returns: PACKAGER_END behind the end of the film. With `alone` there can be bytes then: the last picture, silent.
 packager_result packager_piece(packager_session *session, int piece, bool alone, packager_bytes *bytes,
                                packager_piece_facts *facts);
+
+/// Lets go of decoder, encoder and their pictures, which take most of the memory. The next piece brings them back.
+/// For a film that is not being watched, and when the app leaves the screen.
+void packager_rest(packager_session *session);
+/// About how many bytes the session holds for converting. What the encoder of the system needs for itself is not in it.
+int64_t packager_memory(const packager_session *session);
+
+/// For tests: the system takes the encoder away, as it does in the background, and gives none the next times.
+void packager_lose_encoder(packager_session *session, int refusals);
 
 /// What went wrong last, for the log.
 const char *packager_message(const packager_session *session);

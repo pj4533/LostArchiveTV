@@ -2,6 +2,7 @@
 // the queues of pictures and sounds.
 #include "internal.h"
 
+#include <libavutil/intreadwrite.h>
 #include <libavutil/mathematics.h>
 
 /// Times that leap by more than this are another recording, or a counter that began anew.
@@ -9,6 +10,7 @@
 /// Pictures without a decoding time that are kept until one has it.
 #define MOST_EARLY 64
 #define MOST_BAD_READS 300
+#define MOST_WITHOUT_KEYFRAME 300
 
 double seconds_of(int64_t time, AVRational unit) { return time * av_q2d(unit); }
 int64_t units_of(double seconds, AVRational unit) { return llrint(seconds / av_q2d(unit)); }
@@ -17,10 +19,12 @@ void run_begin(packager_session *s, double from) {
     queue_clear(&s->pictures);
     queue_clear(&s->sounds);
     queue_clear(&s->run.early);
-    struct queue early = s->run.early;
-    s->run = (struct run){.is_open = true, .waits_for_keyframe = true, .early = early, .last_decoding = NONE,
-                          .keyframe = NONE, .last_seen = {NONE, NONE}, .order_base = NONE, .anchor = NAN};
+    queue_clear(&s->run.coded);
+    struct queue early = s->run.early, coded = s->run.coded;
+    s->run = (struct run){.is_open = true, .waits_for_keyframe = true, .early = early, .coded = coded, .last_decoding = NONE,
+                          .keyframe = NONE, .last_seen = {NONE, NONE}, .last_stated_sound = NONE, .real_time = NONE, .order_base = NONE, .anchor = NAN};
     s->run.from = s->sound.index >= 0 ? units_of(from, s->sound.out) : 0;
+    if (s->converts_picture) painter_begin(s);
     if (s->sound_filter) av_bsf_flush(s->sound_filter);
     if (s->sound.index >= 0 && s->converts_sound) sound_begin(s, from);
 }
@@ -52,6 +56,12 @@ static int64_t film_time(packager_session *s, int64_t time, const struct track *
 
 // ---- Pictures -------------------------------------------------------------------------------------------
 
+/// A search then knows how far before a place it must look.
+static void note_distance(packager_session *s, int64_t keyframe) {
+    double distance = seconds_of(keyframe - s->run.keyframe, s->picture.out);
+    if (distance > s->places.keyframe_distance) s->places.keyframe_distance = FFMIN(distance, 12);
+}
+
 static packager_result queue_picture(packager_session *s, AVPacket *packet) {
     struct run *run = &s->run;
     if (run->last_decoding != NONE && packet->dts <= run->last_decoding) packet->dts = run->last_decoding + 1;
@@ -67,10 +77,7 @@ static packager_result queue_picture(packager_session *s, AVPacket *packet) {
     }
     run->last_decoding = packet->dts;
     if (packet->flags & AV_PKT_FLAG_KEY) {
-        if (run->keyframe != NONE) {        // a search then knows how far before a place it must look
-            double distance = seconds_of(packet->pts - run->keyframe, s->picture.out);
-            if (distance > s->places.keyframe_distance) s->places.keyframe_distance = FFMIN(distance, 12);
-        }
+        if (run->keyframe != NONE) note_distance(s, packet->pts);
         run->delay = packet->pts - packet->dts;
         run->keyframe = packet->pts;
     }
@@ -123,19 +130,70 @@ static void find_order(packager_session *s, AVPacket *packet) {
     else packet->pts += delay;
 }
 
+/// Notes a keyframe for whoever looks for a place. The picture is decoded when it is needed.
+/// - Parameter time: about when it is shown. The packet itself has only the times that the film gives it.
+static packager_result keep_coded(packager_session *s, AVPacket *packet, int64_t time, bool is_key) {
+    struct run *run = &s->run;
+    if (is_key) {
+        if (run->keyframe != NONE) note_distance(s, time);
+        run->keyframe = time;
+    }
+    return queue_add(&run->coded, packet, time) == PACKAGER_OK
+        ? PACKAGER_OK : fail(s, PACKAGER_NO_MEMORY, "too many pictures for one piece");
+}
+
+/// In RealVideo, a picture between two others is stamped with just a moment after the later one. When it is shown is
+/// only written inside it, as the distance from that one.
+static void correct_real_time(packager_session *s, AVPacket *packet) {
+    struct run *run = &s->run;
+    const AVCodecParameters *input = s->reader->streams[s->picture.index]->codecpar;
+    size_t start = packet->size > 0 ? 1 + 8 * ((size_t)packet->data[0] + 1) : 0;
+    if (!start || start + 4 > (size_t)packet->size || packet->pts == NONE) return;
+    double rate = 1000;
+    uint32_t bits = AV_RB32(packet->data + start), type, stamp, most = 0x1FFF;
+    switch (s->picture_codec) {
+        case AV_CODEC_ID_RV20: {
+            bool is_newer = input->extradata_size >= 8 && ((AV_RB32(input->extradata + 4) >> 20) & 0xFF) >= 2;
+            type = bits >> 30;
+            stamp = is_newer ? ((bits >> 10) & 0x1FFF) << 2 : ((bits >> 16) & 0xFF) << 7;
+            most = 0x7FFF;
+            rate = 4000;
+            break;
+        }
+        case AV_CODEC_ID_RV30: type = (bits >> 27) & 3; stamp = (bits >> 7) & most; break;
+        case AV_CODEC_ID_RV40: type = (bits >> 29) & 3; stamp = (bits >> 6) & most; break;
+        default: return;
+    }
+    if (type != 3) {
+        run->real_time = packet->pts;
+        run->real_stamp = stamp;
+    } else if (run->real_time != NONE) {
+        packet->pts = run->real_time - units_of(((run->real_stamp - stamp) & most) / rate, s->picture.out);
+        packet->dts = NONE;
+    }
+}
+
 static packager_result add_picture(packager_session *s, AVPacket *source) {
     struct run *run = &s->run;
+    bool is_key = source->flags & AV_PKT_FLAG_KEY;
+    painter_note_palette(&s->painter, source);
     if (run->waits_for_keyframe) {
-        if (!(source->flags & AV_PKT_FLAG_KEY)) return PACKAGER_OK;
+        // Some films never say which pictures stand alone. Decoders find their way after a while
+        if (!is_key && s->converts_picture && ++run->without_keyframe > MOST_WITHOUT_KEYFRAME) is_key = true;
+        if (!is_key) return PACKAGER_OK;
         run->waits_for_keyframe = false;
     }
     AVPacket *packet = av_packet_alloc();
     if (!packet) return fail(s, PACKAGER_NO_MEMORY, "no memory for a picture");
     av_packet_move_ref(packet, source);
-    av_packet_free_side_data(packet);
+    if (!s->converts_picture) av_packet_free_side_data(packet);     // decoders need colour tables, for example
 
     int64_t decoding = packet->dts, showing = packet->pts;
     int64_t frame = FFMAX(1, units_of(s->frame, s->picture.out));
+    if (s->has_no_times) {
+        decoding = units_of(run->untimed++ * s->frame, s->picture.in);
+        showing = NONE;
+    }
     if (decoding == NONE && showing == NONE) {
         // A field or a slice that belongs to what came before, or a film without any times
         showing = run->last_seen[0] == NONE ? 0 : run->last_seen[0] + frame;
@@ -163,6 +221,12 @@ static packager_result add_picture(packager_session *s, AVPacket *source) {
     packet->time_base = s->picture.out;
     packet->stream_index = 0;
     packet->pos = -1;
+    if (s->converts_picture) {
+        if (showing != NONE) correct_real_time(s, packet);
+        int64_t time = packet->pts;
+        if (showing == NONE || (s->counts_pictures && decoding != NONE)) packet->pts = NONE;
+        return keep_coded(s, packet, time, is_key);
+    }
     if (s->order_parser && decoding != NONE && showing == NONE) find_order(s, packet);
 
     if (packet->dts == NONE) {
@@ -237,12 +301,19 @@ static packager_result filter_sound(packager_session *s, AVPacket *packet, int64
 
 static packager_result add_sound(packager_session *s, AVPacket *packet) {
     int64_t time = packet->pts != NONE ? packet->pts : packet->dts;
-    if (time == NONE) {
+    // Real files give the time of a block of sound to each packet in it
+    bool is_same = time != NONE && time == s->run.last_stated_sound;
+    if (time != NONE) s->run.last_stated_sound = time;
+    if (time == NONE || is_same) {
         if (s->run.last_seen[1] == NONE) return PACKAGER_OK;
         time = s->converts_sound ? NONE : s->run.next_sound;    // it follows what came before
     } else {
         time = film_time(s, time, &s->sound, 1);
         if (time == NONE) return PACKAGER_OK;
+        if (!s->converts_sound && s->sound.output->codec_id == AV_CODEC_ID_AAC) {
+            if (s->sound.output->extradata_size < 2) sound_look_at(s, packet);
+            time += s->sound_is_early_by;
+        }
     }
     if (s->converts_sound) return sound_add(s, packet, time);
     return s->sound_filter ? filter_sound(s, packet, time) : copy_sound(s, packet, time);

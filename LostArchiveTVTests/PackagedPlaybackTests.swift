@@ -3,6 +3,7 @@ import AVFoundation
 import Foundation
 import os
 import Testing
+import UIKit
 @testable import LATV
 
 extension QueueSuites {
@@ -71,9 +72,9 @@ extension QueueSuites {
 
         // MARK: - Playing
 
-        @Test(arguments: PackagedFilmTests.kinds)
+        @Test(arguments: PackagedFilmTests.kinds + ConvertedFilmTests.kinds)
         func film_playsJumpsAndEnds(_ kind: PackagedFilmTests.Kind) async throws {
-            try await withScene(PackagedClip(kind.name, type: kind.type)) { scene in
+            try await withScene(PackagedClip(kind.name, type: kind.type, converts: kind.converts)) { scene in
                 scene.player.play()
                 #expect(await eventually { scene.time > 0.5 && scene.shown != nil }, "\(String(describing: scene.item.error))")
                 #expect(Set(scene.item.tracks.compactMap { $0.assetTrack?.mediaType }) == [.video, .audio])
@@ -83,7 +84,7 @@ extension QueueSuites {
                 for place in [4.5, 0.5, 2.8] {
                     #expect(await scene.jump(to: place) < 3)
                     let shown = try #require(scene.shown)
-                    #expect(abs(scene.time - shown) < 0.25, "The picture is from \(shown) at \(scene.time)")
+                    #expect(abs(scene.time - shown) < 0.15 + 1 / kind.rate, "The picture is from \(shown) at \(scene.time)")
                 }
                 #expect(await eventually { scene.hasEnded })
                 #expect(scene.time > 5.7)
@@ -146,6 +147,58 @@ extension QueueSuites {
                 scene.player.play()
                 #expect(await eventually { scene.time > 0.3 && scene.time < 3 })
                 #expect(scene.clip.web.requests.count == requests)
+            }
+        }
+
+        // MARK: - Converted films
+
+        /// All of them, one after the other as when somebody swipes. None may wait for memory that an earlier one kept.
+        @Test func manyConvertedFilms_oneAfterTheOther_startSoon_andLeaveNothingBehind() async throws {
+            var starts: [Double] = [], memory: [Int] = []
+            for kind in ConvertedFilmTests.kinds {
+                try await withScene(PackagedClip(kind.name, type: kind.type, converts: true)) { scene in
+                    let began = ProcessInfo.processInfo.systemUptime
+                    scene.player.play()
+                    #expect(await eventually { scene.time > 0.1 && scene.shown != nil }, "\(kind)")
+                    starts.append(ProcessInfo.processInfo.systemUptime - began)
+                }
+                memory.append(MemoryGauge.footprintMB)
+            }
+            Logger.network.notice("CONVERTED starts \(starts.map { String(format: "%.2f", $0) }.joined(separator: " "), privacy: .public), MB \(memory, privacy: .public)")
+            #expect(starts.sorted()[starts.count / 2] < 2)
+            let last = try #require(memory.last)
+            #expect(last - memory[2] < 60, "MB: \(memory)")
+        }
+
+        @Test(arguments: ["flash-and-beep.wmv", "mpeg2-ps.mpg"])
+        func convertedFilm_keepsUpWithDoubleSpeed(_ name: String) async throws {
+            let parts = name.split(separator: ".").map(String.init)
+            try await withScene(PackagedClip(parts[0], type: parts[1], converts: true)) { scene in
+                scene.player.play()
+                #expect(await eventually { scene.time > 0.2 })
+                scene.player.rate = 2
+                let began = ProcessInfo.processInfo.systemUptime, from = scene.time
+                #expect(await eventually { scene.hasEnded })
+                let seconds = ProcessInfo.processInfo.systemUptime - began
+                #expect(seconds < (scene.time - from) / 2 + 1, "\(seconds) s for \(scene.time - from) s of film")
+            }
+        }
+
+        /// The app leaves the screen in the middle of a film, and the system takes the encoder away.
+        @Test func convertedFilm_goesOnAfterTheAppWasAway() async throws {
+            let center = NotificationCenter(), turns = ConverterTurn(center: center)
+            try await withScene(PackagedClip("flash-and-beep", type: "wmv", converts: true, turns: turns)) { scene in
+                scene.player.play()
+                #expect(await eventually { scene.time > 0.3 })
+                scene.player.pause()
+                center.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+                for _ in 0..<500 where await scene.clip.film.converterBytes > 0 { try await Task.sleep(for: .milliseconds(20)) }
+                #expect(await scene.clip.film.converterBytes == 0)
+                center.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+
+                scene.player.play()
+                #expect(await scene.jump(to: 9.4) < 3)
+                #expect(await eventually { scene.hasEnded })
             }
         }
 

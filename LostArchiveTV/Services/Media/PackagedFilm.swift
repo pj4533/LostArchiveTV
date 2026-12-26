@@ -10,7 +10,8 @@ import Packager
 import VideoToolbox
 
 /// A film in a container that iOS does not read, or with sound that it does not play there. FFmpeg reads it from
-/// `RangeStore`, and the player gets it as fragments of MP4. Pictures stay as they are.
+/// `RangeStore`, and the player gets it as fragments of MP4. Pictures that iOS plays stay as they are. All others become
+/// H.264 if the film `converts`, one film at a time: see `ConverterTurn`.
 ///
 /// Pieces are made one after the other, in the order in which they are needed. A piece that the player asks for after a jump
 /// goes before everything else. See `scripts/packager/include/Packager.h` for what a piece is.
@@ -21,6 +22,7 @@ actor PackagedFilm: StoredFilm {
     static let keptBytes = 16_000_000
     /// So many pieces without content in a row are not a hole but a film that cannot be played like this.
     private static let mostBroken = 3
+    private static let mostWithoutEncoder = 20
 
     nonisolated let ledger = PieceLedger()
     private let file: StoreFile
@@ -29,7 +31,12 @@ actor PackagedFilm: StoredFilm {
     private let statedSeconds: Double?
     private let copiesAV1: Bool
     private let keptBytes: Int
-    private var priority: StorePriority
+    private let converts: Bool
+    private let turns: ConverterTurn
+    private var converter: ConverterTurn.Film?
+    private let unindexed: UnindexedFilm.Means
+    /// Read from outside too, by whoever loads the parts of a damaged film.
+    private let priority: OSAllocatedUnfairLock<StorePriority>
 
     private var opening: Task<Void, Error>?
     private var session: PackagerSession?
@@ -67,14 +74,20 @@ actor PackagedFilm: StoredFilm {
     ///   - start: where playing is to begin. The film moves it to a keyframe near it: see `description`.
     ///   - statedSeconds: the length by the metadata, for films that do not know their own.
     ///   - priority: who waits for the film. `setPriority(_:)` changes it at any time.
+    ///   - converts: whether pictures that iOS does not play are converted. Else such a film throws `notThisWay`.
+    ///   - unindexed: what films without an index can be like, and who decodes them, for the tests of that. The app takes the default.
     init(_ file: StoreFile, start: Double = 0, statedSeconds: Double? = nil, store: RangeStore = .shared, priority: StorePriority = .stock,
-         copiesAV1: Bool = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1), keptBytes: Int = PackagedFilm.keptBytes) {
+         copiesAV1: Bool = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1), keptBytes: Int = PackagedFilm.keptBytes,
+         converts: Bool = false, turns: ConverterTurn = .shared, unindexed: UnindexedFilm.Means = UnindexedFilm.Means()) {
         self.file = file
         self.store = store
         self.statedSeconds = statedSeconds
         self.copiesAV1 = copiesAV1
         self.keptBytes = keptBytes
-        self.priority = priority
+        self.converts = converts
+        self.turns = turns
+        self.unindexed = unindexed
+        self.priority = OSAllocatedUnfairLock(initialState: priority)
         wantedStart = start
     }
 
@@ -107,6 +120,8 @@ actor PackagedFilm: StoredFilm {
             let next = first + ledger.stretch(from: seconds).pieces
             _ = try await piece(Key(piece: next, alone: next == first), ticket: takeTicket())
         }
+        // It has what it needs to start. Until then the memory is better used for others
+        if priority.withLock({ $0 }) != .current { await rest() }
     }
 
     func answer(for name: String) -> MediaAnswer? {
@@ -136,9 +151,10 @@ actor PackagedFilm: StoredFilm {
     // MARK: - Around the player
 
     /// Whether the film is on screen, next to it or further away. Its bytes come before those of lower films.
-    func setPriority(_ priority: StorePriority) {
-        self.priority = priority
+    func setPriority(_ priority: StorePriority) async {
+        self.priority.withLock { $0 = priority }
         source?.setPriority(priority)
+        if let converter { await turns.setPriority(priority, of: converter) }
     }
 
     /// How much is made beyond what the player has asked for. More at double speed.
@@ -149,6 +165,17 @@ actor PackagedFilm: StoredFilm {
 
     /// Bytes of the pieces in memory.
     func madeBytes() -> Int { Set(recent.map(\.piece)).reduce(0) { $0 + bytes(of: $1) } }
+
+    /// Bytes that converting takes now, so that the queue can make room. 0 for a film that is copied, or rests.
+    var converterBytes: Int { session?.converterBytes ?? 0 }
+
+    /// Lets go of what converting needs, for a film that nobody watches for now. Pieces that are made stay.
+    func rest() async { await session?.rest() }
+
+    #if DEBUG
+    /// See `PackagerSession.loseEncoder(refusals:)`.
+    func loseEncoder(refusals: Int) async { await session?.loseEncoder(refusals: refusals) }
+    #endif
 
     /// Where a jump may go. AVPlayer waits for ever when it jumps to where it was already told that nothing is.
     func reachable(_ seconds: Double) -> Double {
@@ -169,6 +196,12 @@ actor PackagedFilm: StoredFilm {
         work?.task.cancel()
         source?.stopLoadingAhead()
         dropMemory()
+        guard let converter else { return }
+        self.converter = nil
+        Task { [turns, session] in
+            await turns.forget(converter)
+            await session?.rest()
+        }
     }
 
     /// Pieces can be made again, mostly from bytes on disk.
@@ -181,11 +214,21 @@ actor PackagedFilm: StoredFilm {
     // MARK: - Opening
 
     private func openSession() async throws {
-        let size = try await store.size(of: file, priority: priority)
+        let size = try await store.size(of: file, priority: priority.withLock { $0 })
         guard !isClosed else { throw CancellationError() }
-        let source = PackagerSource(file, size: size, store: store, priority: priority), session = PackagerSession(source)
+        let restored = try await restored(size), now = priority.withLock { $0 }
+        guard !isClosed else { throw CancellationError() }
+        let source = restored.map { PackagerSource($0, priority: now) } ?? PackagerSource(file, size: size, store: store, priority: now)
+        let session = PackagerSession(source)
         self.source = source        // so that `setPriority` and `close` reach it while the film opens
-        let (description, header) = try await session.open(start: wantedStart, statedSeconds: statedSeconds, copiesAV1: copiesAV1)
+        // Of a damaged film the metadata state the length of the whole one
+        let stated = restored == nil ? statedSeconds : restored?.seconds
+        let description = try await session.open(start: wantedStart, statedSeconds: stated, copiesAV1: copiesAV1, converts: converts)
+        guard !isClosed else { throw CancellationError() }
+        if description.convertsPicture {
+            converter = ConverterTurn.Film(priority: priority.withLock { $0 }) { [weak session] in await session?.rest() }
+        }
+        let header = try await converting { try await session.header() }
         guard !isClosed else { throw CancellationError() }
         self.session = session
         self.header = header
@@ -194,12 +237,25 @@ actor PackagedFilm: StoredFilm {
         ledger.open(seconds: zip(description.marks.dropFirst(), description.marks).map { $0 - $1 })
         if description.hasExactEnd { end = description.seconds }
         Logger.network.info("""
-            Packaging \(description.container, privacy: .public): \(description.picture, privacy: .public), \
+            Packaging \(description.container, privacy: .public): \(description.picture, privacy: .public) \
+            \(description.convertsPicture ? "converted" : "copied", privacy: .public), \
             \(description.sound ?? "no sound", privacy: .public) \(description.copiesSound ? "copied" : "converted", privacy: .public), \
             \(description.pieces) pieces by \(description.places, privacy: .public)
             """)
         if description.lacksSound {
             Logger.network.warning("sound_missing: nothing was found in the sound track of a film in \(description.container, privacy: .public)")
+        }
+    }
+
+    /// The film as an intact file, if it is damaged in a way that can be mended. If it cannot, the library may still find a way.
+    /// For intact films this loads what the library reads next anyway.
+    private func restored(_ size: Int64) async throws -> RestoredFile? {
+        let content = StoredFile(store: store, file: file) { [priority] in priority.withLock { $0 } }
+        do {
+            return try await DamagedFilm(source: content, content: content, size: size, unindexed: unindexed).restored()
+        } catch let error as MP4Error {
+            Logger.network.info("A damaged film cannot be restored: \(String(describing: error), privacy: .public)")
+            return nil
         }
     }
 
@@ -254,7 +310,7 @@ actor PackagedFilm: StoredFilm {
                     next = max(next ?? 0, ticket)
                     work.task.cancel()
                 } else {
-                    source?.setPriority(priority)
+                    source?.setPriority(priority.withLock { $0 })
                 }
                 _ = await work.task.result
                 continue
@@ -272,10 +328,25 @@ actor PackagedFilm: StoredFilm {
         }
     }
 
+    /// Work for which a film that is converted needs its turn. Without an encoder it is tried again for a while: the system
+    /// gives one back soon after the app has come back on screen.
+    private func converting<Value: Sendable>(_ work: @escaping @Sendable () async throws -> Value) async throws -> Value {
+        guard let converter else { return try await work() }
+        for attempt in 1... {
+            do {
+                return try await turns.run(converter, work)
+            } catch PackagerError.noEncoder where attempt < Self.mostWithoutEncoder {
+                Logger.network.notice("The system gives no encoder")
+                try await Task.sleep(for: .milliseconds(500))
+            }
+        }
+        throw PackagerError.noEncoder
+    }
+
     private func make(_ key: Key, ticket: Int) async throws -> Data {
         guard let session else { throw PackagerError.broken("the film is not open") }
         ledger.ask(key.piece)
-        let task = Task { try await session.piece(key.piece, alone: key.alone) }
+        let task = Task { try await converting { try await session.piece(key.piece, alone: key.alone) } }
         work = Work(key: key, ticket: ticket, task: task)
         let result = await Self.result(of: task)
         work = nil
@@ -312,7 +383,7 @@ actor PackagedFilm: StoredFilm {
         if isBeginning { source?.setPriority(.stock) }
         // On success this comes back here. After a failure the player has to ask
         _ = try? await make(key, ticket: 0)
-        if isBeginning { source?.setPriority(priority) }
+        if isBeginning { source?.setPriority(priority.withLock { $0 }) }
     }
 
     /// What follows the piece that the player asked for last, then the beginning of the film: from the middle of it, the way there

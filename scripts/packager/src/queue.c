@@ -36,6 +36,11 @@ packager_result queue_put(struct queue *queue, int index, AVPacket *packet, int6
     return PACKAGER_OK;
 }
 
+double queue_last(const struct queue *queue, AVRational unit) {
+    const struct entry *last = queue_at(queue, queue->count - 1);
+    return last ? seconds_of(last->place, unit) : -INFINITY;
+}
+
 AVPacket *queue_take(struct queue *queue) {
     if (!queue->count) return NULL;
     AVPacket *packet = queue->entries[queue->first++].packet;

@@ -72,6 +72,12 @@ enum Checked {
         return value
     }
 
+    /// The nearest whole number, for a time or a length that was worked out. In the same limits as `time(_:)`.
+    static func whole(_ value: Double) throws -> Int64 {
+        guard value.magnitude <= Double(1 << 60) else { throw MP4Error.damaged("a time is out of range") }    // also when it is no number
+        return Int64(value.rounded())
+    }
+
     /// `value * scale / unit`, rounded down, for a value that is not negative.
     static func scaled(_ value: Int64, by scale: Int64, over unit: Int64) throws -> Int64 {
         guard value >= 0, scale >= 0, unit > 0 else { throw MP4Error.damaged("a time is out of range") }

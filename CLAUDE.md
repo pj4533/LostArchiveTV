@@ -152,8 +152,9 @@ Never start an endless animation with `withAnimation`: every layout change of th
 
 ### How the App Works
 - **docs/preloading_and_cacheing.md** - The playback queue: preloading, retries and recovery
-- **docs/packaged_films.md** - Films that FFmpeg puts into MP4 pieces for AVPlayer
+- **docs/packaged_films.md** - Films that FFmpeg puts into MP4 pieces for AVPlayer, and converts where iOS has no decoder
 - **docs/clip_types.md** - Kinds of video files that need special care, their tests, and how to add one
+- **docs/damaged_films.md** - Uploads without a start, an end or an index, and what can be played of them
 - **docs/updated_trimming_details_051020205.md** - Trimming and saving a clip
 - **docs/double_speed_playback.md** - Double speed while holding a finger on the video
 - **docs/favorites_business_logic.md** - Rules of the favorites
