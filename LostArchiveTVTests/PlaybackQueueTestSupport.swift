@@ -136,6 +136,8 @@ extension PlaybackQueue.Configuration {
         configuration.tick = 0.05
         // The tests run one after another in the same app, which grows
         configuration.footprintLimit = .max
+        // What these tests were written for. `MemoryBudgetTests` cover the amount that follows the device.
+        configuration.mostBytes = 165_000_000
         return configuration
     }
 }

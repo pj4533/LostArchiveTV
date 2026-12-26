@@ -79,6 +79,8 @@ final class RowPreparer {
 
     init(lookUp: @escaping PlaybackQueue.Resolver) {
         self.lookUp = lookUp
+        // What the rows hold is video data too, and the queue that plays gets that much less
+        MemoryLedger.shared.register(self, held: { [weak self] in self?.heldBytes ?? 0 })
         memoryWarning = NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.clear() } }
@@ -88,6 +90,8 @@ final class RowPreparer {
         scheduled?.cancel()
         if let memoryWarning { NotificationCenter.default.removeObserver(memoryWarning) }
     }
+
+    private var heldBytes: Int64 { entries.values.reduce(0) { $0 + ($1.primed?.bytes ?? 0) } }
 
     // MARK: - Rows
 

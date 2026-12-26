@@ -146,6 +146,29 @@ struct PrimingTests {
         queue.endSession()
     }
 
+    /// What a video is counted with is what the server sent for it, also after it was primed, lost its player and got
+    /// another one. The memory limits rest on this figure.
+    @Test
+    func primedVideo_isCountedWithWhatTheServerSent_alsoWithItsSecondPlayer() async throws {
+        let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 120))
+        defer { server.stop() }
+        let queue = makeQueue(list(), try await library(server, "paced-400000"), patient)
+        queue.start()
+        await eventually("primed", within: 30) { queue.ahead.count > 5 && queue.ahead[3].isPrimed && queue.ahead[3].player == nil }
+        let slot = queue.ahead[3], primed = slot.heldBytes, path = "/paced-400000/\(slot.identifier).mp4"
+        try #require(primed > 100_000)
+        // The connection closes about a second after the player is gone
+        try await Task.sleep(for: .seconds(2))
+        let first = Int64(server.sentBytes(path: path))
+        for _ in 0..<4 { queue.advance() }
+        await eventually("loads as much again", within: 20) { Int64(server.sentBytes(path: path)) > first * 2 + 400_000 }
+        // What is on its way counts for the server and not yet for the player
+        try await Task.sleep(for: .milliseconds(300))
+        let sent = Int64(server.sentBytes(path: path)), held = slot.heldBytes, second = slot.lastReading?.bytes ?? 0
+        #expect(abs(held - sent) < max(sent / 6, 300_000), "counted \(held), sent \(sent): \(first) for priming, where \(primed) were counted, and the second player says \(second)")
+        queue.endSession()
+    }
+
     @Test
     func twentyFlicksForwardAndBack() async throws {
         let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 30))
@@ -224,7 +247,7 @@ struct PrimingTests {
             queue.advance()
             await eventually("stocked") { queue.readyAhead(3) && queue.readyBehind(1) && stock().filter(\.isPrimed).count >= 5 }
         }
-        #expect(held(queue.allSlots) <= configuration.mostBytes / 4 * 5, "\(held(queue.allSlots) / size) clips")
+        #expect(held(queue.allSlots) <= size * 12 / 4 * 5, "\(held(queue.allSlots) / size) clips")
         #expect(queue.ahead.prefix(5).allSatisfy(\.isSwipeReady) && queue.behind.suffix(4).allSatisfy(\.isSwipeReady), "both sides")
         #expect(!queue.ahead[10].holdsData)
         let requests = server.requestCount("ok")

@@ -94,8 +94,8 @@ extension PlaybackQueue {
         if slot === current {
             guard isResting else { return false }
         } else if slot === ahead.first || slot === behind.last {
-            // These have their players until somebody has watched for a while
-            guard isDwelling else { return false }
+            // These have their players until somebody has watched for a while, and for good when there is memory to spare
+            guard isDwelling, !isRoomy else { return false }
         }
         // One that nobody has watched stops at about that size, and then a copy is not worth its data
         let most = slot === current ? configuration.fullBytes / 2 : slot.isVisited ? configuration.fullBytes : configuration.fullBytes / 2 * 3

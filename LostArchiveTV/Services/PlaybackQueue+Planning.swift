@@ -240,7 +240,9 @@ extension PlaybackQueue {
     private var primeDepth: (travel: Int, other: Int) {
         guard memory == .normal else { return (0, 0) }
         let travel = network.primed(maximum: configuration.primeDepth)
-        return (travel + (isFlicking && travel > 0 ? configuration.flickExtra : 0), network.primed(maximum: configuration.primeOther))
+        // More only where the data costs nothing
+        let extra = travel == 0 ? 0 : (isFlicking ? configuration.flickExtra : 0) + (network.isGenerous && isRoomy ? configuration.roomyExtra : 0)
+        return (travel + extra, network.primed(maximum: configuration.primeOther))
     }
 
     /// Decides which videos without a player keep their data, or may load it. Memory is limited, so the nearest go first.
@@ -256,7 +258,9 @@ extension PlaybackQueue {
                   counted.insert(ObjectIdentifier(asset)).inserted else { return sum }
             return sum + slot.heldBytes
         }
-        let limit = max(configuration.mostBytes / 4, configuration.mostBytes - live)
+        let most = mostBytes
+        plannedBytes = most
+        let limit = max(most / 4, most - live)
         var bytes: Int64 = 0
         /// A little more to stay than to come in. Otherwise one that turns out larger than expected is loaded for nothing.
         func fits(_ size: Int64, isLoaded: Bool) -> Bool {
@@ -307,7 +311,10 @@ extension PlaybackQueue {
         // place.
         guard slot.isPrimed || slot.isReady, slot !== current, let current, !current.isUnavailable else { return false }
         let isEnough = !network.isGenerous || slot.isSlim || slot.heldBytes > configuration.fullBytes
-        if slot === ahead.first || slot === behind.last { return isEnough && isDwelling }
+        // With memory to spare they keep their players on wifi. Getting one back takes a few tenths of a second, which is
+        // what the swipe after a minute on one video waited for.
+        // Not behind another screen, such as the trim screen, which needs the memory itself.
+        if slot === ahead.first || slot === behind.last { return isEnough && isDwelling && !(network.isGenerous && isRoomy && !isPaused) }
         // While the user flicks, a new player would have half a second for its download. It takes the connection from the stock,
         // and the memory: a video that passed held twice what its first seconds take. Within a second it can be next, so one
         // that has a player keeps it.

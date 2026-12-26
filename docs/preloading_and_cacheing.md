@@ -71,9 +71,9 @@ need special care.
 | --- | --- | --- | --- |
 | Loaded in the direction of travel | 3 | 2 | 1 |
 | Loaded on the other side | 2 | 2 | 2 |
-| Primed up to this place, direction of travel / other side | 12 (16 while flicking) / 8 | 4 / 4 | none |
+| Primed up to this place, direction of travel / other side | 12 (4 more while flicking, and 4 more with memory to spare) / 8 | 4 / 4 | none |
 | Loads at a time | 5 | 2 | 1 |
-| Next and previous give their players up | 10 seconds after the last swipe or touch, when they hold more than 16 MB | 2 seconds after the last swipe or touch | once they are ready |
+| Next and previous give their players up | with little memory: 10 seconds after the last swipe or touch, when they hold more than 16 MB. With memory to spare: never | 2 seconds after the last swipe or touch | once they are ready |
 | List rows primed | 8, 3 at a time | none | none |
 
 - A load takes 2 to 6 seconds and a quick swipe half a second, so quick flicks live on the primed stock. Priming begins when
@@ -95,7 +95,9 @@ A paused player goes on downloading, up to about 33 MB for each asset. `preferre
 - There are never more than 10 players (`mostPlayers`), because each may take a decoder. Neighbours go first, and loads
   further away wait.
 - A neighbour with more than 16 MB (`fullBytes`) rests: it gives its player up and is primed. On wifi, next and previous keep
-  theirs until nobody has swiped or touched the video for 10 seconds (`settledAfter`).
+  theirs until nobody has swiped or touched the video for 10 seconds (`settledAfter`), and for good while there is memory to
+  spare (`isRoomy`): getting a player back takes a few tenths of a second, and the swipe after a minute on one video waited
+  for exactly that.
 - While the user flicks, of the videos further away than next and previous none gets a new player. It would have half a second,
   and take the connection and the memory from the primed stock. Those that have one keep it, unless all
   10 places are taken and a video waits for one: then videos far away that have loaded enough give theirs up (`freePlace()`).
@@ -128,7 +130,8 @@ A landing has about one frame. Whatever is not needed for it waits, because it f
 
 ### Memory
 
-- All videos of a queue may hold 165 MB together (`mostBytes`). What an asset holds is about what it has downloaded. The ones
+- What all videos may hold together follows the memory of the device and of the app (`MemoryBudget`, see below): 48 to
+  320 MB. What an asset holds is about what it has downloaded. The ones
   with a player go first, then the nearest. Beyond the two nearest of each side, two in the direction of travel come before each
   one on the other side. One that is dropped keeps its place, details and position. A quarter
   more is allowed before something is dropped, so that nothing is loaded and dropped in turns.
@@ -138,7 +141,8 @@ A landing has about one frame. Whatever is not needed for it waits, because it f
   These three are loaded again as soon as the list's player closes (`prepareReturn()`), the others when Home is back on screen.
 - Both kinds of memory limits also count while the queue is paused, for example behind the trim screen. Then only the current
   video keeps its player, and next and previous their data.
-- The app acts as after a memory warning when it uses more than 600 MB, or when less than 300 MB are left for it.
+- The app acts as after a memory warning when it uses more than 30% of the device's memory or 60% of what the system allows
+  it, or when less than 15% of that (at least 200 MB) are left.
 - After a memory warning only the nearest videos stay loaded. The usual number of players comes back after a quiet
   minute, and the data of videos without a player after another one.
 - When the device runs out of decoders (`noResources`), only one video on each side keeps a player for half a minute, and
@@ -146,6 +150,44 @@ A landing has about one frame. Whatever is not needed for it waits, because it f
   happens again with that much room.
 
 `PlaybackQueue.Configuration` holds these numbers and all deadlines.
+
+### How much the videos may hold
+
+iOS has no fixed limit for an app. It tells an app how much it may still take (`os_proc_available_memory`), and stops the app
+that uses most when the device runs short. So `MemoryBudget` is a rule without state, checked every second:
+
+- The whole app aims at 15% of the device's memory, and at no more than 35% of what the system allows it.
+- From that comes off what the app uses besides the videos, which is measured: its memory less what the queues and the list
+  rows count as theirs (`MemoryLedger`). At least 250 MB are assumed, so that a launch does not load what has to go a minute
+  later. When anything else in the app grows, the videos get less at once, long before the system warns. What a feed has just
+  let go of counts as held for 5 more seconds, because the memory comes back a moment after the count.
+- The queue lets its videos hold up to a quarter more than it plans with, so the rest is divided by 1.25.
+- The result is between 48 and 320 MB, in steps of 8. It falls at once and rises by 8 MB a second.
+- With 230 MB or more there is "room to spare": next and previous keep their players, and four more videos are primed ahead.
+  It ends below 198 MB, so that it does not come and go with the memory that those players take.
+
+| Device | Videos may hold |
+| --- | --- |
+| 3 GB (iPhone SE, 2nd generation) | about 160 MB, as before |
+| 4 GB | about 280 MB |
+| 6 GB and more | 320 MB |
+| Simulator | 320 MB. `SIMULATED_MEMORY_GB=3` in the environment of a Debug build makes it plan as a small phone |
+
+One budget serves all queues: the feed on screen gets it less what the others hold, such as Home while it waits behind a list,
+and the rows of a list.
+
+**Somebody who needs memory for a while**, such as a converter for an old format, says so before it takes it:
+
+```swift
+let reservation = MemoryLedger.shared.reserve(180_000_000, for: "converter")
+// ... lower `reservation.bytes` as the memory is really taken: from then on it shows in the app's memory
+reservation.release()
+```
+
+The queues let go at once, the videos furthest from the one on screen first. Players and the nearest stock stay.
+
+In a Debug build started with `MEMORY_MAP=1`, the log says every 3 seconds where the app's memory is, by kind of region and by
+malloc zone (`EVT memory_map`, see `MemoryMap`). Tools that attach to the process cannot be used on an unattended Mac.
 
 ## Addresses and retries
 
