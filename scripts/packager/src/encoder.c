@@ -11,9 +11,9 @@
 /// No picture takes this long. An encoder that says nothing for so long never will.
 #define MOST_SECONDS 10
 /// Bits for each dot. The bytes only go from memory to the player, so there is no reason to be sparing.
-#define BITS_PER_DOT 0.2
-#define LEAST_BITS 600000
-#define MOST_BITS 12000000
+#define BITS_PER_DOT 0.25
+#define LEAST_BITS 2000000
+#define MOST_BITS 15000000
 
 struct encoder {
     VTCompressionSessionRef session;
