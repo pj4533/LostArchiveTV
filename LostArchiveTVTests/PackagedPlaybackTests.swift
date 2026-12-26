@@ -168,6 +168,65 @@ extension QueueSuites {
             #expect(last - memory[2] < 60, "MB: \(memory)")
         }
 
+        /// Ten old kinds in a feed: they share one turn, the film before stays as it is while the next one plays, and somebody goes
+        /// back to it. None may fail or stand, and in the end nothing is left of them.
+        @Test func tenOldKinds_shareOneTurn_withJumpsAndWaysBack() async throws {
+            let kinds = [("avi-msmpeg4", "avi"), ("wmv1", "wmv"), ("wmv2", "wmv"), ("flv-h263", "flv"), ("flv-vp6", "flv"), ("mpeg1-ps", "mpg"),
+                         ("mpeg2-ps", "mpg"), ("mov-cinepak", "mov"), ("rm-rv10", "rm"), ("theora-ogv", "ogv")]
+            let turns = ConverterTurn(), level = MemoryGauge.footprintMB
+            var before: Scene?, report: [String] = [], firsts: [Double] = [], memory: [Int] = []
+
+            for (name, type) in kinds {
+                let began = ProcessInfo.processInfo.systemUptime
+                func seconds() -> Double { ProcessInfo.processInfo.systemUptime - began }
+                let clip = try await PackagedClip(name, type: type, converts: true, turns: turns)
+                before?.player.pause()
+                await before?.clip.film.setPriority(.neighbour)
+                try await clip.film.open()
+                let opened = seconds(), film = try #require(await clip.film.description)
+                _ = try await clip.served(FragmentPlaylist.pieceName(film.firstPiece))
+                firsts.append(seconds())
+                #expect(film.convertsPicture)
+
+                let scene = try await Scene(clip)
+                scene.player.play()
+                #expect(await eventually { scene.time > 0.1 && scene.shown != nil }, "\(name): \(String(describing: scene.item.error))")
+                let moving = seconds(), jump = await scene.jump(to: 4), place = scene.time
+                #expect(jump < 3, "\(name)")
+
+                // Back to the one before, and to this one again. Both go on where they were
+                var back = 0.0
+                if let before {
+                    scene.player.pause()
+                    await clip.film.setPriority(.neighbour)
+                    await before.clip.film.setPriority(.current)
+                    let left = before.time, start = ProcessInfo.processInfo.systemUptime
+                    before.player.play()
+                    #expect(await before.jump(to: 1) < 3, "\(name): the one before, left at \(left)")
+                    back = ProcessInfo.processInfo.systemUptime - start
+                    before.player.pause()
+                    await before.clip.film.setPriority(.neighbour)
+                    await clip.film.setPriority(.current)
+                    scene.player.play()
+                    #expect(await eventually { scene.time > place + 0.2 }, "\(name) stands after the way back")
+                }
+                for one in [scene, before].compactMap({ $0 }) { #expect(!one.hasFailed && one.item.error == nil, "\(name): \(String(describing: one.item.error))") }
+                await before?.end()
+                before = scene
+                memory.append(MemoryGauge.footprintMB)
+                report.append(name + String(format: " open %.2f fragment %.2f moving %.2f jump %.2f back %.2f", opened, firsts.last ?? 0, moving, jump, back))
+            }
+            #expect(await before?.clip.film.converterBytes ?? 0 > 0, "The last one still has its converter")
+            await before?.end()
+            for _ in 0..<250 where await before?.clip.film.converterBytes ?? 0 > 0 { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(await before?.clip.film.converterBytes == 0)
+            before = nil
+            #expect(await eventually { MemoryGauge.footprintMB - memory[1] < 40 }, "MB: \(memory)")
+
+            print("TEN \(report.joined(separator: "; ")), MB \(level) \(memory) \(MemoryGauge.footprintMB)")
+            #expect(firsts.allSatisfy { $0 < 1 }, "\(report)")
+        }
+
         @Test(arguments: ["flash-and-beep.wmv", "mpeg2-ps.mpg"])
         func convertedFilm_keepsUpWithDoubleSpeed(_ name: String) async throws {
             let parts = name.split(separator: ".").map(String.init)

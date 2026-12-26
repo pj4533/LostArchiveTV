@@ -106,6 +106,10 @@ is lost all the same is replaced, and the piece is made again. So is one that sa
 pictures would not fit the header that the player has. When memory was missing, the encoder goes too, because it may have
 lost a picture. That piece fails, AVPlayer asks for it again a second later, and it is made with a new one. What an interrupted piece left in the encoder is thrown away.
 
+`PackagedPlaybackTests.tenOldKinds_shareOneTurn_withJumpsAndWaysBack` swipes through ten old kinds with one turn, jumps in each and goes
+back to the one before. On a Mac, with small clips from a server beside the app, the first piece was there after 0.04 to 0.07 s and the
+picture moved after 0.3 s, a jump took 0.4 s and so did a way back. The memory stayed within 10 MB.
+
 Converted pieces are not kept on disk: the bytes of the film are, and converting them again is faster than playing.
 
 Measured with `tools/film` on a Mac (Apple silicon, one film at a time):
