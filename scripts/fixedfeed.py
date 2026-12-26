@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """A small Internet Archive on this Mac for `swipetest.py run --fixed`: always the same videos, delays and speeds.
 
-  scripts/fixedfeed.py clips [DIR]          make the videos (once, about 350 MB, needs ffmpeg with libx264)
-  scripts/fixedfeed.py serve [DIR]          serve them on 127.0.0.1, and print the address
-  scripts/fixedfeed.py list                 show the entries: video, delays in seconds, MB a second for each connection
+  scripts/fixedfeed.py clips [DIR] [--kinds K,K]    make the videos (once, about 350 MB, needs ffmpeg with libx264 and libx265)
+  scripts/fixedfeed.py serve [DIR] [--kinds K,K]    serve them on 127.0.0.1, and print the address
+  scripts/fixedfeed.py list [--kinds K,K]           show the entries: video, delays in seconds, MB a second for each connection
 
 DIR is .build/fixedfeed, or $FIXED_CLIPS. A Debug build that is launched with `-FixedFeed http://127.0.0.1:PORT` asks this server
 for everything that it would ask archive.org for. The first folder of a path is the host that was meant.
@@ -12,16 +12,30 @@ Every entry is on two servers and at the permanent address, like most items of t
 number, so two runs differ only in what the app does. The speeds are those of the Archive on good days: 0.5 to 3 MB a
 second for each connection. One entry in twelve is on a first server that hardly sends anything.
 
-When the list changes, change VERSION as well: only runs with the same version can be compared.
+With --kinds the list is another one: the named kinds in turn, for films that the app plays from its byte store. They are
+ordinary, soundApart, largeIndex, heavy and relabelled, called like the causes in `MethodRouter`, and an entry has its kind in its
+name. The first list never changes for this, so that new builds can still be compared with old ones.
+soundApart, largeIndex and heavy are recognised by their metadata, relabelled only by the app's look into the file.
+
+When a list changes, change VERSION or KINDS_VERSION as well: only runs with the same version can be compared.
 """
-import asyncio, json, os, random, re, subprocess, sys
+import argparse, asyncio, json, os, random, re, subprocess, sys
 
 VERSION = 1
+KINDS_VERSION = 1
 COUNT = 400
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIR = os.environ.get("FIXED_CLIPS") or f"{ROOT}/.build/fixedfeed"
 # seconds, kbit/s, seconds between keyframes. Sizes, rates and keyframes like those of the copies that the Archive makes.
 CLIPS = [(180, 700, 4), (300, 900, 3), (420, 600, 8), (600, 1100, 5), (240, 1500, 4), (900, 500, 8), (1200, 400, 6), (360, 1200, 2)]
+# The same, one film for each kind, and its format in the metadata of the Archive.
+FILMS = {
+    "soundApart": (600, 700, 4, "HiRes MPEG4"),  # all pictures, then all sound: 45 MB between the two
+    "largeIndex": (7200, 250, 6, "h.264"),       # two hours, with an index of more than 5 MB in front
+    "heavy": (90, 9500, 2, "h.264"),             # more than 8 Mbit/s
+    "relabelled": (300, 800, 4, "h.264"),        # HEVC marked hev1, which AVPlayer does not show
+}
+KINDS = ("ordinary", *FILMS)
 PART = 24  # seconds that are encoded. The rest repeats them, which takes no time.
 
 
@@ -29,51 +43,103 @@ def name(clip):
     return "clip-%d-%d-%d.mp4" % CLIPS[clip]
 
 
-def clips(folder):
-    os.makedirs(folder, exist_ok=True)
-    def ff(*args):
-        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-fflags", "+bitexact", *map(str, args)], check=True, stdin=subprocess.DEVNULL)
-    for n, (seconds, rate, gap) in enumerate(CLIPS):
-        path = f"{folder}/{name(n)}"
-        if os.path.exists(path):
-            continue
-        part = f"{path}.part.mp4"
-        # Noise, because a plain test picture needs far less data than a film
-        ff("-f", "lavfi", "-i", f"testsrc2=size=640x480:rate=30:duration={PART},hue=h={n * 45},noise=alls=14:allf=t:all_seed={n + 1},format=yuv420p",
-           "-f", "lavfi", "-i", f"sine=frequency={220 + n * 60}:sample_rate=44100:duration={PART}",
-           "-c:v", "libx264", "-preset", "veryfast", "-b:v", f"{rate - 64}k", "-maxrate", f"{(rate - 64) * 1.3:.0f}k", "-bufsize", f"{rate * 2}k",
-           "-g", gap * 30, "-keyint_min", gap * 30, "-sc_threshold", 0, "-threads", 1, "-flags:v", "+bitexact",
-           "-c:a", "aac", "-b:a", "64k", "-ac", 1, "-flags:a", "+bitexact", part)
-        ff("-stream_loop", -1, "-i", part, "-t", seconds, "-c", "copy", "-movflags", "+faststart", f"{path}.tmp.mp4")
+def film_name(kind):
+    return f"film-{kind}-%d-%d-%d.mp4" % FILMS[kind][:3]
+
+
+def ff(*args):
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-fflags", "+bitexact", *map(str, args)], check=True, stdin=subprocess.DEVNULL)
+
+
+def make(path, n, seconds, rate, gap, kind=None):
+    if os.path.exists(path):
+        return
+    part, whole = f"{path}.part.mp4", f"{path}.tmp.mp4"
+    picture = ["-c:v", "libx264", "-preset", "veryfast", "-b:v", f"{rate - 64}k", "-maxrate", f"{(rate - 64) * 1.3:.0f}k", "-bufsize", f"{rate * 2}k",
+               "-g", gap * 30, "-keyint_min", gap * 30, "-sc_threshold", 0]
+    if kind == "relabelled":
+        picture = ["-c:v", "libx265", "-preset", "veryfast", "-b:v", f"{rate - 64}k", "-tag:v", "hev1", "-x265-params",
+                   f"log-level=error:keyint={gap * 30}:min-keyint={gap * 30}:scenecut=0:pools=1:frame-threads=1"]
+    # Noise, because a plain test picture needs far less data than a film
+    noise = 60 if kind == "heavy" else 14
+    ff("-f", "lavfi", "-i", f"testsrc2=size=640x480:rate=30:duration={PART},hue=h={n * 45},noise=alls={noise}:allf=t:all_seed={n + 1},format=yuv420p",
+       "-f", "lavfi", "-i", f"sine=frequency={220 + n * 60}:sample_rate=44100:duration={PART}",
+       *picture, "-threads", 1, "-flags:v", "+bitexact", "-c:a", "aac", "-b:a", "64k", "-ac", 1, "-flags:a", "+bitexact", part)
+    tag = ["-tag:v", "hev1"] if kind == "relabelled" else []
+    ff("-stream_loop", -1, "-i", part, "-t", seconds, "-c", "copy", *tag, "-movflags", "+faststart", whole)
+    if kind == "soundApart":
+        subprocess.run([sys.executable, f"{ROOT}/scripts/testclips/relayout.py", whole, part, "--chunks", "split"], check=True)
+        os.replace(part, whole)
+    else:
         os.remove(part)
-        os.rename(f"{path}.tmp.mp4", path)
+    os.rename(whole, path)
+
+
+def clips(folder, kinds=()):
+    os.makedirs(folder, exist_ok=True)
+    if not kinds or "ordinary" in kinds:
+        for n, (seconds, rate, gap) in enumerate(CLIPS):
+            make(f"{folder}/{name(n)}", n, seconds, rate, gap)
+    for n, kind in enumerate(FILMS):
+        if kind in kinds:
+            make(f"{folder}/{film_name(kind)}", n, *FILMS[kind][:3], kind)
     if not os.path.exists(f"{folder}/picture.jpg"):
         ff("-f", "lavfi", "-i", "color=gray:size=160x120", "-frames:v", 1, f"{folder}/picture.jpg")
 
 
-def entry(n):
-    """All about one entry, from its number alone."""
-    r = random.Random(f"{VERSION}-{n}")
+def servers(r):
     def server():
         return {"delay": round(r.uniform(0.1, 0.5), 2), "rate": round(0.5 * 6 ** r.uniform(0, 1), 2)}
-    e = {"id": f"fixed-{n:03d}", "clip": n % len(CLIPS), "lookup": round(r.uniform(0.15, 0.6), 2),
-         "us": server(), "ca": server(), "org": {"delay": 0.8, "rate": 0.3}}
+    return {"lookup": round(r.uniform(0.15, 0.6), 2), "us": server(), "ca": server(), "org": {"delay": 0.8, "rate": 0.3}}
+
+
+def entry(n):
+    """All about one entry, from its number alone."""
+    clip = n % len(CLIPS)
+    e = {"id": f"fixed-{n:03d}", "file": name(clip), "seconds": CLIPS[clip][0], "format": "h.264", **servers(random.Random(f"{VERSION}-{n}"))}
     if n % 12 == 11:
         e["us"] = {"delay": 2.0, "rate": 0.06}
     return e
 
 
-ENTRIES = {e["id"]: e for e in map(entry, range(COUNT))}
+def film_entry(n, kinds):
+    """The same for a list of kinds."""
+    kind, turn = kinds[n % len(kinds)], n // len(kinds)
+    clip = turn % len(CLIPS)
+    file, seconds, form = (name(clip), CLIPS[clip][0], "h.264") if kind == "ordinary" else (film_name(kind), FILMS[kind][0], FILMS[kind][3])
+    e = {"id": f"{kind}-{n:03d}", "file": file, "seconds": seconds, "format": form, **servers(random.Random(f"{KINDS_VERSION}-{kind}-{turn}"))}
+    if turn % 12 == 11:  # by the turn, so that every kind gets its share of bad servers
+        e["us"] = {"delay": 2.0, "rate": 0.06}
+    return e
+
+
+def entries(kinds=()):
+    return {e["id"]: e for e in (film_entry(n, kinds) if kinds else entry(n) for n in range(COUNT))}
+
+
+def version(kinds=()):
+    """What a run says about its list."""
+    return f"{KINDS_VERSION}:{','.join(kinds)}" if kinds else VERSION
+
+
+def kinds_of(text):
+    kinds = tuple(text.split(",")) if text else ()
+    unknown = [k for k in kinds if k not in KINDS]
+    if unknown:
+        raise argparse.ArgumentTypeError(f"no such kind: {', '.join(unknown)}. There are {', '.join(KINDS)}")
+    return kinds
+
+
 HOSTS = {"us": "ia800100.us.archive.org", "ca": "dn710701.ca.archive.org"}
 
 
 def metadata(e, folder):
-    file = name(e["clip"])
     places = [{"server": h, "dir": f"/1/items/{e['id']}"} for h in HOSTS.values()]
+    title = f"Fixed video {e['id'][6:]}" if e["id"].startswith("fixed-") else e["id"]
     return {"server": places[0]["server"], "dir": places[0]["dir"], "alternate_locations": {"workable": places},
-            "metadata": {"identifier": e["id"], "title": f"Fixed video {e['id'][6:]}", "description": "A generated video"},
-            "files": [{"name": file, "format": "h.264", "source": "derivative", "size": str(os.path.getsize(f"{folder}/{file}")),
-                       "length": str(CLIPS[e["clip"]][0])}]}
+            "metadata": {"identifier": e["id"], "title": title, "description": "A generated video"},
+            "files": [{"name": e["file"], "format": e["format"], "source": "derivative", "size": str(os.path.getsize(f"{folder}/{e['file']}")),
+                       "length": str(e["seconds"])}]}
 
 
 async def send_file(writer, path, wanted, place, only_head):
@@ -104,13 +170,13 @@ async def send_file(writer, path, wanted, place, only_head):
                 begun += behind  # what the player did not want then is not sent faster later
 
 
-async def answer(folder, method, path, headers, writer):
+async def answer(folder, known, method, path, headers, writer):
     def plain(body, kind="application/json", status="200 OK"):
         writer.write(f"HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
     if path == "/list":
-        return plain(json.dumps(list(ENTRIES)).encode())
+        return plain(json.dumps(list(known)).encode())
     _, host, *rest = path.split("/")
-    e = next((ENTRIES[p] for p in rest if p in ENTRIES), None)
+    e = next((known[p] for p in rest if p in known), None)
     if not e:
         return plain(b"{}", status="404 Not Found")
     if rest[0] == "metadata":
@@ -119,21 +185,21 @@ async def answer(folder, method, path, headers, writer):
     if rest[0] == "services":
         await asyncio.sleep(0.2)
         return plain(open(f"{folder}/picture.jpg", "rb").read(), "image/jpeg")
-    if rest[-1] != name(e["clip"]):
+    if rest[-1] != e["file"]:
         return plain(b"", status="404 Not Found")
     place = e[next((k for k, h in HOSTS.items() if h == host), "org")]
     await asyncio.sleep(place["delay"])
     await send_file(writer, f"{folder}/{rest[-1]}", headers.get("range"), place, method == "HEAD")
 
 
-async def client(folder, reader, writer):
+async def client(folder, known, reader, writer):
     writer.transport.set_write_buffer_limits(high=65536)
     try:
         while True:
             head = (await reader.readuntil(b"\r\n\r\n")).decode("latin-1").split("\r\n")
             method, path, _ = head[0].split(" ")
             headers = {k.lower(): v.strip() for k, _, v in (line.partition(":") for line in head[1:])}
-            await answer(folder, method, path, headers, writer)
+            await answer(folder, known, method, path, headers, writer)
             await writer.drain()
     except (asyncio.IncompleteReadError, ConnectionError, ValueError):
         pass  # the player hangs up when it has enough
@@ -141,25 +207,28 @@ async def client(folder, reader, writer):
         writer.close()
 
 
-async def serve(folder):
-    server = await asyncio.start_server(lambda r, w: client(folder, r, w), "127.0.0.1", 0)
+async def serve(folder, known):
+    server = await asyncio.start_server(lambda r, w: client(folder, known, r, w), "127.0.0.1", 0)
     print(f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}", flush=True)
     async with server:
         await server.serve_forever()
 
 
 def main():
-    if len(sys.argv) < 2 or sys.argv[1] not in ("clips", "serve", "list"):
-        sys.exit(__doc__)
-    folder = sys.argv[2] if len(sys.argv) > 2 else DIR
-    if sys.argv[1] == "list":
-        for e in ENTRIES.values():
-            print(e["id"], name(e["clip"]), "lookup", e["lookup"], *(f"{k} {e[k]['delay']} s {e[k]['rate']} MB/s" for k in ("us", "ca")))
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("command", choices=["clips", "serve", "list"])
+    p.add_argument("folder", nargs="?", default=DIR)
+    p.add_argument("--kinds", type=kinds_of, default=())
+    args = p.parse_args()
+    known = entries(args.kinds)
+    if args.command == "list":
+        for e in known.values():
+            print(e["id"], e["file"], "lookup", e["lookup"], *(f"{k} {e[k]['delay']} s {e[k]['rate']} MB/s" for k in ("us", "ca")))
         return
-    clips(folder)
-    if sys.argv[1] == "serve":
+    clips(args.folder, args.kinds)
+    if args.command == "serve":
         try:
-            asyncio.run(serve(folder))
+            asyncio.run(serve(args.folder, known))
         except KeyboardInterrupt:
             pass
 
