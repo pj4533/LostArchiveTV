@@ -55,7 +55,7 @@ struct LostIndexFront {
             let seconds = try (isLongTime ? Double(time.u64(24)) : Double(time.u32(16))) / Double(max(1, time.u32(isLongTime ? 20 : 12)))
             guard seconds > longest else { continue }
             longest = seconds
-            if length > 0 { filmUnit = max(1, Int((length / seconds).rounded())) }
+            if length > 0 { filmUnit = max(1, Int(try Checked.whole(length / seconds))) }
         }
 
         let tables = try await boxes.children(of: inner.first { $0.type == "stbl" }?.body ?? 0..<0)
@@ -86,7 +86,7 @@ struct LostIndexFront {
         for row in stride(from: offsets.startIndex, to: offsets.endIndex - 1, by: 2) {
             guard least > time else { break }       // none is shown before it is decoded
             least = min(least, time + Int64(Int32(truncatingIfNeeded: offsets[row + 1])))
-            time += duration * Int64(offsets[row])
+            time = try Checked.sum(time, Checked.product(duration, Int64(offsets[row])))
         }
         return least > 0 && least < 40 * max(1, duration) ? least : 0
     }
@@ -103,13 +103,13 @@ struct LostIndexFront {
         let measured = Double(units) / seconds, likely = isPicture ? pictureRates.map { $0 * Double(step) } : [Double(rate)]
         guard measured >= 1, measured < 10_000_000 else { return nil }
         let nearest = likely.min { abs($0 - measured) < abs($1 - measured) } ?? 0
-        return Int((nearest > 0 && abs(nearest / measured - 1) < (isPicture ? 0.005 : 0.02) ? nearest : measured).rounded())
+        return Int(try Checked.whole(nearest > 0 && abs(nearest / measured - 1) < (isPicture ? 0.005 : 0.02) ? nearest : measured))
     }
 
     private func front(upTo place: Int, indexEnd: Int64, minf: MP4Box, track: Int, isPicture: Bool, unit: Int, units: Int64, filmUnit: Int,
                        begin: Int64, _ entry: MP4Bytes) throws -> Data {
         let matrix = [0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x4000_0000].reduce(Data()) { $0 + MP4Build.number($1, 4) }
-        let length = Int(Double(units) / Double(unit) * Double(filmUnit))
+        let length = Int(try Checked.whole(Double(units) / Double(unit) * Double(filmUnit)))
         let movie = MP4Build.full("mvhd", Data(count: 8), MP4Build.number(filmUnit, 4), MP4Build.number(length, 4), MP4Build.number(0x10000, 4),
                                   MP4Build.number(0x100, 2), Data(count: 10), matrix, Data(count: 24), MP4Build.number(0xFFFF_FFFF, 4))
         let width = isPicture ? try entry.u16(40) : 0, height = isPicture ? try entry.u16(42) : 0

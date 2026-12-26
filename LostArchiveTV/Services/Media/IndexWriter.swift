@@ -71,7 +71,7 @@ struct IndexWriter {
     }
 
     private func part(of track: MP4Track, from seconds: Double) async throws -> Track {
-        let (delay, begin) = try shift(track), start = Int64((seconds * Double(track.timescale)).rounded()) + begin - delay
+        let (delay, begin) = try shift(track), start = try Checked.whole(seconds * Double(track.timescale)) + begin - delay
         // Sound before the picture is not played: there would be nothing to see
         let samples = try await self.samples(track).drop { $0.time + $0.duration <= start || !isHere($0) }
         return Track(track: track, samples: Array(samples.prefix(while: isHere)), start: start)
@@ -116,7 +116,7 @@ struct IndexWriter {
     private func box(_ tracks: [Track], moving: Int64) throws -> Data {
         let seconds = tracks.map(Self.seconds).max() ?? 0
         let matrix = [0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x4000_0000].reduce(Data()) { $0 + MP4Build.number($1, 4) }
-        let movie = MP4Build.full("mvhd", Data(count: 8), MP4Build.number(1000, 4), MP4Build.number(Int(seconds * 1000), 4), MP4Build.number(0x10000, 4),
+        let length = Int(try Checked.whole(seconds * 1000)), movie = MP4Build.full("mvhd", Data(count: 8), MP4Build.number(1000, 4), MP4Build.number(length, 4), MP4Build.number(0x10000, 4),
                                   MP4Build.number(0x100, 2), Data(count: 10), matrix, Data(count: 24), MP4Build.number(0xFFFF_FFFF, 4))
         return MP4Build.box("moov", [movie] + (try tracks.map { try Self.box($0, moving: moving) }))
     }
@@ -130,13 +130,14 @@ struct IndexWriter {
         let track = part.track, isPicture = track.kind == .picture
         var head = [UInt8](track.header)
         guard head.count >= 92, let zero = part.samples.first?.time else { throw MP4Error.damaged("tkhd is too short") }
-        let isLong = head[8] == 1, length = Int(seconds(part) * 1000)
+        let isLong = head[8] == 1, length = Int(try Checked.whole(seconds(part) * 1000))
         for (index, byte) in zip(isLong ? 36..<44 : 28..<32, MP4Build.number(length, isLong ? 8 : 4)) { head[index] = byte }
 
         let duration = part.samples.reduce(0) { $0 + $1.duration }
         // The film begins inside the first packet of sound, or with the first picture that is shown
+        let silence = Int(try Checked.whole(Double(zero - part.start) / Double(track.timescale) * 1000))
         let edits = MP4Build.box("edts", part.start < zero
-            ? MP4Build.full("elst", MP4Build.number(2, 4), row(Int(Double(zero - part.start) / Double(track.timescale) * 1000), -1), row(length, 0))
+            ? MP4Build.full("elst", MP4Build.number(2, 4), row(silence, -1), row(length, 0))
             : MP4Build.full("elst", MP4Build.number(1, 4), row(length, Int(part.start - zero))))
         let mediaHeader = MP4Build.full("mdhd", version: 1, Data(count: 16), MP4Build.number(Int(track.timescale), 4), MP4Build.number(Int(duration), 8),
                                         MP4Build.number(0x55C4, 2), Data(count: 2))
