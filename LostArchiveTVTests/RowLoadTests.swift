@@ -113,6 +113,61 @@ struct RowLoadTests {
         #expect(await library.lookupCount("a") == 1)
     }
 
+    /// Each video holds megabytes. One that nobody could reach any more would hold them until the app ends.
+    @Test
+    func whatRowsLoaded_isLetGo() async throws {
+        let clip = try await QueueTestClips.shared.clip(seconds: 120)
+        let server = try await TestVideoServer.start(serving: clip)
+        defer { server.stop() }
+        weak var primed: AVURLAsset?, stopped: AVPlayer?, tapped: AVPlayer?, first: AVPlayer?
+        let library = Library(good: clip, ["b": .plays([try server.url("paced-60000", "b.mp4")]), "c": .plays([try server.url("paced-60000", "c.mp4")]),
+                                           "d": .mirrored([try server.url("silent", "d.mp4"), try server.url("ok", "d.mp4")],
+                                                          fallback: try server.url("permanent", "d.mp4"))], startPosition: 12)
+        let model = try list(library, "abcdefghijklmnop")
+        model.rows.secondAfter = 0.4
+        ["a", "b", "c", "d"].map(row).forEach(model.rows.rowAppeared)
+        await eventually("silent one has begun") { model.rows.player(of: "d") != nil }
+        first = model.rows.player(of: "d")
+        await eventually("some primed") { model.rows.primedRows == ["a", "d"] && model.rows.primingRows == ["b", "c"] }
+        stopped = model.rows.player(of: "c")
+        tapped = model.rows.player(of: "b")
+        primed = model.rows.take(FeedDescriptor(identifier: row("a")))?.video.asset
+        #expect(stopped != nil && tapped != nil)
+        model.play(at: 1)
+        await eventually("plays") { model.feedQueue.isPlayingCurrent && model.feedQueue.current?.isReady == true }
+        model.rows.clear()
+        model.close()
+        model.rows.isSuspended = true
+        model.rows.clear()
+        await eventually("nothing is left") { primed == nil && stopped == nil && tapped == nil && first == nil }
+        #expect(primed == nil && stopped == nil && tapped == nil && first == nil,
+                "\(primed == nil) \(stopped == nil) \(tapped == nil) \(first == nil)")
+    }
+
+    /// Back in the list, the rows on screen are ready at once.
+    @Test
+    func rowsBesideAVideoThatWasWatched_doNotLoadAgain() async throws {
+        let clip = try await QueueTestClips.shared.clip(seconds: 30)
+        let server = try await TestVideoServer.start(serving: clip)
+        defer { server.stop() }
+        var entries: [String: Library.Entry] = [:]
+        for name in "abcdefghijklmnop" { entries["\(name)"] = .plays([try server.url("slow-0.2", "\(name).mp4")]) }
+        let library = Library(good: clip, entries, startPosition: 12)
+        let model = try list(library, "abcdefghijklmnop")
+        ["a", "b", "c", "d", "e"].map(row).forEach(model.rows.rowAppeared)
+        await eventually("primed") { model.rows.primedRows == ["a", "b", "c", "d", "e"] }
+        model.play(at: 1)
+        await eventually("plays, with neighbours") { model.feedQueue.isPlayingCurrent && model.feedQueue.readyAhead(2) && model.feedQueue.readyBehind(1) }
+        model.close()
+        #expect(model.rows.primedRows.isSuperset(of: ["a", "c", "d"]))
+        server.isCutOff = true
+        model.play(at: 2)
+        await eventually("plays at once", within: 0.7) { model.feedQueue.isPlayingCurrent && model.feedQueue.current?.isReady == true }
+        #expect(await library.lookupCount("c") == 1)
+        #expect((model.feedQueue.current?.startTime ?? 0) > 1.9)
+        model.close()
+    }
+
     // MARK: - A slow server
 
     @Test(arguments: ["silent", "paced-2000", "status-503"])
@@ -197,6 +252,22 @@ struct RowLoadTests {
         }
         #expect(await library.lookups.count >= 4)
         #expect(!rows.primedRows.isDisjoint(with: names.suffix(5)))
+    }
+
+    /// Each holds megabytes, which the videos of the queue could have.
+    @Test
+    func longScroll_keepsOnlyAScreenfulOfVideoData() async throws {
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30))
+        let rows = makeRows(library)
+        let names = (0..<15).map { "r\($0)" }
+        rows.place = { names.firstIndex(of: $0) }
+        for start in stride(from: 0, to: 15, by: 5) {
+            let shown = Array(names[start..<(start + 5)])
+            shown.map(row).forEach(rows.rowAppeared)
+            await eventually("primed") { rows.primedRows.isSuperset(of: shown) }
+            #expect(rows.primedRows.count <= 8)
+            if start < 10 { shown.map(row).forEach(rows.rowDisappeared) }
+        }
     }
 
     /// Rows that are gone wait for their servers, and the ones on screen do not wait with them.

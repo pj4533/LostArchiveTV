@@ -42,7 +42,10 @@ final class PlayerItemObserver {
     ///
     /// Also not while playback starts: the player then begins again, which costs up to 0.3 s.
     private var output: AVPlayerItemVideoOutput?
-    private var seeks = 0
+    /// What follows when a seek has ended. Not kept by the player: one that never gets an answer from its server does not call back, and
+    /// would keep itself and everything it has loaded.
+    private var seeking: [UUID: @MainActor (Bool) -> Void] = [:]
+    private var seeks: Int { seeking.count }
     private var isStarting = false
     private var openSince: Double?
     private var openBytes: Int64?
@@ -85,6 +88,7 @@ final class PlayerItemObserver {
     func invalidate() {
         isValid = false
         removeOutput()
+        seeking = [:]
         observations.forEach { $0.invalidate() }
         observations = []
         tokens.forEach(NotificationCenter.default.removeObserver)
@@ -99,12 +103,13 @@ final class PlayerItemObserver {
 
     /// Every seek while the video loads goes through here, so that the output stays on until it has ended.
     func seek(to seconds: Double, toleranceBefore: CMTime, toleranceAfter: CMTime, completion: @escaping @MainActor (Bool) -> Void) {
-        seeks += 1
+        let id = UUID()
+        seeking[id] = completion
         item.seek(to: Self.exact(seconds), toleranceBefore: toleranceBefore, toleranceAfter: toleranceAfter
-        ) { finished in
+        ) { [weak self] finished in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    self.seeks -= 1
+                    guard let self, let completion = self.seeking.removeValue(forKey: id) else { return }
                     completion(finished)
                     if self.hasPicture { self.removeOutput() }
                 }

@@ -54,6 +54,9 @@ class ListFeedViewModel: QueueFeedViewModel {
 
     /// Ends all loading and lets go of every player.
     func close() {
+        // The next and previous ones have a player, and may have all they need
+        for slot in feedQueue.allSlots where slot.isReady && !slot.isVisited { feedQueue.park(slot) }
+        rows.takeBack(feedQueue.allSlots)
         feedQueue.endSession()
         feedQueue.setPaused(false, reason: .trim)
         feedQueue.setPaused(false, reason: .hidden)

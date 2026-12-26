@@ -76,16 +76,18 @@ final class RowLoad {
     }
 
     private func start(_ primer: AssetPrimer) {
+        // The player's observer keeps this closure, so it must not keep the player
+        let id = ObjectIdentifier(primer)
         Task {
-            let primed = await primer.run { [weak self] picture in self?.keep(picture, of: primer) }
+            let primed = await primer.run { [weak self] picture in self?.keep(picture, of: id) }
             self.primerEnded(primer, primed)
         }
     }
 
-    private func keep(_ picture: Data, of primer: AssetPrimer) {
-        pictures[ObjectIdentifier(primer)] = picture
+    private func keep(_ picture: Data, of primer: ObjectIdentifier) {
+        pictures[primer] = picture
         // It can come later than the result
-        if isStopped, primer === first { onPicture(picture) }
+        if isStopped, primer == ObjectIdentifier(first) { onPicture(picture) }
     }
 
     /// The same file from another server that holds it. The permanent address is slow, and leads to one of these.
@@ -110,15 +112,21 @@ final class RowLoad {
             return isOver ? end(nil) : ()
         }
         if let second, primer === second.primer {
-            first.stop()
+            discard(first)
             first = primer
             video = video.leading(with: second.source, asset: primer.asset)
-        } else {
-            second?.primer.stop()
+        } else if let second {
+            discard(second.primer)
         }
         second = nil
         end(primed)
         if let picture = pictures[ObjectIdentifier(primer)] { onPicture(picture) }
+    }
+
+    /// Nobody will use its asset. Its requests go on for a minute otherwise, also without a player.
+    private func discard(_ primer: AssetPrimer) {
+        primer.stop()
+        primer.asset.cancelLoading()
     }
 
     private func end(_ primed: PrimedStart?) {

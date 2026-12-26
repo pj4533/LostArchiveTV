@@ -49,12 +49,12 @@ final class RowPreparer {
     /// Rows below the last one on screen that are looked up, which is one small request each.
     private static let lookahead = 6
     private static let limit = 24
-    /// Rows that hold their first seconds. As many as fit on a screen. The others are only opened.
+    /// Rows that hold their first seconds. As many as fit on a screen. The others are only looked up.
     private static let primedLimit = 8
     /// Rows that load their first seconds, with the slow ones that no longer keep a place. Each has a player, or two while
     /// a second server is asked.
     private static let mostLoads = 6
-    private static let mostSeconds = 2
+    private static let mostSeconds = 3
     /// Addresses can change, and servers close connections that are not used.
     private static let lifetime: TimeInterval = 10 * 60
     /// Rows that scroll past quickly are left alone.
@@ -183,6 +183,25 @@ final class RowPreparer {
         prepared.primed = entry.primed
         prepared.primed?.picture = entry.picture
         return prepared
+    }
+
+    /// Takes back what the queue has loaded and nobody has watched, for the rows on screen. They would load the same again as soon as
+    /// the player has closed, and the next tap often comes before that is done.
+    func takeBack(_ slots: [QueueSlot]) {
+        guard conditions().isGenerous else { return }
+        let watched = Set(slots.filter(\.isVisited).compactMap { $0.video.map { ObjectIdentifier($0.asset) } })
+        for slot in slots where !slot.isVisited && slot.isPrimed && slot.player == nil && slot.holdsData {
+            guard let video = slot.video, let time = slot.primedTime, isVisible(slot.identifier), entries[slot.identifier]?.primed == nil,
+                  !watched.contains(ObjectIdentifier(video.asset)) else { continue }
+            if let old = entries[slot.identifier] { drop(slot.identifier, old.id) }
+            let found = ResolvedVideo(video: video, sources: slot.sources.sorted { a, _ in a == slot.source }, stillFrames: slot.stillFrames)
+            var entry = Entry(lookup: Task { found }, conditions: conditions(), startsAtBeginning: startsAtBeginning())
+            entry.found = found
+            entry.primed = PrimedStart(time: time, bytes: slot.heldBytes)
+            entry.picture = slot.picture
+            entries[slot.identifier] = entry
+        }
+        letGoOfFarRows()
     }
 
     private func fits(_ prepared: ResolvedVideo, _ descriptor: FeedDescriptor) -> Bool {
@@ -314,6 +333,7 @@ final class RowPreparer {
         entries[name]?.primed = primed
         entries[name]?.isHopeless = primed == nil && load.gaveUp
         log("row_primed", name, id)
+        letGoOfFarRows()
         // The queue deals with the reason, with a new asset
         guard load.hasFailed else { return }
         failed.insert(name)
@@ -345,8 +365,17 @@ final class RowPreparer {
     /// Rows on screen are never dropped for others, or both would be prepared over and over.
     private func makeRoom() {
         guard entries.count >= Self.limit else { return }
+        dropOldest { _ in true }
+    }
+
+    /// First seconds take megabytes, a look-up nearly nothing. So of the rows that have left the screen fewer keep them.
+    private func letGoOfFarRows() {
+        for _ in 0..<max(0, primedRows.count - Self.primedLimit) { dropOldest { $0.primed != nil } }
+    }
+
+    private func dropOldest(where isMeant: (Entry) -> Bool) {
         let shown = Set(visible.map(\.identifier))
-        if let oldest = entries.filter({ !shown.contains($0.key) }).min(by: { $0.value.date < $1.value.date }) {
+        if let oldest = entries.filter({ !shown.contains($0.key) && isMeant($0.value) }).min(by: { $0.value.date < $1.value.date }) {
             drop(oldest.key, oldest.value.id)
         }
     }
@@ -371,8 +400,8 @@ final class RowPreparer {
     // MARK: - For tests
 
     var isIdle: Bool { busy.isEmpty }
-    /// Rows whose video is open.
-    var preparedRows: Set<String> { Set(entries.filter { !busy.contains($0.value.id) }.keys) }
+    /// Rows on screen that need no more work.
+    var preparedRows: Set<String> { Set(entries.filter { !busy.contains($0.value.id) && isVisible($0.key) }.keys) }
     var primingRows: Set<String> { loadingRows }
     func player(of name: String) -> AVPlayer? { entries[name]?.load?.first.player }
     /// Rows whose first seconds are loaded.
