@@ -53,6 +53,8 @@ actor RangeStore {
     /// Where a permanent address led to lately.
     var redirects: [URL: URL] = [:]
     var troubled: [String: Double] = [:]
+    /// The requests of `exactBytes`. One that is not here any more was interrupted by the app.
+    var exact: [UUID: RangeTransfer] = [:]
     private var conditions: NetworkConditions?
     private var uses = 0
 

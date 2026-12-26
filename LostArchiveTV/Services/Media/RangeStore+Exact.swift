@@ -45,15 +45,17 @@ extension RangeStore {
                 await throttle.leave(host: host)
                 return nil
             }
-            let reply = await ask(url, of: mirror, host: host, range, of: file, size: size)
+            let id = UUID(), reply = await ask(id, url, of: mirror, host: host, range, of: file, size: size)
             await throttle.leave(host: host)
+            defer { exact[id] = nil }
             switch reply {
             case .data(let data): return data
             case .moved(let target): redirects[mirror] = target
             case .refused: return nil
             case .useless:
-                // The next read need not find that out again. Leaving the app and giving up say nothing about the server
-                if !Task.isCancelled, !isSuspended { noteTrouble(host: host) }
+                // The next read need not find that out again. Leaving the app, another network and giving up say nothing about the
+                // server
+                if !Task.isCancelled, !isSuspended, exact[id] != nil { noteTrouble(host: host) }
                 return nil
             }
         }
@@ -67,10 +69,11 @@ extension RangeStore {
         case useless
     }
 
-    private func ask(_ url: URL, of mirror: URL, host: String, _ range: Range<Int64>, of file: StoreFile,
+    private func ask(_ id: UUID, _ url: URL, of mirror: URL, host: String, _ range: Range<Int64>, of file: StoreFile,
                      size: Int64) async -> Reply {
         let began = ProcessInfo.processInfo.systemUptime
         let transfer = RangeTransfer(RangeTransfer.request(url, bytes: range, cookie: cookie(), silence: configuration.silence), in: session)
+        exact[id] = transfer
         return await withTaskCancellationHandler {
             defer { transfer.cancel() }
             var data = Data(capacity: range.count)

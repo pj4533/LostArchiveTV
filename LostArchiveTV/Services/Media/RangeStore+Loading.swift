@@ -93,6 +93,8 @@ extension RangeStore {
             load.isInterrupted = load.transfer != nil
             load.transfer?.cancel()
         }
+        exact.values.forEach { $0.cancel() }
+        exact = [:]
         hurry()
     }
 

@@ -393,6 +393,29 @@ struct RangeStoreTests {
         #expect(await store.counts(of: file).network == Int64(content.count))
     }
 
+    /// A small read has one quick attempt, which nobody else watches. Without an end it held a film up for seconds after the return.
+    @Test(arguments: [true, false]) func smallRead_endsWithTheConnection(leaves: Bool) async throws {
+        let content = RangeServer.content(3_000_000), server = try await RangeServer(content) { $0.number == 0 ? .silence : .content }
+        var configuration = Self.quick
+        configuration.silence = 20
+        let store = Self.store(configuration)
+        await store.networkChanged(NetworkConditions())
+        let file = Self.file([try server.url()], size: content.count)
+        let reader = Task { try await store.exactBytes(1_000_000..<1_000_700, of: file, priority: .current) }
+        try #require(try await Self.until { server.requests.count == 1 })
+        let began = ProcessInfo.processInfo.systemUptime
+        if leaves {
+            await store.suspend()
+            #expect(try await Self.until { server.abandoned == 1 })
+            await store.resume()
+        } else {
+            await store.networkChanged(NetworkConditions(isExpensive: true))
+        }
+        #expect(try await reader.value == content.subdata(in: 1_000_000..<1_000_700))
+        #expect(ProcessInfo.processInfo.systemUptime - began < 10)
+        #expect(await store.troubled.isEmpty, "Nothing is wrong with the server")
+    }
+
     @Test func anotherNetwork_replacesConnectionsAtOnce() async throws {
         let content = RangeServer.content(Self.block)
         var configuration = Self.quick
