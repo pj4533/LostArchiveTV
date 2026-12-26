@@ -3,6 +3,7 @@
 //  LostArchiveTVTests
 //
 
+import AVFoundation
 import Foundation
 import Testing
 import VideoToolbox
@@ -49,19 +50,35 @@ struct DeviceDecodersTests {
     }
 
     @Test func onlyAMissingDecoder_isANo() {
-        #expect(DeviceDecoders.answer(to: FirstPicture.Failure.noDecoder(kVTCouldNotFindVideoDecoderErr)) == .hasNoDecoder)
-        for status in [kVTVideoDecoderBadDataErr, kVTVideoDecoderMalfunctionErr, kVTVideoDecoderNotAvailableNowErr, kVTAllocationFailedErr] {
-            #expect(DeviceDecoders.answer(to: FirstPicture.Failure.notDecoded(status)) == .unknown)
+        let ordinary = MediaKind.Picture("avc1"), unusual = MediaKind.Picture("av01")
+        func answer(_ status: OSStatus, _ picture: MediaKind.Picture) -> DeviceDecoders.Answer {
+            DeviceDecoders.answer(to: FirstPicture.Failure.notDecoded(status), for: picture)
         }
-        #expect(DeviceDecoders.answer(to: CancellationError()) == .unknown)
+        #expect(answer(kVTCouldNotFindVideoDecoderErr, ordinary) == .hasNoDecoder)
+        for status in [kVTVideoDecoderMalfunctionErr, kVTVideoDecoderNotAvailableNowErr, kVTAllocationFailedErr] { #expect(answer(status, unusual) == .unknown) }
+        for status in [kVTVideoDecoderBadDataErr, DeviceDecoders.badData] {
+            #expect(answer(status, unusual) == .hasNoDecoder)
+            #expect(answer(status, ordinary) == .unknown)
+        }
+        #expect(DeviceDecoders.answer(to: CancellationError(), for: unusual) == .unknown)
     }
+}
 
-    /// What a decoder says here is only good for this machine. It must be an answer, and the same as before.
-    @Test(arguments: ["h264-444.mp4", "h264-10bit.mp4", "h264-lossless.mp4", "prores.mov"])
-    func unusualKinds_getAnAnswer(name: String) async throws {
-        let decoders = DeviceDecoders(), (answer, picture) = try await Self.test(name, with: decoders)
-        print("DECODERS \(name) \(answer)")
-        #expect(answer != .unknown)
-        #expect(decoders.knows(picture) == (answer == .decodes))
+extension QueueSuites {
+    /// The answers are only worth something if AVPlayer agrees. It says nothing by itself: its clock runs over a black picture.
+    @MainActor struct DecoderAnswerTests {
+        @Test(arguments: ["ordinary.mp4", "h264-interlaced.mp4", "h264-444.mp4", "h264-10bit.mp4", "h264-lossless.mp4", "prores.mov"])
+        func theAnswer_isWhatAVPlayerShows(name: String) async throws {
+            let data = try MediaProbeTests.clip(name), kind = try await MediaProbeTests.examine(data), decoders = DeviceDecoders()
+            let answer = await decoders.test(kind, in: CountingReader(data))
+            let parts = name.split(separator: ".").map(String.init)
+            let watched = try WatchedPlayer(AVURLAsset(url: try QueueTestClips.file(parts[0], type: parts[1])), isHeard: false)
+            defer { watched.end() }
+            watched.player.play()
+            await eventually("moves", within: 20) { watched.time > 1.5 || watched.pictures > 0 || watched.isDead }
+
+            #expect(answer == (watched.pictures > 0 ? .decodes : .hasNoDecoder), "\(watched.pictures) pictures")
+            #expect(decoders.knows(try #require(kind.picture)) == (answer == .decodes))
+        }
     }
 }

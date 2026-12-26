@@ -43,7 +43,7 @@ final class DeviceDecoders: @unchecked Sendable {
             return .decodes
         } catch {
             Logger.videoPlayback.notice("No picture of kind \(Self.name(picture), privacy: .public): \(String(describing: error), privacy: .public)")
-            return Self.answer(to: error)
+            return Self.answer(to: error, for: picture)
         }
     }
 
@@ -64,15 +64,19 @@ final class DeviceDecoders: @unchecked Sendable {
         }
     }
 
-    static func answer(to error: Error) -> Answer {
+    static func answer(to error: Error, for picture: MediaKind.Picture) -> Answer {
         let status: OSStatus
         switch error as? FirstPicture.Failure {
         case .noDecoder(let code), .notDecoded(let code): status = code
         case nil: return .unknown
         }
-        let refusals = [kVTCouldNotFindVideoDecoderErr, kVTVideoDecoderUnsupportedDataFormatErr]
-        return refusals.contains(status) ? .hasNoDecoder : .unknown
+        if [kVTCouldNotFindVideoDecoderErr, kVTVideoDecoderUnsupportedDataFormatErr].contains(status) { return .hasNoDecoder }
+        // A decoder that knows H.264, but not this kind of it, calls the picture damaged. Of an ordinary kind, it is right.
+        return picture.needsTest && [kVTVideoDecoderBadDataErr, Self.badData].contains(status) ? .hasNoDecoder : .unknown
     }
+
+    /// `codecBadDataErr`, which has no name in Swift.
+    static let badData: OSStatus = -8969
 
     /// What decides whether a decoder takes it. The size is looked at apart.
     private static func name(_ picture: MediaKind.Picture) -> String {
