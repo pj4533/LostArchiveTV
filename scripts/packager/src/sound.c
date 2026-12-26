@@ -195,6 +195,8 @@ static packager_result add_frame(packager_session *s, AVFrame *frame) {
     int count = swr_convert(c->resampler, &samples, room, (const uint8_t *const *)frame->extended_data, frame->nb_samples);
 
     int64_t due = c->position + av_audio_fifo_size(c->waiting), time = frame->best_effort_timestamp;
+    // Some decoders forget the time, which matters for the first sound after a jump
+    if (time == NONE && !s->run.has_sound) time = c->first_time;
     int64_t off = time == NONE ? 0 : time - due;
     int skipped = 0;
     if (!s->run.has_sound) {
@@ -238,6 +240,7 @@ packager_result sound_add(packager_session *s, const AVPacket *packet, int64_t t
     if (!copy) return fail(s, PACKAGER_NO_MEMORY, "no memory for a sound");
     copy->pts = copy->dts = time;
     copy->duration = 0;
+    if (!s->run.has_sound) s->converter.first_time = time;
     packager_result result = decode(s, copy);
     av_packet_free(&copy);
     return result;

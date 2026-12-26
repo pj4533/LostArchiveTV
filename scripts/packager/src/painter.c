@@ -46,6 +46,14 @@ packager_result painter_open(packager_session *s) {
     return open_decoder(s);
 }
 
+void painter_note_palette(struct painter *painter, const AVPacket *packet) {
+    size_t size;
+    const uint8_t *palette = av_packet_get_side_data(packet, AV_PKT_DATA_PALETTE, &size);
+    if (!palette || size != sizeof painter->palette) return;
+    memcpy(painter->palette, palette, size);
+    painter->has_palette = true;
+}
+
 static void close_filter(struct painter *painter) {
     avfilter_graph_free(&painter->graph);
     painter->graph_in = painter->graph_out = NULL;
@@ -70,7 +78,9 @@ void painter_close(packager_session *s) {
 
 void painter_begin(packager_session *s) {
     struct painter *painter = &s->painter;
-    if (painter->decoder) avcodec_flush_buffers(painter->decoder);
+    // Not flushed: some of the old decoders, such as Sorenson 3's, stay at their end after that
+    if (painter->has_fed) avcodec_free_context(&painter->decoder);
+    painter->has_fed = false;
     close_filter(painter);
     av_frame_free(&painter->last);
     av_frame_free(&painter->held);
@@ -144,7 +154,7 @@ static enum step send_next(packager_session *s) {
         if (!s->run.has_ended) return NEEDS_PACKET;
         if (painter->has_sent_end) painter->has_ended = true;
         else avcodec_send_packet(painter->decoder, NULL);
-        painter->has_sent_end = true;
+        painter->has_sent_end = painter->has_fed = true;
         return A_PICTURE;
     }
     int64_t time = queue_at(&s->run.coded, 0)->place;
@@ -154,6 +164,11 @@ static enum step send_next(packager_session *s) {
     painter->decoder->skip_frame = is_far ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
     painter->fruitless++;
     painter->fruitless_bytes += packet->size;
+    if (!painter->has_fed && painter->has_palette && !av_packet_get_side_data(packet, AV_PKT_DATA_PALETTE, NULL)) {
+        uint8_t *palette = av_packet_new_side_data(packet, AV_PKT_DATA_PALETTE, sizeof painter->palette);
+        if (palette) memcpy(palette, painter->palette, sizeof painter->palette);
+    }
+    painter->has_fed = true;
     int error = avcodec_send_packet(painter->decoder, packet);
     av_packet_free(&packet);
     if (error == AVERROR(ENOMEM)) { fail(s, PACKAGER_NO_MEMORY, "no memory for decoding"); return FAILED; }

@@ -30,10 +30,19 @@ double places_tolerance(const packager_session *s, int piece) {
 
 // ---- The length of the film -----------------------------------------------------------------------------
 
+/// What the header or the metadata says, or 0.
+static double stated_length(const packager_session *s) {
+    if (s->options.stated_seconds > 0) return s->options.stated_seconds;
+    bool is_known = s->reader->duration > 0 && s->reader->duration_estimation_method != AVFMT_DURATION_FROM_BITRATE;
+    return is_known ? s->reader->duration / (double)AV_TIME_BASE : 0;
+}
+
 /// The time at the very end, from the last bytes of the film. NAN when nothing there has a time.
 static packager_result look_at_end(packager_session *s, double *end) {
     *end = NAN;
     int64_t size = s->source.outside.size;
+    // What follows the last picture, such as an index, can look like packets with absurd times
+    double stated = stated_length(s), most = stated > 0 ? 3 * stated + 600 : MOST_SECONDS;
     for (int64_t back = END_BYTES; isnan(*end); back *= 4) {
         packager_result result = scan_go(s, FFMAX(0, size - back));
         if (result < 0) return result;
@@ -49,8 +58,11 @@ static packager_result look_at_end(packager_session *s, double *end) {
             if (is_picture || s->packet->stream_index == s->sound.index) {
                 double time = film_seconds(s, s->packet->pts != NONE ? s->packet->pts : s->packet->dts,
                                            is_picture ? &s->picture : &s->sound);
-                if (!isnan(time)) *end = fmax(isnan(*end) ? time : *end, time + (is_picture ? s->frame : 0));
+                if (!isnan(time) && time < most) *end = fmax(isnan(*end) ? time : *end, time + (is_picture ? s->frame : 0));
             }
+            const AVStream *stream = error >= 0 ? s->reader->streams[s->packet->stream_index] : NULL;
+            if (stream && stream->codecpar->codec_type == AVMEDIA_TYPE_AUDIO && s->sound.index < 0 && !s->late_sound && s->packet->size > 0)
+                s->late_sound = av_packet_clone(s->packet);
             av_packet_unref(s->packet);
         }
         if (size - back <= 0 || back > (8 << 20)) break;
@@ -89,7 +101,7 @@ static packager_result guess_length(packager_session *s) {
 
 /// Without an index the times in the film must grow with its bytes, or else they are of no use.
 static packager_result measure(packager_session *s) {
-    double stated = s->options.stated_seconds, end, middle;
+    double stated = stated_length(s), end, middle;
     packager_result result = look_at_end(s, &end);
     if (result < 0) return result;
     // Two recordings in one file: the end says less than half of it. The metadata or the middle tell.
@@ -98,7 +110,8 @@ static packager_result measure(packager_session *s) {
         s->places.way = BY_SEARCH;
         result = time_at(s, s->source.outside.size / 2, NAN, &middle);
         if (result < 0) return result;
-        is_trusted = middle > end * 0.15 && middle < end * 0.85;
+        // A film that broke off early can have no keyframe there
+        is_trusted = result == PACKAGER_END || (middle > end * 0.15 && middle < end * (scan_must(s) ? 1 : 0.85));
     }
     if (is_trusted) {
         s->places.way = BY_SEARCH;
@@ -126,6 +139,7 @@ static double index_end(const AVStream *stream, const packager_session *s, const
 
 /// Whether the index of the container covers the film. Also finds the length.
 static packager_result look_at_index(packager_session *s) {
+    if (scan_must(s)) return measure(s);
     AVStream *picture = picture_stream(s);
     bool is_matroska = av_match_name(s->reader->iformat->name, "matroska,webm");
     if (is_matroska) {      // its index is read with the first jump, and most often lies at the end
@@ -160,7 +174,7 @@ static packager_result look_at_index(packager_session *s) {
     }
     if (scan_knows(s)) return measure(s);
     s->places.way = BY_READER;
-    s->seconds = length > 0 ? length : s->options.stated_seconds > 0 ? s->options.stated_seconds : end + s->frame;
+    s->seconds = length > 0 ? length : stated_length(s) > 0 ? stated_length(s) : end + s->frame;
     return PACKAGER_OK;
 }
 
@@ -344,35 +358,22 @@ static bool lay_out_evenly(packager_session *s, double shown, double piece) {
         places->first = places->count;
         if (!add_start(places, shown, false)) return false;
     }
-    for (int i = 1; shown + i * piece < s->seconds - piece / 2; i++)
-        if (!add_start(places, shown + i * piece, false)) return false;
-    return true;
-}
-
-/// Every piece of a converted film begins with a keyframe, so pieces can be of one length. Only the first one is shorter:
-/// the sooner it is done, the sooner there is a picture.
-static bool even_out(struct places *places, double end, double piece) {
-    struct places old = *places;
-    places->starts = NULL;
-    places->count = places->room = 0;
-    bool is_done = true;
-    for (int i = 0; i < old.count && is_done; i++) {
-        double begin = old.starts[i].time, next = i + 1 < old.count ? old.starts[i + 1].time : end;
-        if (i == old.first) places->first = places->count;
-        is_done = add_start(places, begin, false);
-        if (i == old.first && next - begin > piece * 0.75) {
-            begin += piece / 2;
-            is_done = is_done && add_start(places, begin, false);
-        }
-        if (next - begin > piece * 1.5) is_done = is_done && divide(places, next, (next - begin) / lrint((next - begin) / piece));
+    // The first piece of a converted film is shorter: the sooner it is done, the sooner there is a picture. With the
+    // next one it is still a little more than what a player needs for its start.
+    double from = shown;
+    if (s->converts_picture && shown + piece * 1.05 < s->seconds) {
+        from = shown + piece * 0.55;
+        if (!add_start(places, from, false)) return false;
     }
-    free(old.starts);
-    return is_done;
+    for (int i = 1; from + i * piece < s->seconds - piece / 2; i++)
+        if (!add_start(places, from + i * piece, false)) return false;
+    return true;
 }
 
 packager_result places_find(packager_session *s) {
     double piece = s->options.piece_seconds > 0 ? av_clipd(s->options.piece_seconds, 0.5, 30) : 2;
     packager_result result = look_at_index(s);
+    if (result == PACKAGER_OK) result = tracks_add_late_sound(s);
     if (result != PACKAGER_OK) return result;
     if (!(s->seconds > 0)) s->seconds = piece;
     s->seconds = fmin(s->seconds, MOST_SECONDS);
@@ -387,8 +388,8 @@ packager_result places_find(packager_session *s) {
 
     // The first piece is the one that is shown first, whatever lies before its first picture
     bool is_done = add_start(&s->places, 0, false)
-        && (s->places.way == BY_INDEX ? lay_out_by_index(s, shown, piece) : lay_out_evenly(s, shown, piece));
-    if (is_done && s->converts_picture) is_done = even_out(&s->places, s->seconds, piece);
+        // Converted pieces have keyframes of their own
+        && (s->places.way == BY_INDEX && !s->converts_picture ? lay_out_by_index(s, shown, piece) : lay_out_evenly(s, shown, piece));
     if (!is_done) return fail(s, PACKAGER_NO_MEMORY, "no memory for the list of pieces");
     s->run.next = s->places.first;
     // It was read before anybody knew where the piece begins

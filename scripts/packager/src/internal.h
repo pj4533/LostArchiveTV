@@ -105,6 +105,8 @@ struct run {
     int64_t keyframe;               // when the last keyframe is shown
     int64_t shift[2];               // pictures, sound: added where times leap
     int64_t last_seen[2];
+    int64_t real_time;              // of the newest picture on which others can rest, in RealVideo
+    uint32_t real_stamp;            // what is written inside it
     int64_t last_stated_sound;      // as the container says it
     // Order of pictures from the pictures themselves, for containers without it
     int64_t order_base;
@@ -119,6 +121,7 @@ struct converter {                  // sound.c
     SwrContext *resampler;
     AVAudioFifo *waiting;
     AVFrame *frame, *block;
+    int64_t first_time;             // of the packet that gives the first sound after a jump
     int64_t position;               // of the next sample for the encoder, on the clock of the film
     int64_t next_packet;            // of the next packet from it
     int padding;                    // samples that it adds in front
@@ -153,6 +156,9 @@ struct painter {                    // painter.c, shape.c, encoder.c
     AVFrame *frame;
     AVFrame *last;                  // the newest picture that is in a piece, or before it
     AVFrame *held;                  // the first one of the next piece
+    uint8_t palette[1024];          // the newest one, for the kinds that have one
+    bool has_palette;
+    bool has_fed;                   // the decoder is no longer new
     bool has_sent_end, has_ended;
     int64_t time;                   // of the newest decoded picture
     int late;                       // pictures in a row that were not newer than the one before
@@ -173,6 +179,9 @@ struct packager_session {
     bool looks_long;                // a little was not enough to describe the tracks
     struct track picture, sound;
     int sound_tracks;
+    AVPacket *late_sound;           // from a track of which there was no sign at the beginning of the film
+    bool has_late_sound;
+    int busiest_picture, busiest_sound;     // the tracks with the most packets, where these were counted, else -1
     enum AVCodecID picture_codec, sound_codec;      // before they are converted
     bool converts_picture;
     struct painter painter;
@@ -208,6 +217,8 @@ packager_result fail_av(packager_session *s, int error, packager_result otherwis
 // tracks.c
 packager_result tracks_open(packager_session *s);
 packager_result tracks_reopen(packager_session *s);
+/// Uses a sound track that was only met at the end of the film.
+packager_result tracks_add_late_sound(packager_session *s);
 void tracks_close(packager_session *s);
 
 // places.c
@@ -243,6 +254,8 @@ packager_result painter_open(packager_session *s);
 void painter_close(packager_session *s);
 /// Lets go of everything large. The next piece begins as after a jump.
 void painter_rest(packager_session *s);
+/// Readers tell the colours of a film once, but decoders need them after each jump.
+void painter_note_palette(struct painter *painter, const AVPacket *packet);
 void painter_begin(packager_session *s);
 packager_result painter_set_piece(packager_session *s, int piece, double begin, double end);
 /// One picture further. `painter.is_done` when all of the piece are drawn.

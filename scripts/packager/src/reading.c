@@ -2,6 +2,7 @@
 // the queues of pictures and sounds.
 #include "internal.h"
 
+#include <libavutil/intreadwrite.h>
 #include <libavutil/mathematics.h>
 
 /// Times that leap by more than this are another recording, or a counter that began anew.
@@ -21,7 +22,7 @@ void run_begin(packager_session *s, double from) {
     queue_clear(&s->run.coded);
     struct queue early = s->run.early, coded = s->run.coded;
     s->run = (struct run){.is_open = true, .waits_for_keyframe = true, .early = early, .coded = coded, .last_decoding = NONE,
-                          .keyframe = NONE, .last_seen = {NONE, NONE}, .last_stated_sound = NONE, .order_base = NONE, .anchor = NAN};
+                          .keyframe = NONE, .last_seen = {NONE, NONE}, .last_stated_sound = NONE, .real_time = NONE, .order_base = NONE, .anchor = NAN};
     s->run.from = s->sound.index >= 0 ? units_of(from, s->sound.out) : 0;
     if (s->converts_picture) painter_begin(s);
     if (s->sound_filter) av_bsf_flush(s->sound_filter);
@@ -141,9 +142,41 @@ static packager_result keep_coded(packager_session *s, AVPacket *packet, int64_t
         ? PACKAGER_OK : fail(s, PACKAGER_NO_MEMORY, "too many pictures for one piece");
 }
 
+/// In RealVideo, a picture between two others is stamped with just a moment after the later one. When it is shown is
+/// only written inside it, as the distance from that one.
+static void correct_real_time(packager_session *s, AVPacket *packet) {
+    struct run *run = &s->run;
+    const AVCodecParameters *input = s->reader->streams[s->picture.index]->codecpar;
+    size_t start = packet->size > 0 ? 1 + 8 * ((size_t)packet->data[0] + 1) : 0;
+    if (!start || start + 4 > (size_t)packet->size || packet->pts == NONE) return;
+    double rate = 1000;
+    uint32_t bits = AV_RB32(packet->data + start), type, stamp, most = 0x1FFF;
+    switch (s->picture_codec) {
+        case AV_CODEC_ID_RV20: {
+            bool is_newer = input->extradata_size >= 8 && ((AV_RB32(input->extradata + 4) >> 20) & 0xFF) >= 2;
+            type = bits >> 30;
+            stamp = is_newer ? ((bits >> 10) & 0x1FFF) << 2 : ((bits >> 16) & 0xFF) << 7;
+            most = 0x7FFF;
+            rate = 4000;
+            break;
+        }
+        case AV_CODEC_ID_RV30: type = (bits >> 27) & 3; stamp = (bits >> 7) & most; break;
+        case AV_CODEC_ID_RV40: type = (bits >> 29) & 3; stamp = (bits >> 6) & most; break;
+        default: return;
+    }
+    if (type != 3) {
+        run->real_time = packet->pts;
+        run->real_stamp = stamp;
+    } else if (run->real_time != NONE) {
+        packet->pts = run->real_time - units_of(((run->real_stamp - stamp) & most) / rate, s->picture.out);
+        packet->dts = NONE;
+    }
+}
+
 static packager_result add_picture(packager_session *s, AVPacket *source) {
     struct run *run = &s->run;
     bool is_key = source->flags & AV_PKT_FLAG_KEY;
+    painter_note_palette(&s->painter, source);
     if (run->waits_for_keyframe) {
         // Some films never say which pictures stand alone. Decoders find their way after a while
         if (!is_key && s->converts_picture && ++run->without_keyframe > MOST_WITHOUT_KEYFRAME) is_key = true;
@@ -185,6 +218,7 @@ static packager_result add_picture(packager_session *s, AVPacket *source) {
     packet->stream_index = 0;
     packet->pos = -1;
     if (s->converts_picture) {
+        if (showing != NONE) correct_real_time(s, packet);
         int64_t time = packet->pts;
         if (showing == NONE || (s->counts_pictures && decoding != NONE)) packet->pts = NONE;
         return keep_coded(s, packet, time, is_key);

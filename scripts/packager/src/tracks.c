@@ -99,6 +99,29 @@ static bool is_described(const packager_session *s) {
     return stream->start_time != NONE && (picture->extradata_size > 0 || !copies_picture(s, picture));
 }
 
+/// RealMedia can announce the same film for many speeds of a line and hold only one of them. What the tracks say about
+/// themselves is all alike, so their packets are counted.
+static packager_result count_packets(packager_session *s) {
+    int counts[200] = {0}, most = FFMIN((int)s->reader->nb_streams, 200);
+    for (int i = 0; i < 1000 && avio_tell(s->reader->pb) < (1 << 20); i++) {
+        int error = av_read_frame(s->reader, s->packet);
+        if (source_is_cancelled(&s->source)) { av_packet_unref(s->packet); return fail(s, s->source.failure, "stopped while counting"); }
+        if (error == AVERROR_EOF || avio_feof(s->reader->pb)) break;
+        if (error < 0) continue;
+        if (s->packet->stream_index < most) counts[s->packet->stream_index]++;
+        av_packet_unref(s->packet);
+    }
+    s->busiest_picture = s->busiest_sound = -1;
+    for (int i = 0; i < most; i++) {
+        int kind = s->reader->streams[i]->codecpar->codec_type;
+        int *best = kind == AVMEDIA_TYPE_VIDEO ? &s->busiest_picture : kind == AVMEDIA_TYPE_AUDIO ? &s->busiest_sound : NULL;
+        if (best && counts[i] && (*best < 0 || counts[i] > counts[*best])) *best = i;
+    }
+    close_reader(s);
+    packager_result result = open_reader(s);
+    return result == PACKAGER_OK ? describe_tracks(s) : result;
+}
+
 /// Reads until the tracks are described, first a little and then more.
 static packager_result look_at_tracks(packager_session *s) {
     for (;;) {
@@ -115,7 +138,10 @@ static packager_result look_at_tracks(packager_session *s) {
         if ((result = open_reader(s)) != PACKAGER_OK) return result;
     }
     if (s->picture.index < 0) return fail(s, PACKAGER_NOT_THIS_WAY, "%s without a picture track", s->reader->iformat->name);
-    return PACKAGER_OK;
+    if (strcmp(s->reader->iformat->name, "rm") || s->reader->nb_streams < 3) return PACKAGER_OK;
+    packager_result result = count_packets(s);
+    if (result == PACKAGER_OK && s->busiest_picture >= 0 && s->busiest_picture < (int)s->reader->nb_streams) s->picture.index = s->busiest_picture;
+    return result;
 }
 
 /// The bytes that ADTS packets repeat in front of each go into the header.
@@ -155,7 +181,8 @@ static packager_result use_sound(packager_session *s, int index) {
 
 static packager_result choose_sound(packager_session *s) {
     const AVStream *picture = s->reader->streams[s->picture.index];
-    int best = av_find_best_stream(s->reader, AVMEDIA_TYPE_AUDIO, -1, s->picture.index, NULL, 0);
+    int best = s->busiest_sound >= 0 && s->busiest_sound < (int)s->reader->nb_streams ? s->busiest_sound
+             : av_find_best_stream(s->reader, AVMEDIA_TYPE_AUDIO, -1, s->picture.index, NULL, 0);
     int refused = -1;
     for (int i = -1; i < (int)s->reader->nb_streams; i++) {
         int index = i < 0 ? best : i;       // the best one first, then the others
@@ -176,6 +203,52 @@ static packager_result choose_sound(packager_session *s) {
                     avcodec_get_name(s->reader->streams[refused]->codecpar->codec_id), reason);
     }
     return PACKAGER_OK;
+}
+
+/// What a packet of sound says about its track, where the reader never looked at one.
+static bool describe_sound(AVStream *stream, const AVPacket *packet) {
+    AVCodecParameters *track = stream->codecpar;
+    if (track->sample_rate > 0 && track->ch_layout.nb_channels > 0) return true;
+    const AVCodec *codec = avcodec_find_decoder(track->codec_id);
+    AVCodecContext *decoder = codec ? avcodec_alloc_context3(codec) : NULL;
+    AVFrame *frame = av_frame_alloc();
+    bool is_known = decoder && frame && avcodec_parameters_to_context(decoder, track) >= 0 && avcodec_open2(decoder, codec, NULL) >= 0
+        && avcodec_send_packet(decoder, packet) >= 0 && avcodec_receive_frame(decoder, frame) >= 0
+        && avcodec_parameters_from_context(track, decoder) >= 0 && track->sample_rate > 0 && track->ch_layout.nb_channels > 0;
+    av_frame_free(&frame);
+    avcodec_free_context(&decoder);
+    return is_known;
+}
+
+packager_result tracks_add_late_sound(packager_session *s) {
+    AVPacket *packet = s->late_sound;
+    if (!packet || s->sound.index >= 0) return PACKAGER_OK;
+    int index = packet->stream_index;
+    bool is_known = describe_sound(s->reader->streams[index], packet);
+    av_packet_free(&s->late_sound);
+    if (!is_known) return PACKAGER_OK;
+    packager_result result = use_sound(s, index);
+    if (result != PACKAGER_OK) return result;
+    s->has_late_sound = true;
+    s->sound_tracks++;
+    s->sound.origin = av_rescale_q(s->picture.origin, s->picture.out, s->sound.out);
+    s->reader->streams[index]->discard = AVDISCARD_DEFAULT;
+    return PACKAGER_OK;
+}
+
+/// The first jump would miss the colours, which come with the first packet.
+static packager_result look_for_palette(packager_session *s) {
+    int bits = s->reader->streams[s->picture.index]->codecpar->bits_per_coded_sample;
+    if (bits < 1 || bits > 8) return PACKAGER_OK;
+    bool is_found = false;
+    for (int i = 0; i < 50 && !is_found; i++) {
+        int error = av_read_frame(s->reader, s->packet);
+        if (error < 0) break;
+        is_found = s->packet->stream_index == s->picture.index;
+        if (is_found) painter_note_palette(&s->painter, s->packet);
+        av_packet_unref(s->packet);
+    }
+    return source_is_cancelled(&s->source) ? fail(s, s->source.failure, "stopped at the colours") : PACKAGER_OK;
 }
 
 static packager_result use_picture(packager_session *s) {
@@ -210,7 +283,10 @@ static packager_result use_picture(packager_session *s) {
 
     // Some containers, such as AVI, know when a picture is decoded, not when it is shown
     s->counts_pictures = !strcmp(s->reader->iformat->name, "avi");
-    if (s->converts_picture) return painter_open(s);
+    if (s->converts_picture) {
+        packager_result result = look_for_palette(s);
+        return result == PACKAGER_OK ? painter_open(s) : result;
+    }
     if (picture->codec_id == AV_CODEC_ID_H264 && picture->video_delay > 0) {
         s->order_parser = av_parser_init(picture->codec_id);
         s->order_context = avcodec_alloc_context3(avcodec_find_decoder(picture->codec_id));
@@ -259,7 +335,8 @@ packager_result tracks_reopen(packager_session *s) {
     packager_result result = open_reader(s);
     if (result != PACKAGER_OK) return result;
     if ((result = describe_tracks(s)) != PACKAGER_OK) return result;
-    int most = FFMAX(s->picture.index, s->sound.index);
+    // The reader meets a late track again when it gets there
+    int most = s->has_late_sound ? s->picture.index : FFMAX(s->picture.index, s->sound.index);
     if (most >= (int)s->reader->nb_streams
         || s->reader->streams[s->picture.index]->codecpar->codec_id != s->picture_codec)
         return fail(s, PACKAGER_BROKEN, "the film changed while it was read");
@@ -275,4 +352,5 @@ void tracks_close(packager_session *s) {
     if (s->order_parser) av_parser_close(s->order_parser);
     avcodec_free_context(&s->order_context);
     sound_close(&s->converter);
+    av_packet_free(&s->late_sound);
 }
