@@ -30,9 +30,10 @@ AVPlayer is in `docs/media_server.md`.
   film, and moves the sound itself by the rest: at most half a packet (11 ms at 48 kHz), and never more than 32 ms early. `SilentPackets`
   counts the silence back from the sound behind it, through all fragments between. Before the first sound that is exact. Kinds whose
   silence is not known are refused when their pauses together would make sound more than 45 ms early.
-- **HE-AAC that the header names is stated 962 samples later** (`SampleEntry.isEarlyBy`, 20 ms at 48 kHz). AVPlayer leaves out that much
-  more of it at the start. In one start of several, and after most jumps up to the next fragment, it does not, and the sound is 20 ms
-  late. Its silence is HE-AAC too: with plain AAC in between, Apple's decoder lost a packet of 43 ms now and then.
+- **HE-AAC that the header names is stated 962 samples later** (`SampleEntry.isEarlyBy`, 20 ms at 48 kHz). AVPlayer leaves out that
+  much more of it at the start. In one start of several, and after most jumps up to the next fragment, it does not, and the sound is 20
+  ms late. MP3 gets 1058 samples (24 ms at 44.1 kHz). Until the second fragment begins, it is 12 ms late, and up to 90 ms at 22 kHz.
+  The silence of HE-AAC is HE-AAC too: with plain AAC in between, Apple's decoder lost a packet of 43 ms now and then.
 - **One duration and one size for all samples of a run that are alike.** In uncompressed sound every moment is a sample. With a row for each,
   AVPlayer took longer to read a fragment of 2 s than to play it, and stood still after a jump.
 

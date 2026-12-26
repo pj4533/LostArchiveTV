@@ -21,8 +21,9 @@ struct SampleEntry: Equatable, Sendable {
     let isIncomplete: Bool
     /// How AAC says which channels it has. Only for that.
     let aacChannels: Int?
-    /// So many seconds before its time AVPlayer plays this sound from fragments. Only HE-AAC that is named in the header: 962 samples,
-    /// which its decoder needs for the upper half of the sound. From a plain file, and when nothing says what it is, it plays in time.
+    /// So many seconds before its time AVPlayer plays this sound from fragments, although there is an edit list. HE-AAC that is named in
+    /// the header: 962 samples, which its decoder needs for the upper half of the sound. MP3: 1058 samples, twice what its decoder needs
+    /// to start, from the second fragment on. All others play in time.
     let isEarlyBy: Double
 
     private static let relabelled = ["hev1": "hvc1", "avc3": "avc1"]
@@ -85,7 +86,7 @@ struct SampleEntry: Equatable, Sendable {
         if format == ".mp3" {
             let head = try MP4Bytes(sample).u16(0)
             guard head & 0xFFE0 == 0xFFE0, head >> 1 & 3 == 1 else { throw MP4Error.unsupported("sound marked as MP3 that is something else") }
-            return SampleEntry(format: format, box: box)
+            return SampleEntry(format: format, box: box, isEarlyBy: isEarlyBy)
         }
         let entry = MP4Bytes(box), isAVC = format == "avc1", type = isAVC ? "avcC" : "hvcC"
         let parts = try Self.children(of: entry, from: Self.pictureHeader).map { part in
@@ -110,7 +111,7 @@ struct SampleEntry: Equatable, Sendable {
             guard let config = parts.first(where: { $0.type == "esds" }) else { throw MP4Error.damaged("mp4a without a configuration") }
             let stream = try ElementaryStream(config.body)
             if [0x69, 0x6B].contains(stream.object) {
-                return SampleEntry(format: ".mp3", box: MP4Build.box(".mp3", try plainHeader(entry, version)), isIncomplete: true)
+                return SampleEntry(format: ".mp3", box: MP4Build.box(".mp3", try plainHeader(entry, version)), isIncomplete: true, isEarlyBy: try mp3IsEarlyBy(entry))
             }
             channels = stream.channels
             early = stream.upperHalfRate.map { 962 / Double($0) } ?? 0
@@ -120,9 +121,14 @@ struct SampleEntry: Equatable, Sendable {
         guard let config = parts.first(where: { ["esds", "dac3", "dec3", "alac", "dOps"].contains($0.type) }) else {
             // Nothing to be known about it, as with MP3
             guard tag == ".mp3" else { return SampleEntry(format: format, box: entry.data) }
-            return SampleEntry(format: format, box: MP4Build.box(tag, try plainHeader(entry, version)))
+            return SampleEntry(format: format, box: MP4Build.box(tag, try plainHeader(entry, version)), isEarlyBy: try mp3IsEarlyBy(entry))
         }
         return SampleEntry(format: format, box: MP4Build.box(tag, try plainHeader(entry, version) + config.data), aacChannels: channels, isEarlyBy: early)
+    }
+
+    private static func mp3IsEarlyBy(_ entry: MP4Bytes) throws -> Double {
+        let rate = try entry.u16(32)
+        return rate >= 8000 ? 1058 / Double(rate) : 0
     }
 
     /// The fields of an ordinary sound entry, from those of a QuickTime one.

@@ -28,8 +28,8 @@ extension QueueSuites {
             var error: String?
 
             var hasPicture: Bool { error == nil && flashes.first.map { abs($0 - 1) < 0.25 } ?? false }
-            /// MP3 at the low rate blurs the start of a tone by up to three of its frames of 26 ms.
-            var hasSound: Bool { error == nil && level ?? -99 > -40 && tones?.first.map { abs($0 - 1) < 0.08 } ?? false }
+            /// MP3 at the low rate is up to 90 ms late until the second fragment, see `SampleEntry.isEarlyBy`.
+            var hasSound: Bool { error == nil && level ?? -99 > -40 && tones?.first.map { abs($0 - 1) < 0.1 } ?? false }
         }
 
         /// All clips, several at a time: one after the other they would take two minutes. Every test looks at the same run.
@@ -104,6 +104,13 @@ extension QueueSuites {
                 guard let tones = seen.tones else { continue }
                 #expect(tones.first.map { Self.isInTime($0, 1) } ?? false, "\(tones)")
             }
+        }
+
+        /// MP3 was 24 ms early, and 48 ms at the low rate, once the second fragment began. The first tone is late, see `Observation`.
+        @Test(arguments: ["carried-mp3.mp4", "carried-mp3.mov", "carried-mp3-half.mp4"]) func mp3_isHeardInTime(name: String) async throws {
+            let seen = try #require(await Self.run.value[name])
+            guard let tones = seen.tones else { return }
+            #expect(tones.count == 2 && abs((tones.last ?? 0) - 3) < 0.01, "\(tones)")
         }
 
         /// Two of every five packets are missing between the tones. The silence in their place has to be HE-AAC as well.
