@@ -226,8 +226,9 @@ A row can be tapped at any moment, so (`RowPreparer`, `RowLoad`):
 - Rows that leave the screen stop loading at once and keep nobody waiting. The next 6 rows below it are looked up, which is one small
   request each.
 - When a row has not opened its file after 1 second or loaded its first seconds after 2, or its server fails, the other server that holds
-  the file is asked too.
-  At most two rows do that at a time.
+  the file is asked too. At most three rows do that at a time.
+- Rows that have left the screen keep their first seconds only as long as no more than 8 rows have them.
+- When the player closes, the videos it had loaded and nobody watched go back to their rows (`takeBack`), so that the next tap is as quick.
 - **After a tap the queue takes the players of the row as they are** (`takeOver`, `EVT row_taken`), also both when two servers were asked, and
   the other rows stop. Until then it let go of the player and began again, with a new connection, seek and first picture.
 - After a 429 or a block (`ArchiveThrottle`) only two rows load at a time, no other server is asked, and nothing is looked up ahead.

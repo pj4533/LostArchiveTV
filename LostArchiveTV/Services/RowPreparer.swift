@@ -173,6 +173,8 @@ final class RowPreparer {
         guard !descriptor.isRetry, let entry = entries[name], isValid(entry), var prepared = entry.found,
               fits(prepared, descriptor) else { return nil }
         logTaken(name, entry)
+        // Another server may have been first, just now
+        if let load = entry.load { prepared = load.video }
         entries[name] = nil
         if name == tapped, entry.primed == nil {
             prepared.rowLoad = entry.load
@@ -334,8 +336,9 @@ final class RowPreparer {
         entries[name]?.isHopeless = primed == nil && load.gaveUp
         log("row_primed", name, id)
         letGoOfFarRows()
-        // The queue deals with the reason, with a new asset
-        guard load.hasFailed else { return }
+        // The queue deals with the reason, with a new asset. So it does with a server that never answered, and the row gets another
+        // chance when it appears again.
+        guard load.hasFailed || load.gaveUp && !load.first.isOpened else { return }
         failed.insert(name)
         drop(name, id)
     }

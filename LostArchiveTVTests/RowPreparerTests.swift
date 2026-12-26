@@ -47,11 +47,12 @@ struct RowPreparerTests {
     func rowsAtTheTop_goFirst() async throws {
         let library = try await library()
         let rows = makeRows(library)
-        let names = ["a", "b", "c", "d", "e", "f"]
+        // More than are prepared at the same time
+        let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i"]
         rows.place = { names.firstIndex(of: $0) }
         identifiers(names.reversed()).forEach(rows.rowAppeared)
-        await eventually("all prepared") { rows.preparedRows.count == 6 }
-        #expect(Set(await library.lookups.prefix(3).map(\.identifier.identifier)) == ["a", "b", "c"])
+        await eventually("all prepared") { rows.preparedRows.count == 9 }
+        #expect(Set(await library.lookups.prefix(6).map(\.identifier.identifier)) == ["a", "b", "c", "d", "e", "f"])
     }
 
     @Test
@@ -259,6 +260,25 @@ struct RowPreparerTests {
         await eventually("tries") { rows.primingRows == ["a"] }
         await eventually("ends", within: 5) { rows.primingRows.isEmpty }
         #expect(rows.preparedRows == ["a"] && rows.primedRows.isEmpty)
+    }
+
+    /// Its address may be the reason, so neither the queue nor the row goes on with it.
+    @Test
+    func rowWhoseServerNeverAnswers_isLookedUpAgain() async throws {
+        let clip = try await QueueTestClips.shared.clip(seconds: 30)
+        let server = try await TestVideoServer.start(serving: clip)
+        defer { server.stop() }
+        let library = try await library(["a": .plays([try server.url("slow-20", "a.mp4")])])
+        let rows = makeRows(library)
+        rows.primerPatience.stall = 1
+        rows.rowAppeared(row("a"))
+        await eventually("tries") { rows.primingRows == ["a"] }
+        await eventually("ends", within: 5) { rows.isIdle && rows.primingRows.isEmpty }
+        #expect(rows.take(descriptor("a")) == nil)
+        rows.rowDisappeared(row("a"))
+        rows.rowAppeared(row("a"))
+        await eventually("again") { rows.primingRows == ["a"] }
+        #expect(await library.lookupCount("a") == 2)
     }
 
     /// A slow row is what needs the head start most, so it goes on beyond its place in the queue of rows.
