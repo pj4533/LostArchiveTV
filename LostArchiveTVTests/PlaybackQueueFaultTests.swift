@@ -263,24 +263,6 @@ struct PlaybackQueueFaultTests {
         #expect(PlaybackQueue.openingTime(60500) > 300)
     }
 
-    /// AVPlayer calls such a video ready and runs its clock over a black screen.
-    @Test(arguments: [true, false])
-    func videoWithoutAPicture_isNeverReady_andItsFileIsOpenedOnce(hasUnknownPicture: Bool) async throws {
-        let bad = hasUnknownPicture ? try await QueueTestClips.shared.clipWithUnknownPicture(seconds: 30)
-            : try await QueueTestClips.shared.soundOnly(seconds: 30)
-        let server = try await TestVideoServer.start(serving: bad)
-        defer { server.stop() }
-        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30),
-                              ["black": .direct(try server.url("ok"), fallback: try server.url("other"))])
-        let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "black"] + (0..<20).map { "b\($0)" }) }), library)
-        queue.start()
-        await eventually("noticed") { queue.next?.isUnavailable == true }
-        #expect(queue.next?.isSetAside == true)
-        #expect(server.behavioursSeen == ["ok"], "the same file from another address is no better")
-        #expect(await library.lookupCount("black") == 1)
-        queue.endSession()
-    }
-
     /// The status of an item can change while it is being read. One early "ready" is enough to let a black video through.
     @Test
     func videoWithoutAPicture_isNeverReportedAsReady_howeverFastItOpens() async throws {
@@ -437,6 +419,30 @@ struct PlaybackQueueFaultTests {
         queue.revalidate()
         await eventually("back") { queue.next?.isReady == true }
         #expect(queue.next?.identifier == "b")
+        queue.endSession()
+    }
+}
+}
+
+extension WaitingSuites {
+/// It takes a while until a missing picture is certain.
+@MainActor
+struct PlaybackQueueFaultWaitTests {
+    /// AVPlayer calls such a video ready and runs its clock over a black screen.
+    @Test(arguments: [true, false])
+    func videoWithoutAPicture_isNeverReady_andItsFileIsOpenedOnce(hasUnknownPicture: Bool) async throws {
+        let bad = hasUnknownPicture ? try await QueueTestClips.shared.clipWithUnknownPicture(seconds: 30)
+            : try await QueueTestClips.shared.soundOnly(seconds: 30)
+        let server = try await TestVideoServer.start(serving: bad)
+        defer { server.stop() }
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30),
+                              ["black": .direct(try server.url("ok"), fallback: try server.url("other"))])
+        let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "black"] + (0..<20).map { "b\($0)" }) }), library)
+        queue.start()
+        await eventually("noticed") { queue.next?.isUnavailable == true }
+        #expect(queue.next?.isSetAside == true)
+        #expect(server.behavioursSeen == ["ok"], "the same file from another address is no better")
+        #expect(await library.lookupCount("black") == 1)
         queue.endSession()
     }
 }
