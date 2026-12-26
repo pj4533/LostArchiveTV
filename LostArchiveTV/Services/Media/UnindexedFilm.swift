@@ -32,7 +32,7 @@ struct UnindexedFilm {
     struct Means: Sendable {
         var known = Settings.periscope
         /// Only tests change it, to refuse.
-        var decoder: @Sendable (CMVideoFormatDescription) -> Result<VTDecompressionSession, NoDecoder> = Self.decoder
+        var decoder: @Sendable (CMVideoFormatDescription) -> Result<VTDecompressionSession, NoDecoder> = { Self.decoder(for: $0) }
 
         static func decoder(for format: CMVideoFormatDescription) -> Result<VTDecompressionSession, NoDecoder> {
             var session: VTDecompressionSession?
