@@ -124,6 +124,17 @@ struct SampleEntryTests {
         #expect(values.suffix(values.count / 3).map(abs).max() ?? 1 < 0.001)
     }
 
+    /// Before iOS 27 nobody can listen to a film in fragments. At least there is a decoder for these kinds, and it takes the description.
+    @Test(arguments: ["carried-aac.mov", "carried-ac3.mp4", "carried-eac3.mp4", "carried-mp3.mov", "carried-opus.mp4"])
+    func descriptionAndPackets_areUnderstood(name: String) async throws {
+        let data = try Data(contentsOf: try MP4Suites.MP4IndexTests.clip(name)), index = try await MP4Suites.MP4IndexTests.open(data)
+        let track = try #require(index.tracks.first { $0.kind == .sound }), entry = try SampleEntry(track.descriptions, kind: .sound)
+        let packets = try await index.reader(for: track).samples(0..<Int.max).map { data.subdata(in: Int($0.place)..<Int($0.place) + $0.size) }
+        let (values, rate) = try Self.decoded(packets, entry)
+        #expect(abs(Double(values.count) / rate - 4) < 0.3, "\(values.count) at \(rate)")
+        #expect(values.map(abs).max() ?? 0 > 0.2)
+    }
+
     /// Every arrangement of channels.
     @Test(arguments: [(1, 1), (2, 2), (3, 3), (5, 5), (6, 6), (7, 8)]) func silentAAC_canBeDecoded(arrangement: Int, channels: Int) throws {
         let config = Data([0x12, UInt8(arrangement << 3)])
@@ -157,7 +168,7 @@ struct SampleEntryTests {
             let base = try #require(raw.bindMemory(to: UInt8.self).baseAddress)
             return CMAudioFormatDescriptionCreateFromBigEndianSoundDescriptionData(
                 allocator: nil, bigEndianSoundDescriptionData: base, size: entry.box.count,
-                flavor: entry.format.hasPrefix("mp4a") ? .isoFamily : .quickTimeMovie, formatDescriptionOut: &format)
+                flavor: entry.format.hasPrefix("mp4a") || ["ac-3", "ec-3", "alac", "Opus"].contains(entry.format) ? .isoFamily : .quickTimeMovie, formatDescriptionOut: &format)
         }
         try #require(status == noErr)
         let input = AVAudioFormat(cmAudioFormatDescription: try #require(format)), isPlain = input.streamDescription.pointee.mBytesPerPacket > 0

@@ -250,7 +250,9 @@ struct MediaProbeTests {
 
     private static func store() -> RangeStore {
         var configuration = RangeStore.Configuration()
-        configuration.silence = 1
+        // These tests count requests. A machine that stands still while the whole suite starts must not add any
+        configuration.silence = 20
+        configuration.silenceAlone = 20
         configuration.delays = [0, 0.1, 0.2]
         return RangeStore(configuration: configuration, throttle: ArchiveThrottle(), disk: nil, cookie: { nil })
     }
