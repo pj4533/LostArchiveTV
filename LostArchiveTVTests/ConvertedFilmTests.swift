@@ -136,7 +136,8 @@ extension QueueSuites {
 
             let decoded = try await whole(clip)
 
-            #expect(await clip.film.description?.copiesSound == true && clip.film.description?.convertsPicture == false)
+            let film = try #require(await clip.film.description)
+            #expect(film.copiesSound && !film.convertsPicture)
             let flashes = zip(decoded.pictures, decoded.looks).filter { $0.1.brightness > 128 }.map(\.0)
             #expect(flashes.count == 12 && decoded.beeps.count == 12, "\(flashes) \(decoded.beeps)")
             for (flash, beep) in zip(flashes, decoded.beeps) { #expect(abs(flash - beep) < 0.03, "\(flash) and \(beep)") }
