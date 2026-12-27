@@ -31,7 +31,7 @@ struct BlockedItemsTests {
 
     private static let resolver = VideoResolver(archiveService: ArchiveService())
 
-    private static func metadata(_ identifier: String) -> ArchiveMetadata {
+    fileprivate static func metadata(_ identifier: String) -> ArchiveMetadata {
         ArchiveMetadata(files: [ArchiveFile(name: "film.mp4", format: "MPEG4", size: "1000000", length: "60")],
                         metadata: ItemMetadata(identifier: identifier, title: nil, description: nil))
     }
@@ -110,7 +110,7 @@ extension QueueSuites {
             let resolver = VideoResolver(archiveService: ArchiveService())
             let queue = PlaybackQueue(source: ListFeedSource(items: { identifiers(["a", blocked, "c", "d"]) }), configuration: .quick,
                                       connectivity: AsyncStream { $0.yield(NetworkConditions()) }) {
-                $0.identifier.identifier == blocked ? try await resolver.resolve($0) : try await library.resolve($0)
+                $0.identifier.identifier == blocked ? try await resolver.resolve($0, in: BlockedItemsTests.metadata(blocked)) : try await library.resolve($0)
             }
             queue.start()
             defer { queue.endSession() }
