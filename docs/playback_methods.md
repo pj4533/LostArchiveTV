@@ -131,6 +131,9 @@ As of 26 December 2026:
 - `PackagedFilm` gives no first picture, so packaged films are primed through a player.
 - `transport` is not built.
 - Nothing of this has run on a phone.
+- A feed in which every video is a stored film, a quarter of them with a very high bit rate, runs dry after about three minutes of flicking: in
+  the simulator, 27 to 31 of 156 swipes landed on a film that was not ready (`swipetest.py run --fixed --kinds soundApart,largeIndex,heavy,relabelled`).
+  At most 8 films are prepared at a time (`mostPreparing`), which helped but was not all. With ordinary videos between them it does not happen.
 
 ## Tests
 
