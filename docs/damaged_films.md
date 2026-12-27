@@ -58,3 +58,4 @@ where the pictures end.
 `DamagedFilmTests` compares what is restored with the whole film, sample by sample. `PackagedDamageTests` and `IndexedDamageTests` look at
 the fragments. `DamagedPlaybackTests` plays every kind in AVPlayer from its start, with a jump, to its end, packaged and, where that is
 possible, from its index. Its films turn white and sound a tone at the same moments, so a picture or a sound in the wrong place is noticed.
+`DamagedQueueTests` takes damaged films through a feed, the background and the trim screen.
