@@ -17,7 +17,7 @@ It needs Xcode and the Internet, nothing else: meson and ninja go into a Python 
 | `components.txt` | The parts of FFmpeg that are used |
 | `src/`, `include/` | Our C code, and the header and module map that Swift sees. New `.c` files are found by themselves |
 | `ffmpeg-without-gpl/` | Replacements for three files of FFmpeg that are under the GPL |
-| `licences.py` | Stops the build when a compiled file is under the GPL, or has terms that `ThirdParty/NOTICE.md` does not name |
+| `licences.py` | Stops the build when a compiled file is under the GPL, or has terms that `LostArchiveTV/NOTICE.md` does not name |
 | `check.py` | Stops the build when the library calls something that `PrivacyInfo.xcprivacy` must declare, or something not public |
 | `tools/` | For the Mac: `film` packages a file and describes every piece, `fuzz` gives damaged films to the C code |
 | `requirements.txt`, `ThirdParty/sources.lock` | Build tools and source code, with checksums |

@@ -123,6 +123,24 @@ those that need to know more than the metadata say, then packaged copies, conver
 3. On real examples the new method is better, picture and sound, in four of five pairs, or plays all five where direct plays none.
 4. Trimming works for it, and it survives the background.
 
+## Before a release
+
+A release contains FFmpeg and dav1d (`Packager.xcframework`), whether a method that uses them is on or not. Two things block it:
+
+1. **The licences are in the app.** `LostArchiveTV/NOTICE.md` goes into the bundle, and Settings > About > Acknowledgements shows it when the
+   library is there. `PackagerLibraryTests` checks the text, and `scripts/testflight.sh` stops when the archived app has not the same file.
+2. **The source is published.** The LGPL wants the exact source of the FFmpeg in the app to be available from us, not only from its authors:
+   attach the two archives that `ThirdParty/sources.lock` names to the release on GitHub, next to the tag that the build was made
+   from. The tag has the build script and the replaced files. Nobody has done this yet, and no script checks it. A TestFlight build for
+   people outside the team counts as a release too.
+
+## Which file of an item
+
+The switches do not change which videos an item has, but this version does, also with only `direct`. Release 1.2 took `X_64kb`, `X_256kb` and
+`X_edit` beside `X` for videos of their own. They are now the last copies of `X` when the metadata give them a format that only such
+copies have (`PlayableFileSelector.soundApartFormats`), or a length within 2 % of that of `X`. Any other upload with such a name stays a video
+of its own, because it can be a shorter cut. `MethodRoutingTests` compares the choice with a list written down from release 1.2.
+
 ## Not connected yet
 
 As of 26 December 2026:

@@ -39,7 +39,7 @@ TOOLS="$(xcodebuild -version | tr '\n' ' ')"
 PARTS_KEY="$({ echo "$TOOLS"; cat "$HERE/build.sh" "$HERE/components.txt" "$HERE/requirements.txt" \
     "$ROOT/ThirdParty/sources.lock"; contents ffmpeg-without-gpl; } | digest)"
 KEY="$({ echo "$PARTS_KEY"; contents src include check.py licences.py
-    cat "$ROOT/LostArchiveTV/PrivacyInfo.xcprivacy" "$ROOT/ThirdParty/NOTICE.md"; } | digest)"
+    cat "$ROOT/LostArchiveTV/PrivacyInfo.xcprivacy" "$ROOT/LostArchiveTV/NOTICE.md"; } | digest)"
 if [ "$MAC" -eq 0 ] && [ "$(cat "$RESULT/build-key" 2>/dev/null)" = "$KEY" ]; then
     say "up to date ($KEY)"; exit 0
 fi
@@ -178,7 +178,7 @@ library() {   # sdk -> folder with libPackager.a
     done
     quiet "$out/libtool.log" xcrun libtool -static -no_warning_for_no_symbols -o "$out/libPackager.a" \
         "${objects[@]}" "$from"/packager/lib/lib{avfilter,avformat,avcodec,swresample,swscale,avutil,dav1d}.a
-    /usr/bin/python3 -I "$HERE/licences.py" "$from/ffmpeg" "$from/ffmpeg-source" "$ROOT/ThirdParty/NOTICE.md" >&2 \
+    /usr/bin/python3 -I "$HERE/licences.py" "$from/ffmpeg" "$from/ffmpeg-source" "$ROOT/LostArchiveTV/NOTICE.md" >&2 \
         || fail "a licence is not dealt with"
     # Linking everything against the public SDK shows that nothing is missing and nothing private is used.
     quiet "$out/link.log" "$from/bin/target-clang" -dynamiclib -Wl,-all_load "$out/libPackager.a" -o "$out/whole.dylib" -lz \

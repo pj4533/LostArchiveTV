@@ -70,6 +70,11 @@ xcodebuild archive -project "$WORK/src/LostArchiveTV.xcodeproj" -scheme "$SCHEME
   CURRENT_PROJECT_VERSION="$BUILD" "${AUTH[@]}" >"$OUT/archive.log" 2>&1 \
   || { grep -E 'error:|FAILED' "$OUT/archive.log" >&2; echo "Log: $OUT/archive.log" >&2; exit 1; }
 
+# FFmpeg and dav1d may only be given on together with their licences. The app shows them in its settings.
+NOTICE="$(echo "$WORK"/LATV.xcarchive/Products/Applications/*.app/NOTICE.md)"
+cmp -s "$WORK/src/LostArchiveTV/NOTICE.md" "$NOTICE" \
+  || { echo "The app has no NOTICE.md, or another one. No release without the licences of FFmpeg and dav1d." >&2; exit 1; }
+
 cat >"$WORK/ExportOptions.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

@@ -1,13 +1,11 @@
 # Software of others in LostArchiveTV
 
-LostArchiveTV itself is under the MIT licence, see [LICENSE](../LICENSE). Release builds also contain the two
+LostArchiveTV itself is under the MIT licence, see [LICENSE](https://github.com/pj4533/LostArchiveTV/blob/main/LICENSE). Release builds also contain the two
 libraries below, built by `scripts/packager/build.sh` into `Packager.xcframework`. Copies of the app that were
 built without that library do not contain them.
 
-| Library | Version | Licence |
-| --- | --- | --- |
-| [FFmpeg](https://ffmpeg.org) | 9.1 | GNU Lesser General Public License, version 2.1 or later |
-| [dav1d](https://code.videolan.org/videolan/dav1d) | 1.5.5 | BSD 2-clause |
+- [FFmpeg](https://ffmpeg.org) 9.1: GNU Lesser General Public License, version 2.1 or later
+- [dav1d](https://code.videolan.org/videolan/dav1d) 1.5.5: BSD 2-clause licence
 
 ## FFmpeg
 
@@ -15,16 +13,16 @@ This software uses libraries from the FFmpeg project under the LGPL version 2.1 
 the authors of LostArchiveTV; its copyright belongs to its authors, see the files `CREDITS` and `MAINTAINERS` of
 its source and the top of each source file.
 
-- **Source.** The exact source is named by address and checksum in [sources.lock](sources.lock). The configure
-  line is in [build.sh](../scripts/packager/build.sh), the parts that are used are in
-  [components.txt](../scripts/packager/components.txt).
+- **Source.** The exact source is named by address and checksum in [sources.lock](https://github.com/pj4533/LostArchiveTV/blob/main/ThirdParty/sources.lock). The configure
+  line is in [build.sh](https://github.com/pj4533/LostArchiveTV/blob/main/scripts/packager/build.sh), the parts that are used are in
+  [components.txt](https://github.com/pj4533/LostArchiveTV/blob/main/scripts/packager/components.txt).
 - **No GPL parts.** It is built without `--enable-gpl`, `--enable-nonfree` and `--enable-version3`. Three files of
   FFmpeg 9.1 for 64-bit ARM say that they are under the GPL, although FFmpeg builds them in this configuration:
   `libavcodec/aarch64/ac3dsp_init_aarch64.c`, `libavcodec/aarch64/ac3dsp_neon.S` and `libavutil/aarch64/crc.S`.
 - **Changes.** Those three files are replaced by the ones in
-  [ffmpeg-without-gpl](../scripts/packager/ffmpeg-without-gpl) before the build (December 2026). Nothing else is changed.
+  [ffmpeg-without-gpl](https://github.com/pj4533/LostArchiveTV/tree/main/scripts/packager/ffmpeg-without-gpl) before the build (December 2026). Nothing else is changed.
 - **Using another version.** Anyone may change FFmpeg and build the app with it: change `sources.lock` or the source,
-  run `scripts/packager/build.sh`, and build the app in Xcode. The whole source of the app is in this repository.
+  run `scripts/packager/build.sh`, and build the app in Xcode. The whole source of the app is in [its repository](https://github.com/pj4533/LostArchiveTV).
   Reverse engineering of the app for debugging such changes is allowed.
 
 This software is based in part on the work of the Independent JPEG Group.
