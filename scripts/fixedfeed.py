@@ -13,10 +13,11 @@ number, so two runs differ only in what the app does. The speeds are those of th
 second for each connection. One entry in twelve is on a first server that hardly sends anything.
 
 With --kinds the list is another one: the named kinds in turn, for films that the app plays from its byte store. They are
-ordinary, soundApart, largeIndex, heavy and relabelled, called like the causes in `MethodRouter`, and an entry has its kind in its
-name. The first list never changes for this, so that new builds can still be compared with old ones. The entries of a list of kinds
+ordinary, soundApart, largeIndex, heavy and relabelled, called like the causes in `MethodRouter`, and transport and oldAVI for the
+packager library. An entry has its kind in its name. The first list never changes for this, so that new builds can still be compared with old ones. The entries of a list of kinds
 are spread over 21 servers, each with a port of its own, because the byte store counts connections and trouble by host and port.
-soundApart, largeIndex and heavy are recognised by their metadata, relabelled only by the app's look into the file.
+soundApart, largeIndex and heavy are recognised by their metadata, relabelled only by the app's look into the file. So are transport
+and oldAVI: by their names and metadata they are videos that the app offers today, and cannot play.
 
 When a list changes, change VERSION or KINDS_VERSION as well: only runs with the same version can be compared.
 """
@@ -35,7 +36,11 @@ FILMS = {
     "largeIndex": (7200, 250, 6, "h.264"),       # two hours, with an index of more than 5 MB in front
     "heavy": (90, 9500, 2, "h.264"),             # more than 8 Mbit/s
     "relabelled": (300, 800, 4, "h.264"),        # HEVC marked hev1, which AVPlayer does not show
+    "transport": (300, 800, 4, "h.264"),         # a transport stream that somebody named .mp4: copied by the packager
+    "oldAVI": (300, 800, 4, "MPEG4"),            # MPEG-4 advanced simple and MP3 in AVI, under the format word MPEG4: converted
 }
+# Kinds that are not MP4 inside, and the type in their names
+TYPES = {"oldAVI": "avi"}
 KINDS = ("ordinary", *FILMS)
 PART = 24  # seconds that are encoded. The rest repeats them, which takes no time.
 
@@ -45,7 +50,7 @@ def name(clip):
 
 
 def film_name(kind):
-    return f"film-{kind}-%d-%d-%d.mp4" % FILMS[kind][:3]
+    return f"film-{kind}-%d-%d-%d.{TYPES.get(kind, 'mp4')}" % FILMS[kind][:3]
 
 
 def ff(*args):
@@ -55,19 +60,30 @@ def ff(*args):
 def make(path, n, seconds, rate, gap, kind=None):
     if os.path.exists(path):
         return
-    part, whole = f"{path}.part.mp4", f"{path}.tmp.mp4"
+    kept = TYPES.get(kind, "mp4")
+    part, whole = f"{path}.part.{kept}", f"{path}.tmp.{kept}"
     picture = ["-c:v", "libx264", "-preset", "veryfast", "-b:v", f"{rate - 64}k", "-maxrate", f"{(rate - 64) * 1.3:.0f}k", "-bufsize", f"{rate * 2}k",
                "-g", gap * 30, "-keyint_min", gap * 30, "-sc_threshold", 0]
     if kind == "relabelled":
         picture = ["-c:v", "libx265", "-preset", "veryfast", "-b:v", f"{rate - 64}k", "-tag:v", "hev1", "-x265-params",
                    f"log-level=error:keyint={gap * 30}:min-keyint={gap * 30}:scenecut=0:pools=1:frame-threads=1"]
+    sound = ["-c:a", "aac", "-b:a", "64k", "-ac", 1, "-flags:a", "+bitexact"]
+    if kind == "oldAVI":
+        # As DivX and Xvid wrote them: pictures that lean on later ones, and a profile that no iPhone decodes
+        picture = ["-c:v", "mpeg4", "-vtag", "XVID", "-profile:v", 15, "-level", 5, "-b:v", f"{rate - 64}k", "-g", gap * 30, "-bf", 2]
+        sound = ["-c:a", "libmp3lame", "-b:a", "64k", "-ac", 1, "-flags:a", "+bitexact"]
     # Noise, because a plain test picture needs far less data than a film
     noise = 60 if kind == "heavy" else 14
     ff("-f", "lavfi", "-i", f"testsrc2=size=640x480:rate=30:duration={PART},hue=h={n * 45},noise=alls={noise}:allf=t:all_seed={n + 1},format=yuv420p",
        "-f", "lavfi", "-i", f"sine=frequency={220 + n * 60}:sample_rate=44100:duration={PART}",
-       *picture, "-threads", 1, "-flags:v", "+bitexact", "-c:a", "aac", "-b:a", "64k", "-ac", 1, "-flags:a", "+bitexact", part)
+       *picture, "-threads", 1, "-flags:v", "+bitexact", *sound, part)
     tag = ["-tag:v", "hev1"] if kind == "relabelled" else []
-    ff("-stream_loop", -1, "-i", part, "-t", seconds, "-c", "copy", *tag, "-movflags", "+faststart", whole)
+    if kind == "transport":
+        ff("-stream_loop", -1, "-i", part, "-t", seconds, "-c", "copy", "-f", "mpegts", whole)
+    elif kind == "oldAVI":
+        ff("-stream_loop", -1, "-i", part, "-t", seconds, "-c", "copy", whole)
+    else:
+        ff("-stream_loop", -1, "-i", part, "-t", seconds, "-c", "copy", *tag, "-movflags", "+faststart", whole)
     if kind == "soundApart":
         subprocess.run([sys.executable, f"{ROOT}/scripts/testclips/relayout.py", whole, part, "--chunks", "split"], check=True)
         os.replace(part, whole)
