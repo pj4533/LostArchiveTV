@@ -215,8 +215,9 @@ actor ArchiveService {
     }
     
     /// One file per distinct video, in a stable order. See `PlayableFileSelector`.
-    func findPlayableFiles(in metadata: ArchiveMetadata) -> [ArchiveFile] {
-        let files = PlayableFileSelector.selectFiles(from: metadata.files)
+    /// - Parameter settings: the ways to play that are switched on. Without them, only files that iOS plays by itself.
+    func findPlayableFiles(in metadata: ArchiveMetadata, settings: MethodRouter.Settings = .init()) -> [ArchiveFile] {
+        let files = PlayableFileSelector.selectFiles(from: metadata.files, settings: settings)
         Logger.files.info("[\(metadata.metadata?.identifier ?? "unknown")] \(files.count) videos in \(metadata.files.count) files")
         return files
     }
