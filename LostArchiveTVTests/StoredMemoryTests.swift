@@ -211,17 +211,25 @@ struct StoredMemoryTests {
         #expect(scene.held == scene.films.films.heldBytes)
     }
 
-    /// The pieces of a heavy film are large, so only the nearest two are prepared beyond the videos that have a player.
-    @Test func heavyFilms_areTwoInTheStock() async throws {
-        let scene = try await scene(budget: 800 * megabyte, bitrate: 5_000_000)
-        defer { scene.end() }
-        scene.queue.start()
-        await eventually("two", within: 30) { scene.stock.filter(\.isPrimed).count == 2 }
-        await always("no more", for: 2) { scene.stock.count <= 2 }
-        let nearest = Array(scene.queue.ahead.filter { !scene.queue.liveIDs.contains($0.id) }.prefix(2))
-        #expect(nearest.allSatisfy { $0.isPrimed })
-        scene.queue.advance()
-        await eventually("the next one follows", within: 20) { scene.stock.filter(\.isPrimed).count == 2 && scene.queue.ahead[4].holdsData }
+    /// The pieces of a heavy film are large. How many are prepared beyond the videos that have a player is a matter of the memory, and
+    /// where there is enough it is as many as of any other film.
+    @Test func heavyFilms_areAsManyAsTheMemoryAllows() async throws {
+        let roomy = try await scene(budget: 800 * megabyte, bitrate: 5_000_000)
+        roomy.queue.start()
+        await eventually("a whole stock", within: 40) { roomy.stock.filter(\.isPrimed).count >= 8 }
+        #expect(roomy.held <= 800 * megabyte)
+        roomy.end()
+
+        // 25 MB each by their bit rate, before anybody knows better: the first to come are few
+        let small = try await scene(budget: 60 * megabyte, bitrate: 20_000_000)
+        defer { small.end() }
+        small.queue.start()
+        var most = 0
+        await always("few at a time", for: 6) {
+            most = max(most, small.queue.allSlots.filter { $0.isPreparing || $0.session != nil && !small.queue.liveIDs.contains($0.id) && !$0.isPrimed }.count)
+            return most <= 2
+        }
+        await eventually("the nearest one", within: 20) { small.stock.contains(where: \.isPrimed) }
     }
 
     /// Without the switch they are files like any other.

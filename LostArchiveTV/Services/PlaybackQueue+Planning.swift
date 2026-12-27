@@ -272,7 +272,6 @@ extension PlaybackQueue {
         plannedBytes = most
         let limit = max(most / 4, most - heldBytes(of: liveSlots))
         var bytes: Int64 = 0
-        var heavy = Set<String>()
         /// A little more to stay than to come in. Otherwise one that turns out larger than expected is loaded for nothing.
         func fits(_ size: Int64, isLoaded: Bool) -> Bool {
             guard bytes + size <= (isLoaded ? limit / 4 * 5 : limit) else { return false }
@@ -282,13 +281,9 @@ extension PlaybackQueue {
         var kept = Set<UUID>()
         let stock = wanted.filter { slot in
             if slot.isPrimed, let data = holding(slot), !counted.insert(data).inserted { return true }
-            let film = heavyFilm(slot)
-            if let film, !heavy.contains(film), heavy.count >= Self.heavyFilms { return false }
             let held = heldBytes(of: slot)
             let known = slot.isPrimed && held > 0 ? held : slot.knownBytes
-            guard fits(known ?? typicalBytes, isLoaded: slot.isPrimed || slot.state == .buffering) else { return false }
-            if let film { heavy.insert(film) }
-            return true
+            return fits(known ?? expectedBytes(slot), isLoaded: slot.isPrimed || slot.state == .buffering)
         }
         kept.formUnion(stock.map(\.id))
         let tried = Set(wanted.map(\.id)).union(liveIDs)
@@ -305,14 +300,14 @@ extension PlaybackQueue {
 
     // MARK: - What is held
 
-    /// Heavy films in the stock at the same time, and from how many bits a second a film is one. Two groups of pictures of such a
-    /// film can take 24 MB. Only films from the byte store: the others stop by their size.
-    private static let heavyFilms = 2
-    private static let heavyBitrate = 4_000_000.0
+    /// What a film from the byte store takes until it is prepared: two pieces, and the blocks around them. In seconds of film.
+    private static let preparedSeconds = 10.0
 
-    private func heavyFilm(_ slot: QueueSlot) -> String? {
-        guard slot.isStored, let file = slot.source?.file, file.averageBitrate ?? 0 >= Self.heavyBitrate else { return nil }
-        return "\(slot.identifier)/\(file.name)"
+    /// A guess for a video that has not loaded yet. The pieces of a film with a high bit rate are large, up to 24 MB for two, so by the
+    /// average too many of them would come in, and be loaded for nothing. A file that its player loads stops by its size.
+    private func expectedBytes(_ slot: QueueSlot) -> Int64 {
+        guard slot.isStored, let bitrate = slot.source?.file.averageBitrate, bitrate.isFinite else { return typicalBytes }
+        return max(typicalBytes, Int64(min(bitrate, 100_000_000) / 8 * Self.preparedSeconds))
     }
 
     /// What holds the data of a slot. Several slots can have it in common: a film from the byte store is in its session,
