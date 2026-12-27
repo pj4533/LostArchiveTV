@@ -130,7 +130,8 @@ extension PlaybackQueue {
         }
         if !slot.isTimed, !slot.isPrimed { usedBytes += slot.heldBytes }
         noteTime(of: slot)
-        if slot.rival != nil { endRace(slot) }
+        // Unless it brings the sound that this one leaves out
+        if let rival = slot.rival, rival.source.id != filmWithSound(for: slot)?.id { endRace(slot) }
     }
 
     /// Notes how long the first source took, or has taken until now.

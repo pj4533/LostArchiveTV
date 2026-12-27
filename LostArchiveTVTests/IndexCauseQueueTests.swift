@@ -213,6 +213,27 @@ struct IndexCauseQueueTests {
         #expect(odd.attempts == 0 && odd.failures.isEmpty && odd.rival == nil && odd.session?.owners == 1)
     }
 
+    /// The file is slow to show its picture when it is looked at. It goes on loading, because the mark of MP3 can be a wrong one: real
+    /// films with the older kind lost ten seconds when the player was given up for a film that then did not open.
+    @Test func silentSound_startsBesideAVideoThatStillLoads() async throws {
+        guard #available(iOS 27.0, *) else { return }
+        let films = try await FilmScene("mp3-in-mp4.mp4") { Self.isPlayer($0) ? .silence : .content }
+        let scene = try await scene(films, [.silentSound])
+        defer { scene.end() }
+        scene.queue.start()
+        await eventually("loads") { scene.queue.current?.player != nil }
+        let odd = try #require(scene.queue.current)
+        var gaps = 0, hadRival = false
+        await eventually("the film plays", within: 30) {
+            if odd.player == nil { gaps += 1 }
+            if odd.rival != nil { hadRival = true }
+            return odd.source?.method == .indexed && odd.isReady
+        }
+        #expect(gaps == 0 && hadRival, "the player was given up \(gaps) times")
+        try await expectHeard(odd)
+        #expect(odd.attempts == 0 && odd.failures.isEmpty)
+    }
+
     /// The user leaves while the film with the sound still loads. Coming back must not bring the silent player again.
     @Test func silentSound_comesOnTheNextVisit() async throws {
         guard #available(iOS 27.0, *) else { return }

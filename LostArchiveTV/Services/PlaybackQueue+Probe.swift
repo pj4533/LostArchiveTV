@@ -118,7 +118,15 @@ extension PlaybackQueue {
         configuration.inspector.record.noteAddresses(of: slot.identifier, sources)
         guard slot.source?.method == .direct, first.way != slot.source?.way, slot.state != .waiting,
               first.file.name == slot.video?.mp4File.name else { return }
-        if isUntouched { return change(slot, to: first) }
+        if isUntouched {
+            // The picture that somebody waits for comes from whoever has it first. Sound with the mark of MP3 can be of an older kind, and
+            // the film only finds that out when it opens.
+            if slot === current, slot.player != nil, let film = filmWithSound(for: slot) {
+                endRace(slot)
+                if giveSound(slot, film) { return }
+            }
+            return change(slot, to: first)
+        }
         // It has shown its picture, and nobody would ever hear it: no failure comes from a player that leaves the sound out
         guard let film = filmWithSound(for: slot) else { return }
         // The one on screen is never taken away for it
