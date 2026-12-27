@@ -15,7 +15,7 @@ below. "Not connected yet" at the end says what is missing.
 | `direct` | The address of the file | [preloading_and_cacheing.md](preloading_and_cacheing.md) |
 | `indexed` | MP4 fragments that the app makes from the index of an MP4 or QuickTime file | [indexed_films.md](indexed_films.md) |
 | `packagedCopy` | Pieces that the packager library copies out of another container | [packaged_films.md](packaged_films.md) |
-| `packagedConvert` | The same with the pictures converted. The queue cannot open these yet | [packaged_films.md](packaged_films.md) |
+| `packagedConvert` | The same with the pictures converted to H.264, one film at a time | [packaged_films.md](packaged_films.md) |
 | `transport` | Lists of byte ranges. Measured, and not built | |
 
 All but `direct` are "stored": the bytes come from `RangeStore`, and the pieces reach AVPlayer through `MediaServer` inside the
@@ -69,9 +69,10 @@ What a stored slot does differently is in `PlaybackQueue+Films`.
   the same place in the next way (`leavesBrokenFilm`).
 - **Stuck with everything there** is a failure of the method: nothing comes for a piece with nonsense in it.
 - No server rival and no small copy: the store changes servers for each range, and holds the data itself.
-- **Primed without a player.** An indexed film further away gets its first pieces and its first picture from `FilmSession.prepare`. It
+- **Primed without a player.** A film further away gets its first pieces and its first picture from `FilmSession.prepare`. It
   takes no decoder and no player's place. A swipe then finds the exact picture that the player starts with. When only a player can
-  decode the picture, the film is primed through one, like a file.
+  decode the picture, the film is primed through one, like a file. So is a packaged film that begins between two keyframes: its
+  first piece then holds the pictures from the keyframe on, for decoding only (`PackagedPicture`).
 - **Whatever piece the player is in, the queue asks for what a start there needs** (`buildWhereItIs`). A player with one piece wants
   no more, and a piece that nobody asked for is not late.
 - **A method beside the first** (`startMethodRivalIfStarved`): when a direct load is open and has received 5 seconds' worth of bytes with
@@ -91,6 +92,10 @@ What a stored slot does differently is in `PlaybackQueue+Films`.
   quarter of the budget and 48 MB. A film of 4 Mbit/s and more that has not loaded yet counts as 16 seconds at its bit rate, at most
   24 MB, so the memory decides how many heavy ones wait in the stock, and not a count. After a memory warning films without a
   player give up their pieces and load again, mostly from disk.
+- **Converting** takes 30 to 160 MB beside the videos while it runs, by the size of the pictures. `FilmSessions` reserves that at
+  `MemoryLedger` when such a film is asked for, before anything is taken, so the queues let go of videos first. What the converter
+  holds counts with the rest of the app, and the reservation falls by it. One film converts at a time (`ConverterTurn`), so the
+  largest film counts once, however many wait.
 - **Double speed** loads 16 s ahead instead of 8, and 6 s in the player instead of 3.
 
 `FilmFailure` translates what a film or the store throws:
@@ -165,6 +170,32 @@ The switches do not change which videos an item has, but this version does, also
 copies have (`PlayableFileSelector.soundApartFormats`), or a length within 2 % of that of `X`. Any other upload with such a name stays a video
 of its own, because it can be a shorter cut. `MethodRoutingTests` compares the choice with a list written down from release 1.2.
 
+### Kinds that iOS does not play itself
+
+Films in other containers count as videos as soon as a packaged method is switched on (`PlayableFileSelector.isPlayable(_:_:)`). Whoever chooses files passes
+the settings along, so Home, presets, Search, Similar and favorites follow one rule. Without the settings, as in the download for the
+trim screen, only files that iOS plays count.
+
+| Switched on | New kinds |
+| --- | --- |
+| Neither packaged method, also with `.indexed` | None |
+| `.packagedCopy` | Matroska, transport streams, QuickTime files that are not named `.mp4`, 3GP |
+| `.packagedConvert` | The same, and WebM, AVI, Windows Media, Flash, Ogg, MPEG-1 and -2, RealMedia |
+
+- The guess is made from format and name. A `.mkv` whose pictures would have to be converted is offered with `.packagedCopy` alone too, and set aside
+  when it was tried. An AVI or WebM file waits for `.packagedConvert`, also when its pictures could be copied.
+- An upload of such a kind beside a copy that iOS plays is no video of its own. It is the last copy, for when the others fail.
+- RealMedia counts only when the item has no other video: it is nearly always a tiny copy.
+- Sound files are none of these ("Ogg Vorbis"). An item without a video is known from its list of files, and nothing is loaded for it.
+- Disc images have a switch of their own, `offersDiscImages`, which is off. The packager has no reader for them.
+
+### Items that are never played
+
+`BlockedItems` names 29 items by their identifier: 21 that are not suitable for the app, and 8 disc images that nobody has looked at. None has a
+file that iOS plays, so blocking them took nothing away. `VideoResolver` refuses them before it asks the Archive anything, and the queue passes
+them over like a video that this build cannot play. Home does not pick them, Search and Similar do not list them, and a favorite keeps its
+place and shows that it is not available. To let one in again, delete its line.
+
 ## A feed of stored films only
 
 When every video of a feed is a stored film, nothing is ready as cheaply as a direct video, and the stock has to be kept by the
@@ -186,13 +217,13 @@ that was not prepared before them, and none after.
 
 As of 26 December 2026:
 
-- `FilmSessions` opens no film for `packagedConvert`. It also has to reserve `PackagedFilm.converterBytes` in the `MemoryLedger`.
-- `PackagedFilm` gives no first picture, so packaged films are primed through a player.
 - `transport` is not built.
+- By name and metadata the app offers `.mp4` files and those that the Archive calls h.264 or MPEG4. The packaged methods play what
+  is inside those, whatever it is. Files under other names (Matroska, Flash, Windows Media and so on) are not offered yet.
 - Nothing of this has run on a phone.
 
 ## Tests
 
 `StoredQueueTests`, `FilmSessionTests`, `FilmSessionsTests`, `MethodRoutingTests`, `MethodRouterTests`, `PlaybackSwitchesTests`,
-`StoredTrimTests`, `StoredPrimingTests`, `StoredMemoryTests`, `StoredRecoveryTests`, and for the parts below them `IndexedSessionTests`, `StoredFilmTests`, `MediaServerTests`, `RangeStoreTests`
+`OfferedKindsTests`, `BlockedItemsTests`, `DamagedQueueTests`, `StoredTrimTests`, `StoredPrimingTests`, `StoredMemoryTests`, `StoredRecoveryTests`, `PackagedQueueTests`, and for the parts below them `IndexedSessionTests`, `StoredFilmTests`, `MediaServerTests`, `RangeStoreTests`
 and the packaged and damaged suites.

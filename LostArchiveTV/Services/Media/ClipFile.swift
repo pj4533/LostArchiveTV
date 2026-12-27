@@ -56,8 +56,10 @@ struct ClipFile: Sendable {
     ///   - free: the room on the disk of a folder.
     ///   - progress: gets the share that is written.
     /// - Throws: `CocoaError.fileWriteOutOfSpace` before anything is loaded when the clip would not fit, or the error of the film.
-    static func write(_ film: any ClipPieces, around place: Double, longest: Double = longest, free: (URL) -> Int64? = FreeSpace.bytes,
+    static func write(_ shared: any ClipPieces, around place: Double, longest: Double = longest, free: (URL) -> Int64? = FreeSpace.bytes,
                       progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> ClipFile {
+        let own = await shared.ownForClip(), film = own ?? shared
+        defer { if let own { Task { await own.finish() } } }
         let marks = try await unlessCancelled { try await film.clipMarks() }, window = window(marks, around: place, longest: longest)
         guard !window.isEmpty else { throw MP4Error.damaged("a film without pieces") }
         let length = marks[window.upperBound] - marks[window.lowerBound]

@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import OSLog
 
 /// A `StoredFilm` with everything that `FilmSession` needs besides playing it. A part of it can be saved as well.
 protocol PlayableFilm: StoredFilm, ClipPieces {
@@ -27,6 +28,14 @@ protocol PlayableFilm: StoredFilm, ClipPieces {
 
     /// Ends all loading. The film is not used again.
     func finish() async
+
+    /// Memory for converting pictures, beside the made pieces: what it holds now, and what it can come to hold.
+    func converterMemory() async -> (held: Int, room: Int)
+}
+
+extension PlayableFilm {
+    /// Most films are not converted.
+    func converterMemory() async -> (held: Int, room: Int) { (0, 0) }
 }
 
 extension IndexedSession: PlayableFilm {
@@ -38,7 +47,19 @@ extension IndexedSession: PlayableFilm {
 
 #if canImport(Packager)
 extension PackagedFilm: PlayableFilm {
-    func picture(at seconds: Double) -> FirstPicture? { nil }
+    /// - Throws: `FirstPicture.Failure.noDecoder` when the film begins there with pictures that are only there for decoding the
+    ///   one that is shown, see `PackagedPicture`. It is then primed through a player, like a file.
+    func picture(at seconds: Double) async throws -> FirstPicture? {
+        guard let beginning = try await beginning(at: seconds) else { throw FirstPicture.Failure.noDecoder(0) }
+        do {
+            return try await PackagedPicture.decode(header: beginning.header, piece: beginning.piece, seconds: beginning.seconds)
+        } catch let error as MP4Error {
+            // Pieces that this reader does not follow say nothing against the film: its player reads them itself
+            Logger.network.notice("No first picture from a piece: \(String(describing: error), privacy: .public)")
+            throw FirstPicture.Failure.noDecoder(0)
+        }
+    }
     func finish() { close() }
+    func converterMemory() -> (held: Int, room: Int) { (converterBytes, converterRoom) }
 }
 #endif

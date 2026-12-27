@@ -22,15 +22,16 @@ run options:
   --query TEXT                   search text (default "train")
   --ids a,b,c                    play only these archive.org identifiers: home gets a custom preset,
                                  favorites get these items (default: a small known-good set).
-                                 For favorites, id/file.mp4 uses that exact file, so id/none.mp4 is a 404
+                                 For favorites, id/file.mp4 uses that exact file, so id/none.mp4 is a 404,
+                                 and id/file.mp4@600 starts ten minutes into it
   --keep                         do not uninstall first (default is a clean install every run)
   --fixed                        play a fixed list of generated videos from a server on this Mac, with set delays and speeds, in
                                  the same order every time (see scripts/fixedfeed.py). Needs a Debug build, no internet and no
                                  keys. Only for home. Unless told otherwise it rests 25 s and then flicks 240 times, both ways, one
                                  swipe every 0.6 s
   --kinds K,K                    with --fixed: play another list, of these kinds of film in turn: ordinary, soundApart, largeIndex,
-                                 heavy, middle, relabelled, silentSound. Unless told otherwise it flicks 156 times in runs of 6, 12 and 8, two swipes
-                                 a second, with a rest after each run
+                                 heavy, middle, relabelled, silentSound, and for the packager library transport and oldAVI. Unless told
+                                 otherwise it flicks 156 times in runs of 6, 12 and 8, two swipes a second, with a rest after each run
   --methods M,M                  let the app play in these ways: direct, indexed, packagedCopy ... (Debug builds only; default:
                                  what the build has switched on)
   --indexed C,C                  play these kinds through their index first: soundApart, largeIndex, heavy, relabelled, silentSound ...
@@ -176,18 +177,19 @@ def seed_defaults(feed, ids):
     items = []
     for item in ids.split(","):
         ident, _, name = item.partition("/")
+        name, _, start = name.partition("@")
         if feed == "favorites" and not name:
             with urllib.request.urlopen(f"https://archive.org/metadata/{ident}", timeout=60) as r:
                 files = [f["name"] for f in json.load(r).get("files", []) if f["name"].endswith(".mp4")]
             name = files[0] if files else "none.mp4"
-        items.append((ident, name))
+        items.append((ident, name, float(start or 0)))
     if feed in ("home", "similar"):
-        saved = [{"id": i, "identifier": i, "title": i, "collection": "avgeeks", "fileCount": 1} for i, _ in items]
+        saved = [{"id": i, "identifier": i, "title": i, "collection": "avgeeks", "fileCount": 1} for i, _, _ in items]
         data = [{"id": "swipetest", "name": "swipetest", "enabledCollections": [], "savedIdentifiers": saved, "isSelected": True}]
         return [("FeedPresets", "-data", json.dumps(data).encode().hex()), ("UseDefaultCollections", "-bool", "NO")]
-    data = [{"identifier": i, "collection": "avgeeks", "title": i, "description": i, "startPosition": 0,
+    data = [{"identifier": i, "collection": "avgeeks", "title": i, "description": i, "startPosition": at,
              "videoURLString": f"https://archive.org/download/{i}/{urllib.parse.quote(n)}", "timestamp": 1000 - k}
-            for k, (i, n) in enumerate(items)]
+            for k, (i, n, at) in enumerate(items)]
     return [("com.lostarchivetv.favorites", "-data", json.dumps(data).encode().hex())]
 
 

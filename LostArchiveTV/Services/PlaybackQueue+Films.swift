@@ -112,7 +112,9 @@ extension PlaybackQueue {
     /// Whether this slot gets its first seconds from `prepareFilm`. Next to the screen a film needs its player anyway, and one
     /// whose picture only a player can decode gets its first seconds like a file.
     func primesWithoutPlayer(_ slot: QueueSlot) -> Bool {
-        guard slot.source?.method == .indexed, !slot.isPrimed, !slot.primesWithPlayer else { return false }
+        // A packaged film whose first picture leans on earlier ones says so when asked, and then gets a player as well
+        guard let method = slot.source?.method, [.indexed, .packagedCopy, .packagedConvert].contains(method),
+              !slot.isPrimed, !slot.primesWithPlayer else { return false }
         return slot !== current && !liveIDs.contains(slot.id)
     }
 

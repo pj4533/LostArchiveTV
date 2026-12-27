@@ -11,6 +11,8 @@ import UniformTypeIdentifiers
 /// An item usually holds several encodings of one video: the upload (often hundreds of megabytes) plus smaller
 /// copies the Archive made from it. This is the only place that groups them, so the file chosen for playback
 /// and the file count shown in the app always agree.
+///
+/// Which kinds of files count is a matter of the ways to play that are switched on (`settings`). Without them it is what iOS plays.
 enum PlayableFileSelector {
     /// Above this average bitrate an upload is too heavy to stream while any other copy exists.
     static let hugeBitrate = 8_000_000.0
@@ -28,30 +30,30 @@ enum PlayableFileSelector {
     static let copyLengthDifference = 0.02
 
     /// One file per distinct video, in a stable, natural name order (`Part 2` before `Part 10`).
-    static func selectFiles(from files: [ArchiveFile]) -> [ArchiveFile] {
-        videos(in: files).compactMap(\.first)
+    static func selectFiles(from files: [ArchiveFile], settings: MethodRouter.Settings = .init()) -> [ArchiveFile] {
+        videos(in: files, settings: settings).compactMap(\.first)
     }
 
     /// Every playable copy of the video that `name` is a copy of, best first. When the best copy will not load,
     /// the next one holds the same video.
-    static func copies(of name: String, in files: [ArchiveFile]) -> [ArchiveFile] {
-        videos(in: files).first { $0.contains { $0.name == name } } ?? []
+    static func copies(of name: String, in files: [ArchiveFile], settings: MethodRouter.Settings = .init()) -> [ArchiveFile] {
+        videos(in: files, settings: settings).first { $0.contains { $0.name == name } } ?? []
     }
 
     /// The copies of a video whose file is no longer there. The Archive replaces and renames the copies it makes.
     /// - Parameter file: what was known about it. Without format and length, a file like `X_edit` is a video of its own.
-    static func copies(ofMissing file: ArchiveFile, in files: [ArchiveFile]) -> [ArchiveFile] {
+    static func copies(ofMissing file: ArchiveFile, in files: [ArchiveFile], settings: MethodRouter.Settings = .init()) -> [ArchiveFile] {
         let bases = byBaseName(files)
         let key = videoKey(for: file, among: bases)
-        return videos(in: files).first { $0.contains { videoKey(for: $0, among: bases) == key } } ?? []
+        return videos(in: files, settings: settings).first { $0.contains { videoKey(for: $0, among: bases) == key } } ?? []
     }
 
     /// The distinct videos of an item in name order, each with its copies, best first.
-    static func videos(in files: [ArchiveFile]) -> [[ArchiveFile]] {
+    static func videos(in files: [ArchiveFile], settings: MethodRouter.Settings = .init()) -> [[ArchiveFile]] {
         let byName = Dictionary(files.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
         let bases = byBaseName(files)
         var groups: [String: [ArchiveFile]] = [:]
-        for file in files where isPlayable(file) {
+        for file in offered(files, settings) {
             let root = rootOriginal(of: file, in: byName)
             // An upload that is not in the list has only a name. Its copy has the same length.
             let known = byName[root] ?? ArchiveFile(name: root, format: file.format, size: nil, length: file.length)
@@ -59,7 +61,7 @@ enum PlayableFileSelector {
         }
         return groups
             .sorted { orderedBefore($0.key, $1.key) }
-            .map { _, copies in copies.sorted { preference($0, in: byName) < preference($1, in: byName) } }
+            .map { _, copies in copies.sorted { preference($0, in: byName, settings) < preference($1, in: byName, settings) } }
     }
 
     /// Whether the player can use the file. Empty files are leftovers of failed encodes, and private ones are not served.
@@ -88,10 +90,14 @@ enum PlayableFileSelector {
     private static let otherFormats = ["metadata", "item tile", "bittorrent", "thumb", "jpeg", "png", "animated gif", "mp3", "flac", "wave",
                                        "vorbis", "pdf", "text", "djvu", "epub", "spectrogram", "columbia peaks", "subrip", "web video text"]
 
-    private static func isSomethingElse(_ file: ArchiveFile) -> Bool {
+    static func isSomethingElse(_ file: ArchiveFile) -> Bool {
         if isPlayable(file) { return false }
         let format = (file.format ?? "").lowercased()
         if otherFormats.contains(where: format.contains) { return true }
+        // Films, under the name ending of sound files
+        if format == "ogg theora" { return false }
+        // Sound, under the format of films. The system does not know the name ending
+        if file.name.lowercased().hasSuffix(".mka") { return true }
         guard let type = UTType(filenameExtension: (file.name as NSString).pathExtension), !type.isDynamic else { return false }
         return [UTType.image, .audio, .text, .pdf, .xml, .json, .spreadsheet, .presentation, .font].contains { type.conforms(to: $0) }
             && !type.conforms(to: .movie)
@@ -155,8 +161,8 @@ enum PlayableFileSelector {
     // MARK: - Choosing a copy
 
     /// Lower sorts first: penalty class, then size, then name, so the result never depends on input order.
-    private static func preference(_ file: ArchiveFile, in byName: [String: ArchiveFile]) -> (Int, Int64, String) {
-        (rank(file, in: byName), file.byteCount ?? .max, file.name)
+    private static func preference(_ file: ArchiveFile, in byName: [String: ArchiveFile], _ settings: MethodRouter.Settings) -> (Int, Int64, String) {
+        (isPlayable(file) ? rank(file, in: byName) : rankOfOtherKind(file, settings), file.byteCount ?? .max, file.name)
     }
 
     private static func rank(_ file: ArchiveFile, in byName: [String: ArchiveFile]) -> Int {
@@ -173,7 +179,7 @@ enum PlayableFileSelector {
         }
     }
 
-    private static func isHuge(_ file: ArchiveFile) -> Bool {
+    static func isHuge(_ file: ArchiveFile) -> Bool {
         if let bitrate = file.averageBitrate { return bitrate > hugeBitrate }
         return (file.byteCount ?? 0) > hugeByteCount
     }

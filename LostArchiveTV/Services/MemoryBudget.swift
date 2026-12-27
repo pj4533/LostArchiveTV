@@ -157,6 +157,8 @@ final class MemoryLedger {
     func count(_ films: FilmSessions) {
         guard !holders.contains(where: { $0.owner === films }) else { return }
         register(films, held: { [weak films] in films?.storeBytes ?? 0 }, budget: { [weak films] in films?.setBudget($0) })
+        // A film whose pictures are converted announces here what that will take
+        films.ledger = self
         films.setBudget(budget.bytes)
     }
 

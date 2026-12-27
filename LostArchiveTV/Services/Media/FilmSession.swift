@@ -20,6 +20,8 @@ final class FilmSession {
     private(set) var owners = 0
     /// Bytes of made pieces in memory. At most a second old, see `FilmSessions`.
     private(set) var heldBytes: Int64 = 0
+    /// Memory for converting pictures: what the film holds now, and what it can come to hold. As old as `heldBytes`.
+    private(set) var converter: (held: Int64, room: Int64) = (0, 0)
     private(set) var isEnded = false
     /// When servers last had sent something worth waiting for, and how much there was by then.
     private(set) var arrivedAt = ProcessInfo.processInfo.systemUptime
@@ -65,6 +67,7 @@ final class FilmSession {
         guard owners == 0 else { return }
         isEnded = true
         heldBytes = 0
+        converter = (0, 0)
         assets.removeAllObjects()
         playback.end()
         onEnd(self)
@@ -151,9 +154,13 @@ final class FilmSession {
     func outdateAssets() { assets.removeAllObjects() }
 
     func measure() async {
-        let bytes = await film.madeBytes()
+        let bytes = await film.madeBytes(), converter = await film.converterMemory()
         heldBytes = isEnded ? 0 : Int64(bytes)
+        self.converter = isEnded ? (0, 0) : (Int64(converter.held), Int64(converter.room))
     }
+
+    /// Before the film was asked: what converting it will probably take.
+    func expectConverter(_ room: Int64) { converter.room = max(converter.room, room) }
 
     func note(received bytes: Int64) {
         guard bytes >= arrived + Self.noticeableBytes || bytes < arrived else { return }

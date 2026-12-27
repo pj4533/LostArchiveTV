@@ -170,6 +170,25 @@ actor PackagedFilm: StoredFilm {
     /// Bytes that converting takes now, so that the queue can make room. 0 for a film that is copied, or rests.
     var converterBytes: Int { session?.converterBytes ?? 0 }
 
+    /// Bytes that converting this film can come to take, so that room is made before they are taken. From the size of its
+    /// pictures once it is open, and what a usual film takes before. 0 for a film that is copied.
+    var converterRoom: Int {
+        guard converts else { return 0 }
+        guard let description else { return Self.usualConverterBytes }
+        return description.convertsPicture ? Self.converterRoom(width: description.width, height: description.height) : 0
+    }
+
+    /// What the films of docs/packaged_films.md took, about: decoder and encoder each hold some dozen pictures, and what comes
+    /// out is never larger than 1920 by 1080.
+    static func converterRoom(width: Int, height: Int) -> Int {
+        let picture = max(1, width) * max(1, height) * 3 / 2, made = min(picture, 1920 * 1080 * 3 / 2)
+        return min(16_000_000 + 34 * made + 4 * picture, mostConverterBytes)
+    }
+
+    /// 640 by 480, which most old films are.
+    static let usualConverterBytes = 32_000_000
+    static let mostConverterBytes = 160_000_000
+
     /// Lets go of what converting needs, for a film that nobody watches for now. Pieces that are made stay.
     func rest() async { await session?.rest() }
 
@@ -182,6 +201,18 @@ actor PackagedFilm: StoredFilm {
     func reachable(_ seconds: Double) -> Double {
         guard let end else { return seconds }
         return max(0, min(seconds, end - 0.2))
+    }
+
+    /// What the picture is decoded from with which a start at this moment begins: the header, the piece, and when that piece
+    /// begins for the player. `build(from:)` has made the piece already.
+    ///
+    /// - Returns: nil behind the end of the film.
+    func beginning(at seconds: Double) async throws -> (header: Data, piece: Data, seconds: Double)? {
+        try await open()
+        guard let description, let piece = ledger.piece(at: seconds), piece < description.pieces else { return nil }
+        let data = try await self.piece(Key(piece: piece, alone: true), ticket: 0)
+        guard !data.isEmpty else { return nil }
+        return (header, data, piece == description.firstPiece ? description.start : description.marks[piece])
     }
 
     /// A piece for a file. What the player asks for goes first.
@@ -210,6 +241,12 @@ actor PackagedFilm: StoredFilm {
         pieces = [:]
         recent = []
         made = []
+    }
+
+    /// The same film with nothing made yet, and nobody else who asks for its pieces.
+    func again(priority: StorePriority) -> PackagedFilm {
+        PackagedFilm(file, start: wantedStart, statedSeconds: statedSeconds, store: store, priority: priority, copiesAV1: copiesAV1, keptBytes: 0,
+                     converts: converts, turns: turns, unindexed: unindexed)
     }
 
     // MARK: - Opening

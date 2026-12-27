@@ -87,7 +87,7 @@ class VideoPlayerViewModel: QueueFeedViewModel {
 
     /// The preset has only single videos, and none of them can be played, so waiting will not help (issue #202).
     private func isPresetGone(_ unplayable: [String: Verdict]) -> Bool {
-        pool.collections.isEmpty && !pool.identifiers.isEmpty && pool.identifiers.isSubset(of: unplayable.keys)
+        pool.collections.isEmpty && !pool.identifiers.isEmpty && pool.identifiers.isSubset(of: BlockedItems.all.union(unplayable.keys))
     }
 
     private func showPresetGone() {

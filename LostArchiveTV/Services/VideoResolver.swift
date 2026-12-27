@@ -111,14 +111,16 @@ struct VideoResolver: Sendable {
     /// Picks one video of an item. Items with several videos avoid the ones already in the feed.
     func resolve(_ descriptor: FeedDescriptor) async throws -> ResolvedVideo {
         let identifier = descriptor.identifier
+        try Self.refuseBlocked(identifier.identifier)
         let metadata = try await archiveService.fetchMetadata(for: identifier.identifier, refresh: descriptor.isRetry)
         return try await resolve(descriptor, in: metadata)
     }
 
     func resolve(_ descriptor: FeedDescriptor, in metadata: ArchiveMetadata) async throws -> ResolvedVideo {
         let identifier = descriptor.identifier
-        let files = await archiveService.findPlayableFiles(in: metadata)
-        let settings = routing(), known = await known(of: files, identifier.identifier, metadata, settings)
+        try Self.refuseBlocked(identifier.identifier)
+        let settings = routing(), files = await archiveService.findPlayableFiles(in: metadata, settings: settings)
+        let known = await known(of: files, identifier.identifier, metadata, settings)
         var left = files, reason: PlaybackFailure?
         while let file = await choose(from: left, for: descriptor) {
             let start = StartPositionPolicy.startPosition(duration: file.duration, startsAtBeginning: startsAtBeginning(),
@@ -135,11 +137,19 @@ struct VideoResolver: Sendable {
         throw reason ?? PlayableFileSelector.reasonForNothing(in: metadata.files, enabled: settings.methods)
     }
 
+    /// The queue takes it for a video that this build has no way to play: it is passed over at once, and never asked for again.
+    private static func refuseBlocked(_ identifier: String) throws {
+        if BlockedItems.contains(identifier) { throw PlaybackFailure.needs(.method([])) }
+    }
+
     /// What is known of these videos and their copies, by file name.
     private func known(of files: [ArchiveFile], _ item: String, _ metadata: ArchiveMetadata, _ settings: MethodRouter.Settings) async -> [String: MediaKind] {
         guard settings.methods != [.direct] else { return [:] }
         var found: [String: MediaKind] = [:]
-        for file in files.flatMap({ Self.copies(of: $0, in: metadata) }) where found[file.name] == nil {
+        // The files are grouped once: a recording of a day can have 700 of them
+        let names = Set(files.map(\.name))
+        let copies = PlayableFileSelector.videos(in: metadata.files, settings: settings).filter { $0.contains { names.contains($0.name) } }.joined()
+        for file in files + copies where found[file.name] == nil {
             found[file.name] = await kinds.kind(of: StoreFile(identifier: item, file: file, metadata: metadata))
         }
         return found
@@ -156,6 +166,7 @@ struct VideoResolver: Sendable {
     /// of files is passed on, because only then can the item be found to be gone.
     func resolve(favorite: CachedVideo, isRetry: Bool = false) async throws -> ResolvedVideo {
         let identifier = favorite.identifier
+        try Self.refuseBlocked(identifier)
         let start = startsAtBeginning() ? 0 : favorite.startPosition
         let name = ArchiveAddress.fileName(inDownloadURL: favorite.videoURL, identifier: identifier)
         let metadata: ArchiveMetadata
@@ -172,15 +183,14 @@ struct VideoResolver: Sendable {
         }
 
         if metadata.files.isEmpty, isRetry { throw PlaybackFailure.itemMissing }
-        let count = PlayableFileSelector.selectFiles(from: metadata.files).count
-        guard let file = Self.file(ofFavorite: name, known: favorite.mp4File, in: metadata.files) else {
+        let settings = routing(), count = PlayableFileSelector.selectFiles(from: metadata.files, settings: settings).count
+        guard let file = Self.file(ofFavorite: name, known: favorite.mp4File, in: metadata.files, settings: settings) else {
             var stored = try await stored(favorite, name: name, start: start, totalFiles: max(count, 1))
             // The list is complete, and says that the file is gone
             stored.isListed = !metadata.files.isEmpty
             return stored
         }
         if file.isPrivate { throw PlaybackFailure.everyVideoPrivate }
-        let settings = routing()
         let current = try Self.resolved(
             identifier: ArchiveIdentifier(identifier: identifier, collection: favorite.collection),
             metadata: metadata, file: file, totalFiles: max(count, 1), startPosition: start,
@@ -194,14 +204,15 @@ struct VideoResolver: Sendable {
     /// The stored file, or a copy of the same video when it is gone. If neither exists, an item with one video leaves
     /// no doubt. With several, any choice could be the wrong video.
     /// - Parameter known: the file as it was when it became a favorite.
-    static func file(ofFavorite name: String?, known: ArchiveFile? = nil, in files: [ArchiveFile]) -> ArchiveFile? {
+    static func file(ofFavorite name: String?, known: ArchiveFile? = nil, in files: [ArchiveFile],
+                     settings: MethodRouter.Settings = .init()) -> ArchiveFile? {
         if let name {
             let same = files.first { $0.name == name }
             if let same, !same.isPrivate { return same }
             let missing = ArchiveFile(name: name, format: known?.format, size: nil, length: known?.length)
-            if let copy = PlayableFileSelector.copies(ofMissing: missing, in: files).first ?? same { return copy }
+            if let copy = PlayableFileSelector.copies(ofMissing: missing, in: files, settings: settings).first ?? same { return copy }
         }
-        let videos = PlayableFileSelector.selectFiles(from: files)
+        let videos = PlayableFileSelector.selectFiles(from: files, settings: settings)
         return videos.count == 1 ? videos.first : nil
     }
 
@@ -231,7 +242,7 @@ struct VideoResolver: Sendable {
                          startPosition: Double, servers: ServerRecord, settings: MethodRouter.Settings = .init(),
                          kinds: [String: MediaKind] = [:]) throws -> ResolvedVideo {
         let id = identifier.identifier
-        let copies = copies(of: file, in: metadata)
+        let copies = [file] + PlayableFileSelector.copies(of: file.name, in: metadata.files, settings: settings).filter { $0.name != file.name }
         func places(_ copy: ArchiveFile) -> (all: [URL], download: URL)? {
             guard let download = ArchiveAddress.download(identifier: id, file: copy.name) else { return nil }
             return (ArchiveAddress.allDirect(metadata: metadata, file: copy.name) + [download], download)
@@ -252,10 +263,6 @@ struct VideoResolver: Sendable {
         video.prepareText()
         return ResolvedVideo(video: video, sources: sources,
                              stillFrames: [frame, ArchiveAddress.itemPicture(identifier: id)].compactMap { $0 })
-    }
-
-    private static func copies(of file: ArchiveFile, in metadata: ArchiveMetadata) -> [ArchiveFile] {
-        [file] + PlayableFileSelector.copies(of: file.name, in: metadata.files).filter { $0.name != file.name }
     }
 
     /// Every way to play these copies of one video, best first.
