@@ -302,8 +302,10 @@ extension RangeStore {
     /// the other requests and not against a number, because on a slow line every server is slow, and changing would help nobody.
     private func isLate(_ mirror: URL, _ load: Load, _ film: Film, received: Int64, since began: Double) -> Bool {
         let elapsed = now - began
-        guard elapsed >= configuration.lateAfter, usual.knowsSpeed, !load.slow.contains(mirror),
-              Double(received) / elapsed * configuration.lateShare < usual.speed else { return false }
+        // Somebody looks at a black picture meanwhile
+        let patience = load.priority == .current ? configuration.lateAfter / 2 : configuration.lateAfter
+        let speed = usual.knowsSpeed ? usual.speed : configuration.expectedSpeed
+        guard elapsed >= patience, !load.slow.contains(mirror), Double(received) / elapsed * configuration.lateShare < speed else { return false }
         return film.file.mirrors.contains {
             $0 != mirror && load.refused[$0] == nil && load.others[$0] == nil && !load.slow.contains($0)
                 && slow[Self.host(address($0))] ?? 0 <= now && troubled[Self.host(address($0))] ?? 0 <= now

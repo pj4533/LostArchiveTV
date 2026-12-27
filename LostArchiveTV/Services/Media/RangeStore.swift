@@ -41,6 +41,11 @@ actor RangeStore {
         /// without ever falling silent, and a few films on one of them kept most connections busy for minutes.
         var lateAfter = 3.0
         var lateShare = 4.0
+        /// What counts as usual until there were a few requests: bytes a second, and seconds for a small read. The first film after the
+        /// launch is the one that somebody looks at, and nothing is known then. On a slow line this costs each of the first requests one
+        /// change of server at most.
+        var expectedSpeed = 400_000.0
+        var expectedAnswer = 0.4
         /// How long a server that was left for this is asked after the others.
         var slowFor = 60.0
     }

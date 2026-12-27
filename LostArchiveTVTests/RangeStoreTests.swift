@@ -169,6 +169,42 @@ struct RangeStoreTests {
         #expect(slow.requests.count == 1)
     }
 
+    /// Nothing has loaded since the launch, so nothing is usual yet. The first film is the one on screen: a long one was black for
+    /// eleven seconds, because its first server was asked for everything.
+    @Test func serverThatSendsNextToNothing_isLeft_alsoByTheFirstFilm() async throws {
+        let content = RangeServer.content(4 * Self.block)
+        let slow = try await RangeServer(content, pace: 30_000), good = try await RangeServer(content), store = Self.store()
+        let file = Self.file([try slow.url(), try good.url()], size: content.count)
+        let began = ProcessInfo.processInfo.systemUptime
+        #expect(try await store.bytes(0..<Int64(content.count), of: file, priority: .current) == content)
+        #expect(ProcessInfo.processInfo.systemUptime - began < 5, "The slow server alone takes more than half a minute")
+        #expect(slow.requests.count == 1 && good.requests.count == 1)
+    }
+
+    /// The same for its index, which is read in small parts.
+    @Test func smallReads_leaveAServerThatAnswersLate_alsoForTheFirstFilm() async throws {
+        let content = RangeServer.content(3_000_000)
+        let late = try await RangeServer(content, delay: 2), good = try await RangeServer(content), store = Self.store()
+        let file = Self.file([try late.url(), try good.url()], size: content.count)
+        for start in stride(from: 0, to: 2_800_000, by: 400_000) {
+            let range = Int64(start)..<Int64(start + 700)
+            #expect(try await store.exactBytes(range, of: file, priority: .current) == content.subdata(in: start..<start + 700))
+        }
+        #expect(late.requests.count == 1 && good.requests.count == 6)
+    }
+
+    /// A slow line from the beginning: whoever is asked is late. That must not become a change of server for every request.
+    @Test func slowLine_isLearned() async throws {
+        let content = RangeServer.content(Self.block)
+        let first = try await RangeServer(content, pace: 80_000), second = try await RangeServer(content, pace: 80_000), store = Self.store()
+        for number in 0..<6 {
+            let file = StoreFile(identifier: "film\(number)", name: "film.mp4", mirrors: [try first.url("download/film\(number)/film.mp4"),
+                                 try second.url("download/film\(number)/film.mp4")], size: Int64(content.count))
+            #expect(try await store.bytes(0..<Int64(content.count), of: file, priority: .current) == content)
+        }
+        #expect(first.requests.count + second.requests.count <= 9, "\(first.requests.count) and \(second.requests.count)")
+    }
+
     /// On a slow line every server is slow. Changing would bring nothing and cost a new connection each time.
     @Test func serverThatIsAsSlowAsTheOthers_isKept() async throws {
         let content = RangeServer.content(Self.block)
