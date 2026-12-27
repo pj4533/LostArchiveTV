@@ -169,6 +169,8 @@ enum MethodRouter {
     /// Whether AVFoundation plays the file as it is, with its sound. Then a part of it can be saved from the file itself.
     static func isReadWhole(_ kind: MediaKind?) -> Bool {
         guard let kind else { return true }
+        // Without its start or its index nobody opens the file but `DamagedFilm`
+        guard kind.findings.isDisjoint(with: [.endOnly, .startOverwritten, .noIndex]) else { return false }
         return [.mp4, .quickTime].contains(kind.container) && kind.picture.map(playsDirectly) ?? true && !losesSound(kind)
     }
 

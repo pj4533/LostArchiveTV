@@ -56,12 +56,13 @@ struct StoredQueueTests {
     ///   - start: where `odd` begins to play.
     ///   - seconds: the length of `odd` by its metadata.
     private func stored(_ films: FilmScene, names: [String] = ["odd"] + names.dropFirst(2), start: Double = 0, seconds: Double? = nil,
-                        configure: (inout PlaybackQueue.Configuration) -> Void = { _ in }) async throws -> Scene {
+                        configure: (inout PlaybackQueue.Configuration) -> Void = { _ in },
+                        ways: ((ArchiveFile, _ mirror: URL, _ permanent: URL) throws -> [PlaybackSource])? = nil) async throws -> Scene {
         let good = try await QueueTestClips.shared.clip(seconds: 30)
         let server = try await TestVideoServer.start(serving: good), library = Library(good: good), mirror = try films.web.url()
         let permanent = try server.url("ok", "permanent.mp4")
         let file = ArchiveFile(name: "film.mp4", format: "h.264", size: nil, length: seconds.map { "\($0)" })
-        let sources = [PlaybackSource.stored(file: file, method: .indexed, mirrors: [mirror], download: permanent),
+        let sources = try ways?(file, mirror, permanent) ?? [PlaybackSource.stored(file: file, method: .indexed, mirrors: [mirror], download: permanent),
                        .direct(file: file, url: permanent, download: permanent)]
         var configuration = PlaybackQueue.Configuration.quick
         configuration.films = films.films
@@ -359,6 +360,37 @@ struct StoredQueueTests {
         // Direct has shown that it cannot read the file, so trimming could not either
         slot.tried = ["film.mp4": [.direct]]
         guard case .film = model.currentClipSource else { Issue.record("it was to be a film"); return }
+    }
+
+    /// Only the end of the upload arrived. The film plays from its index, but nobody can open the file, so the trim screen must not
+    /// get that. Direct was never tried, because the look into the file has shown the damage.
+    @Test func restoredFilm_isTrimmedFromItsPieces() async throws {
+        let films = try await FilmScene("end-only.mov"), url = try films.web.url()
+        let file = ArchiveFile(name: "film.mp4", format: "h.264", size: nil, length: nil)
+        let kind = await MediaProbe().kind(of: file, stored: FilmSource(file: file, method: .indexed, mirrors: [url]).stored(identifier: "look"),
+                                           store: films.store, priority: .current)
+        #expect(kind.findings == [.endOnly])
+        let scene = try await stored(films, ways: { file, mirror, permanent in
+            try VideoResolver.routed([file], direct: [.direct(file: file, url: mirror, download: permanent)], settings: .init(methods: [.direct, .indexed]),
+                                     kinds: [file.name: kind]) { _ in ([mirror], permanent) }
+        })
+        defer { scene.end() }
+        let storage = try TestDefaults()
+        let model = QueueFeedViewModel(favoritesManager: FavoritesManager(defaults: storage.defaults), queue: scene.queue)
+        scene.queue.start()
+        await eventually("plays") { scene.queue.current?.isReady == true && model.currentVideoTime?.isNumeric == true }
+        #expect(scene.queue.current?.sources.map(\.method) == [.indexed])
+
+        let source = try #require(model.currentClipSource), download = TrimDownloadViewModel()
+        guard case .film = source else { Issue.record("the trim screen gets the damaged file"); return }
+        var written: ClipFile?
+        download.start(identifier: "odd", source: source) { written = $0 }
+        await eventually("the clip is written", within: 30) { written != nil || download.errorMessage != nil }
+        let clip = try #require(written, "\(download.errorMessage ?? "")")
+        defer { try? FileManager.default.removeItem(at: clip.url) }
+        #expect(try await AVURLAsset(url: clip.url).loadTracks(withMediaType: .video).count == 1)
+        let damaged = AVURLAsset(url: try QueueTestClips.file("end-only", type: "mov"))
+        await #expect(throws: (any Error).self) { _ = try await damaged.loadTracks(withMediaType: .video) }
     }
 }
 }

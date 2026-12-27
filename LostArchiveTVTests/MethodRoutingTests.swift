@@ -36,6 +36,23 @@ struct MethodRoutingTests {
 
     // MARK: - Only direct
 
+    /// What release/1.2 (79d4a32) made of these items, written down from a run of it: every video with its copies, best first.
+    private static let released = [
+        "GasolineAge": [["GasolineAge.mp4", "GasolineAge.m4v"]],
+        "EvolutionOfTheOilIndustry": [["EvolutionOfTheOilIndustry.mp4", "EvolutionOfTheOilIndustry.m4v"]],
+        "BestofCo99": [["BestofCo99.mp4", "BestofCo99_512kb.mp4"], ["BestofCo99_64kb.mp4"], ["BestofCo99_256kb.mp4"], ["BestofCo99_edit.mp4"]],
+        "schoolsw": [["schoolsw.mp4", "schoolsw_512kb.mp4"], ["schoolsw_64kb.mp4"], ["schoolsw_256kb.mp4"], ["schoolsw_edit.mp4"]],
+        "Bangers": [["Bangers & Mash - Voodoo Elvis - 1080p.ia.mp4", "Bangers & Mash - Voodoo Elvis - 1080p.mp4"]],
+    ]
+
+    /// The choice of files is not a matter of the methods, and it did change once: copies that came with an upload are no videos of
+    /// their own any more, but the last choice of theirs. Nothing else is different.
+    @Test(arguments: items) func fileChoice_isThatOfTheRelease_butForUploadedCopies(item: (name: String, files: [ArchiveFile])) throws {
+        let released = try #require(Self.released[item.name]), now = PlayableFileSelector.videos(in: item.files).map { $0.map(\.name) }
+        let hasUploadedCopies = item.files.contains { PlayableFileSelector.soundApartFormats.contains($0.format ?? "") }
+        #expect(now == (hasUploadedCopies ? [released.flatMap { $0 }] : released))
+    }
+
     /// As the resolver made its sources before there were other methods: what is played, where from, and what is stored.
     private func before(_ item: String, _ metadata: ArchiveMetadata, _ file: ArchiveFile, _ servers: ServerRecord) throws -> [[String]] {
         let others = PlayableFileSelector.copies(of: file.name, in: metadata.files).filter { $0.name != file.name }
@@ -116,6 +133,21 @@ struct MethodRoutingTests {
         #expect(MethodRouter.isReadWhole(kind))
         kind.container = .matroska
         #expect(!MethodRouter.isReadWhole(kind))
+    }
+
+    /// AVFoundation cannot open a file whose start is missing, although its pictures and its sound are of the usual kind.
+    @Test(arguments: [Finding.endOnly, .startOverwritten, .noIndex]) func restoredFilm_needsPiecesToo(finding: Finding) throws {
+        let file = ArchiveItem.gasolineAge[1], metadata = metadata("GasolineAge", [file])
+        var kind = Self.relabelled(file)
+        kind.picture = .init("avc1")
+        kind.findings = [finding]
+        #expect(!MethodRouter.isReadWhole(kind))
+        let settings = Settings(methods: [.direct, .indexed, .packagedCopy])
+        let sources = try resolved("GasolineAge", metadata, file, settings, kinds: [file.name: kind]).sources
+        #expect(!sources.isEmpty && sources.allSatisfy { $0.isStored && $0.needsPieces })
+        // A file that broke off can be opened, and what is there of it can be trimmed
+        kind.findings = [.brokenOff]
+        #expect(MethodRouter.isReadWhole(kind))
     }
 
     @Test func videoWithoutAWay_waitsForOne() throws {
