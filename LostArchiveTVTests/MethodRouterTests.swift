@@ -270,6 +270,19 @@ struct MethodRouterTests {
         // WebM is made for pictures that are converted
         #expect(ways("film.webm", "WebM") == [.packagedConvert] && ways("film.mkv", "WebM") == [.packagedConvert])
         #expect(ways("film.mkv", "Matroska") == Self.copied)
+        // Without a method that plays such a file, it is tried as a file, like before: the name may be wrong
+        let odd = Self.file("film.avi"), usual = Self.file("film.mp4")
+        func methods(_ file: ArchiveFile, _ enabled: Set<PlaybackMethod>) -> [PlaybackMethod] {
+            guard case .play(let routes) = MethodRouter.routes(for: [file], kinds: [:], settings: Settings(methods: enabled)) else { return [] }
+            return routes.map(\.method)
+        }
+        #expect(methods(odd, [.direct]) == [.direct])
+        #expect(methods(odd, [.direct, .indexed, .packagedCopy]) == methods(usual, [.direct, .indexed, .packagedCopy]))
+        #expect(methods(odd, [.direct, .indexed, .packagedCopy]).contains(.packagedCopy))
+        #expect(MethodRouter.routes(for: [odd], kinds: [:], settings: Settings(methods: [.direct, .packagedConvert])) == .play([PlaybackRoute(file: odd, method: .packagedConvert)]))
+        // What was read from the file is no guess
+        let read = MediaKind(container: .avi, level: .firstBytes)
+        #expect(MethodRouter.routes(for: [odd], kinds: [odd.name: read], settings: Settings(methods: [.direct, .indexed])) == .setAside(.method([.packagedConvert])))
     }
 
     @Test func aWholeCopy_goesBeforeADamagedOne() async throws {

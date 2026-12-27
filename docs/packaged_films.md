@@ -115,8 +115,12 @@ packets -> decoder (FFmpeg, dav1d) -> whole pictures (bwdif) -> size, shape, tur
 
 `ConverterTurn` lets one film at a time convert, one piece at a time. The film on screen comes first and interrupts others;
 among equals, one that takes longer than 4 seconds lets the others go first. A film that loses its turn lets go of decoder and
-encoder, and so does a film beside the screen once it can start (`rest`). `PackagedFilm.converterBytes` says how much memory
-converting takes now, and `converterRoom` how much it can come to take: 16 MB and about 38 pictures, at most 160 MB. `FilmSessions`
+encoder, and so does a film beside the screen once it can start (`rest`). So a film that is not on screen keeps the turn when it
+asks again within 60 ms, for at most 1.5 s in a row: preparing takes three turns (header and two pieces), and without that rule
+eight films that prepare together build their decoders and encoders three times each. The film on screen and a clip that is
+saved take turns piece by piece. `PackagedFilm.converterBytes` says how much memory
+converting takes now, and `converterRoom` how much it can come to take: 16 MB and about 38 pictures, at most 160 MB. A clip is made
+by a second film (`again(priority:)`), and what that one holds counts for the first (`converterBytesOfAll`). `FilmSessions`
 reserves the difference at `MemoryLedger`, see [playback_methods.md](playback_methods.md). While the app is not on screen nobody converts, because the system takes encoders away. An encoder that
 is lost all the same is replaced, and the piece is made again. So is one that says nothing for ten seconds, and one whose
 pictures would not fit the header that the player has. When memory was missing, the encoder goes too, because it may have

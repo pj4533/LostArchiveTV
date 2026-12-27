@@ -51,13 +51,19 @@ enum MethodRouter {
                        decodes: (MediaKind.Picture) -> Bool? = { _ in nil }) -> Routing {
         var found: [(rank: Int, part: Int, place: Int, routes: [PlaybackRoute])] = [], missing: Set<PlaybackMethod> = [], nothing: Finding?, isAllNothing = !files.isEmpty
         for file in files {
-            let kind = kinds[file.name] ?? MediaKind(guessing: file)
+            var kind = kinds[file.name] ?? MediaKind(guessing: file)
             if kind.findings.contains(.nothingInside) {
                 nothing = .nothingInside
                 continue
             }
             isAllNothing = false
-            let ways = ways(of: kind, file, settings, decodes: kind.picture.flatMap { $0.needsTest ? decodes($0) : true })
+            var ways = Self.ways(of: kind, file, settings, decodes: kind.picture.flatMap { $0.needsTest ? decodes($0) : true })
+            // Only its name says that the file is not for the player. Without the method for such files it is taken for what its
+            // format says, as it always was: the name may be wrong
+            if kinds[file.name] == nil, MediaKind.isNamedAgainstItsWord(file), !ways.contains(where: settings.methods.contains) {
+                kind = MediaKind(believingTheWordOf: file)
+                ways = Self.ways(of: kind, file, settings, decodes: nil)
+            }
             let isOffered = kind.container != .discImage || settings.offersDiscImages
             let enabled = isOffered ? ways.filter { settings.methods.contains($0) } : []
             if enabled.isEmpty {
