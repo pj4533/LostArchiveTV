@@ -111,6 +111,10 @@ final class PlaybackQueue: ObservableObject {
         /// Films from the byte store that are prepared without a player at the same time. They share its few connections in turn, so with
         /// more of them each one takes longer, also the one that the user comes to next.
         var mostPreparing = 8
+        /// A film that has got nothing for this many seconds does not take one of these places: its server is silent, and may stay so for
+        /// minutes. But no more than `mostSilent` of them wait like that.
+        var silentAfter = 8.0
+        var mostSilent = 16
         /// Lookups for videos to prime at the same time.
         var parallelLookups = 5
         /// Slow videos per side that keep a player.

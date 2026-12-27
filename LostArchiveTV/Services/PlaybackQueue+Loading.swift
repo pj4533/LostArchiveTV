@@ -689,7 +689,8 @@ extension PlaybackQueue {
             }
             // Just now, so that the next load starts
             let sinceRoom = now - slot.loadStarted - configuration.makesRoomAfter
-            if slot.state == .buffering, sinceRoom >= 0, sinceRoom < configuration.tick * 2 { isChanged = true }
+            let sinceSilent = silence(of: slot) - configuration.silentAfter
+            if slot.state == .buffering, sinceRoom >= 0 && sinceRoom < configuration.tick * 2 || sinceSilent >= 0 && sinceSilent < configuration.tick * 2 { isChanged = true }
             if !slot.isSlow, slot.state == .resolving || slot.state == .buffering,
                now - slot.loadStarted > configuration.slowAfter {
                 slot.isSlow = true

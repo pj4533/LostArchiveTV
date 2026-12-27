@@ -149,7 +149,10 @@ final class FilmSessions {
     /// - Returns: false when there is nothing to look after any more.
     private func measure() async -> Bool {
         entries = entries.filter { $0.value.session != nil }
-        for session in sessions { await session.measure() }
+        for session in sessions {
+            await session.measure()
+            session.note(received: await store.received(of: session.file))
+        }
         storeBytes = Int64(await store.memoryBytes)
         guard entries.isEmpty, storeBytes == 0, !Task.isCancelled else { return !Task.isCancelled }
         care = nil

@@ -21,6 +21,11 @@ final class FilmSession {
     /// Bytes of made pieces in memory. At most a second old, see `FilmSessions`.
     private(set) var heldBytes: Int64 = 0
     private(set) var isEnded = false
+    /// When servers last had sent something worth waiting for, and how much there was by then.
+    private(set) var arrivedAt = ProcessInfo.processInfo.systemUptime
+    private var arrived: Int64 = 0
+    /// Less than this within seconds is as good as nothing: a server can also send a few bytes now and then.
+    private static let noticeableBytes: Int64 = 64_000
 
     private let playback: StoredFilmPlayback
     private let onEnd: @MainActor (FilmSession) -> Void
@@ -148,6 +153,12 @@ final class FilmSession {
     func measure() async {
         let bytes = await film.madeBytes()
         heldBytes = isEnded ? 0 : Int64(bytes)
+    }
+
+    func note(received bytes: Int64) {
+        guard bytes >= arrived + Self.noticeableBytes || bytes < arrived else { return }
+        arrived = bytes
+        arrivedAt = ProcessInfo.processInfo.systemUptime
     }
 
     // MARK: - Around the player

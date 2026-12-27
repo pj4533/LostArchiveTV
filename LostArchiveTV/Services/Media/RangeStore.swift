@@ -123,6 +123,9 @@ actor RangeStore {
         return file.at(mirrors + file.mirrors)
     }
 
+    /// Bytes that have come from servers since the film was opened.
+    func received(of file: StoreFile) -> Int64 { films[file.key]?.network ?? 0 }
+
     func counts(of file: StoreFile) async -> StoreCounts {
         let stored = await disk?.bytes(of: file.key) ?? 0
         guard let film = films[file.key] else { return StoreCounts(stored: Int64(stored)) }
