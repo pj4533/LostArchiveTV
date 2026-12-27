@@ -184,6 +184,18 @@ actor PackagedFilm: StoredFilm {
         return max(0, min(seconds, end - 0.2))
     }
 
+    /// What the picture is decoded from with which a start at this moment begins: the header, the piece, and when that piece
+    /// begins for the player. `build(from:)` has made the piece already.
+    ///
+    /// - Returns: nil behind the end of the film.
+    func beginning(at seconds: Double) async throws -> (header: Data, piece: Data, seconds: Double)? {
+        try await open()
+        guard let description, let piece = ledger.piece(at: seconds), piece < description.pieces else { return nil }
+        let data = try await self.piece(Key(piece: piece, alone: true), ticket: 0)
+        guard !data.isEmpty else { return nil }
+        return (header, data, piece == description.firstPiece ? description.start : description.marks[piece])
+    }
+
     /// A piece for a file. What the player asks for goes first.
     func piece(_ piece: Int, alone: Bool) async throws -> Data { try await self.piece(Key(piece: piece, alone: alone), ticket: 0) }
 
