@@ -31,7 +31,9 @@ struct StoredMemoryTests {
     /// 40 seconds of noise with 0.4 MB each: the first pieces of it are as large as those of a common video.
     private static let film = Task { try await noise(seconds: 40, bitrate: 3_200_000) }
 
-    private static func noise(seconds: Int, bitrate: Int) async throws -> Data {
+    /// A film whose pictures need all of the bit rate.
+    /// - Parameter sound: whose sound it gets. Otherwise its sound is silence.
+    static func noise(seconds: Int, bitrate: Int, sound: URL? = nil) async throws -> Data {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("noise-\(UUID().uuidString).mp4")
         defer { try? FileManager.default.removeItem(at: url) }
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4), size = (width: 640, height: 480)
@@ -64,7 +66,7 @@ struct StoredMemoryTests {
         input.markAsFinished()
         await writer.finishWriting()
         // Files without sound are a kind of their own for AVPlayer
-        let film = AVMutableComposition(), sound = AVURLAsset(url: try await QueueTestClips.shared.clip(seconds: Double(seconds)))
+        let film = AVMutableComposition(), silence = try await QueueTestClips.shared.clip(seconds: Double(seconds)), sound = AVURLAsset(url: sound ?? silence)
         for (asset, kind) in [(AVURLAsset(url: url), AVMediaType.video), (sound, .audio)] {
             let track = try #require(try await asset.loadTracks(withMediaType: kind).first), range = try await track.load(.timeRange)
             try #require(film.addMutableTrack(withMediaType: kind, preferredTrackID: kCMPersistentTrackID_Invalid)).insertTimeRange(range, of: track, at: .zero)
