@@ -212,6 +212,12 @@ actor PackagedFilm: StoredFilm {
         made = []
     }
 
+    /// The same film with nothing made yet, and nobody else who asks for its pieces.
+    func again(priority: StorePriority) -> PackagedFilm {
+        PackagedFilm(file, start: wantedStart, statedSeconds: statedSeconds, store: store, priority: priority, copiesAV1: copiesAV1, keptBytes: 0,
+                     converts: converts, turns: turns, unindexed: unindexed)
+    }
+
     // MARK: - Opening
 
     private func openSession() async throws {

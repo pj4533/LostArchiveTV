@@ -43,6 +43,8 @@ Measured on macOS 27.2 and in the simulator. Each of these cost a wrong picture 
   two keyframes, the pictures from the keyframe on are needed. With their own times all later jumps miss by the difference.
   So the C code puts them into the last ticks before the piece (`squeeze` in `pieces.c`). Only a piece that does not follow
   the one before (`alone`) gets them.
+  In the middle of a file such a piece has pictures twice, and `AVAssetExportSession` fails with -16364. So a clip for the
+  trim screen is made by a film of its own (`ownForClip`), in one pass from the bytes that are stored, not from the pieces of the player.
 - **`#EXT-X-START`** lets the player begin at the start position. Without it, it first loads the beginning of the film.
 - **A piece needs sound and pictures**, if the film has both. The player waits 15 seconds, skips to where both are, or ends
   the film. So `fill.c` adds silence, and pictures that stay.

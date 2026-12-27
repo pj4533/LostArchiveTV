@@ -7,6 +7,8 @@ import Foundation
 
 /// A film that a part can be saved of. Its pieces are the fragments that the player gets, so a clip shows and sounds the same.
 protocol ClipPieces: Sendable {
+    /// The same film once more, for one clip and for no player. Nil when this one serves both. Whoever asked finishes it.
+    func ownForClip() async -> (any PlayableFilm)?
     /// When each piece begins, then the end of the film. The end can turn out to be earlier while pieces are read.
     func clipMarks() async throws -> [Double]
     /// Bytes of the whole film, for an estimate.
@@ -18,6 +20,10 @@ protocol ClipPieces: Sendable {
     func clipPiece(_ piece: Int, isFirst: Bool) async throws -> Data
     /// How many pieces to ask for at the same time.
     nonisolated var clipLoads: Int { get }
+}
+
+extension ClipPieces {
+    func ownForClip() async -> (any PlayableFilm)? { nil }
 }
 
 extension IndexedSession: ClipPieces {
@@ -38,6 +44,10 @@ extension IndexedSession: ClipPieces {
 
 #if canImport(Packager)
 extension PackagedFilm: ClipPieces {
+    /// A piece is made for whoever asked: after a jump of the player it begins with the pictures since the keyframe, pressed into a
+    /// moment. In the middle of a file they are there twice, and `AVAssetExportSession` fails with -16364. The bytes are stored already.
+    func ownForClip() async -> (any PlayableFilm)? { again(priority: .current) }
+
     /// Its pieces are made one after the other.
     nonisolated var clipLoads: Int { 1 }
 
