@@ -9,7 +9,8 @@ import Foundation
 ///
 /// Everything is off: the app plays files directly, as it did before there were other methods. A kind of film is switched on by
 /// adding its cause to `indexed`, once it has passed its own checks. In debug builds the launch arguments
-/// `-Methods direct,indexed` and `-Indexed soundApart,heavy` replace the two sets, for measurements.
+/// `-Methods direct,indexed` and `-Indexed soundApart,heavy` replace the two sets, for measurements, and `-HeavyFrom 4` says from how
+/// many megabits a second a film is heavy.
 enum PlaybackSwitches {
     static let methods: Set<PlaybackMethod> = [.direct]
     static let indexed: Set<MethodRouter.IndexedCause> = []
@@ -28,6 +29,9 @@ enum PlaybackSwitches {
         }
         if let words = words(after: "-Indexed", in: arguments) {
             settings.indexed = Set(words.compactMap(MethodRouter.IndexedCause.init(rawValue:)))
+        }
+        if let megabits = words(after: "-HeavyFrom", in: arguments)?.first.flatMap(Double.init), megabits > 0 {
+            settings.heavyFrom = megabits * 1_000_000
         }
 #endif
         return settings

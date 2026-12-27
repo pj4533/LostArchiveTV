@@ -120,7 +120,8 @@ No error of a film, the store or the server in the app is proof against a video.
 index go before the file itself: `soundApart`, `heavy` (from 8 Mbit/s), `largeIndex` (5 MB and more), `relabelled`,
 `silentSound`, `proRes`. With `.indexed` enabled and no cause, it is only what follows a direct source that failed.
 
-In a Debug build, `-Methods direct,indexed` and `-Indexed soundApart,heavy` replace the two sets.
+In a Debug build, `-Methods direct,indexed` and `-Indexed soundApart,heavy` replace the two sets, and `-HeavyFrom 4`
+makes films heavy from 4 Mbit/s on.
 
 One row is switched on at a time, in this order: fallback only, `soundApart`, `heavy`, the band from 4 Mbit/s, `largeIndex`,
 those that need to know more than the metadata say, then packaged copies, converting and damaged films. Before a row is on:
