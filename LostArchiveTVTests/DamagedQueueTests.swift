@@ -69,6 +69,9 @@ struct DamagedQueueTests {
         #expect(Set(slot.player?.currentItem?.tracks.compactMap { $0.assetTrack?.mediaType } ?? []) == [.video, .audio])
 
         await eventually("has a time") { scene.model.currentVideoTime?.isNumeric == true }
+        // As after some seconds of playing well. The file is still the same
+        scene.queue.clearFailures(slot)
+        #expect(slot.tried.isEmpty)
         guard case .film = scene.model.currentClipSource else { Issue.record("the trim screen gets the damaged file"); return }
         let download = TrimDownloadViewModel()
         var written: ClipFile?

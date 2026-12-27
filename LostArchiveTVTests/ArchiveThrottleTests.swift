@@ -18,7 +18,7 @@ struct ArchiveThrottleTests {
 
     @Test func limits_followTheNetwork() {
         #expect(ArchiveThrottle.Limits(NetworkConditions()) == .init(perHost: 4, total: 6))
-        #expect(ArchiveThrottle.Limits(NetworkConditions(isExpensive: true)) == .init(perHost: 2, total: 2))
+        #expect(ArchiveThrottle.Limits(NetworkConditions(isExpensive: true)) == .init(perHost: 2, total: 4))
         #expect(ArchiveThrottle.Limits(NetworkConditions(isExpensive: true, isConstrained: true)) == .init(perHost: 1, total: 1))
     }
 

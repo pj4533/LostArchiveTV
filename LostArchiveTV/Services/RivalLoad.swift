@@ -27,6 +27,7 @@ final class RivalLoad {
     private(set) var isReady = false
     private(set) var bytes: Int64 = 0
     private var isStopped = false
+    private var toldPriority: StorePriority?
     private let onChange: @MainActor (RivalLoad, PlaybackFailure?) -> Void
     private var opening: Task<Void, Never>?
     /// How exactly the player has to hit `start`, when it was told before there was a player.
@@ -124,6 +125,13 @@ final class RivalLoad {
         guard finished, !isStopped else { return }
         isPositioned = true
         observer?.playheadMoved(start: start)
+    }
+
+    /// A film loads as urgently as the slot that it is for.
+    func use(_ priority: StorePriority) {
+        guard let session, toldPriority != priority else { return }
+        toldPriority = priority
+        session.use(priority)
     }
 
     /// The film goes to the slot that takes the player, and with it the rival's place among its owners.

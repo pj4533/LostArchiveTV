@@ -535,6 +535,7 @@ struct StoredPrimingTests {
         #expect(odd.attempts == 0 && odd.failures.isEmpty && odd.tried.isEmpty && odd.unfit.isEmpty && odd.waits == 0,
                 "\(odd.attempts) attempts, \(odd.failures)")
         #expect(probe.count == 1 && probe.isBusy, "A look told it, and not the player")
+        #expect(odd.source.map { odd.unreadable.contains($0.file.name) } == true, "The trim screen would load the file, and show nothing")
         #expect(scene.web.requests.contains(where: Self.isPlayer), "The file was never opened")
         #expect(odd.session?.owners == 1 && scene.films.count == 1)
     }

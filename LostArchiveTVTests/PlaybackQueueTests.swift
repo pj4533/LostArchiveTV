@@ -348,7 +348,7 @@ struct PlaybackQueueControlTests {
         let good = try await QueueTestClips.shared.clip(seconds: 30)
         var configuration = PlaybackQueue.Configuration.quick
         configuration.slowAfter = 10
-        for (conditions, expected) in [(NetworkConditions(isExpensive: true), 4), (NetworkConditions(isConstrained: true), 1)] {
+        for (conditions, expected) in [(NetworkConditions(isExpensive: true), 8), (NetworkConditions(isConstrained: true), 1)] {
             let queue = makeQueue(countingSource(), Library(good: good), configuration, connectivity: AsyncStream { $0.yield(conditions) })
             queue.networkDidChange(conditions)
             queue.start()
@@ -396,7 +396,7 @@ struct PlaybackQueueControlTests {
     }
 
     /// Data costs money on some networks, so fewer videos load in advance there.
-    @Test(arguments: [(NetworkConditions(), 12), (NetworkConditions(isExpensive: true), 4), (NetworkConditions(isConstrained: true), 1)])
+    @Test(arguments: [(NetworkConditions(), 12), (NetworkConditions(isExpensive: true), 8), (NetworkConditions(isConstrained: true), 1)])
     func nextVideos_loadInAdvance_asFarAsTheNetworkAllows(conditions: NetworkConditions, opened: Int) async throws {
         let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 30))
         defer { server.stop() }

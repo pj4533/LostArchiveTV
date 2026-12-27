@@ -34,6 +34,7 @@ extension PlaybackQueue {
         startFeedIfPossible()
         publish()
         if !isPaused { load() }
+        tellPriorities()
     }
 
     // MARK: - Order

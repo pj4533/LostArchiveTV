@@ -137,8 +137,8 @@ struct NetworkConditionsTests {
     @Test
     func priming_isLimitedWhereDataCostsMoney() {
         let wifi = NetworkConditions(), cellular = NetworkConditions(isExpensive: true), low = NetworkConditions(isConstrained: true)
-        #expect([wifi, cellular, low].map { $0.primed(maximum: 12) } == [12, 4, 0])
+        #expect([wifi, cellular, low].map { $0.primed(maximum: 12) } == [12, 8, 0])
         #expect([wifi, cellular, low].map { $0.dwell(2) } == [.infinity, 2, 0])
-        #expect([wifi, cellular, low].map { $0.parallel(maximum: 5) } == [5, 2, 1])
+        #expect([wifi, cellular, low].map { $0.parallel(maximum: 5) } == [5, 4, 1])
     }
 }

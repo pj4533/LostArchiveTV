@@ -453,7 +453,8 @@ extension PlaybackQueue {
         slot.isSlow = false
         slot.shortages = 0
         slot.loadBegan = nil
-        endRace(slot)
+        // One that has only its first picture has given its player away, and takes the film with the sound on the next visit
+        if slot.player == nil || !isGettingSound(slot) { endRace(slot) }
         failureStreak = 0
         planHold = nil
         if slot === current { playUnlessUserPaused() }
@@ -653,6 +654,7 @@ extension PlaybackQueue {
     }
 
     func checkDeadlines() {
+        tellPriorities()
         var isChanged = false
         for slot in allSlots {
             switch slot.state {
@@ -672,7 +674,6 @@ extension PlaybackQueue {
                 // A film is open before it has a player
                 let limit = slot.isOpened || slot.isStored ? patience : Self.openingTime(slot.video?.mp4File.duration, patience: patience)
                 // One that has shown its picture may take longer to come back to it, unless something is wrong at this place
-                tellPriority(slot)
                 if leavesBrokenFilm(slot) {
                     isChanged = true
                 } else if isStarved(slot) {

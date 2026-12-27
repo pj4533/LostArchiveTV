@@ -135,11 +135,24 @@ extension PlaybackQueue {
         change(slot, to: film)
     }
 
-    /// The film to play instead, when the player leaves out the sound of what the slot has now.
+    /// Whether the player of what the slot has now leaves out the sound.
+    private func isSilent(_ slot: QueueSlot) -> Bool { slot.sources.contains { $0.id == slot.source?.id && $0.isSilent } }
+
+    /// The film to play instead, when the player leaves out the sound of what the slot has now. When one kind of film has refused the
+    /// sound, the next may have it: the index carries no MPEG-1 Layer II, and the packager does. Converting the picture too would be
+    /// much work for the sound alone, and no better at it.
     func filmWithSound(for slot: QueueSlot) -> PlaybackSource? {
-        guard let first = slot.sources.first, first.isStored, !first.isSilent, slot.failures[first.id] == nil,
-              slot.sources.contains(where: { $0.id == slot.source?.id && $0.isSilent }) else { return nil }
-        return first
+        guard let first = slot.sources.first, first.isStored, isSilent(slot) else { return nil }
+        return slot.sources.first {
+            $0.file.name == first.file.name && $0.isStored && !$0.isSilent && $0.method != .packagedConvert && slot.failures[$0.id] == nil
+                && slot.tried[$0.file.name]?.contains($0.method) != true
+        }
+    }
+
+    /// Whether the rival is there for the sound that the player leaves out, and not only to be faster.
+    func isGettingSound(_ slot: QueueSlot) -> Bool {
+        guard let rival = slot.rival else { return false }
+        return rival.source.isStored && !rival.source.isSilent && isSilent(slot)
     }
 
     // MARK: - What the player has read itself
@@ -159,6 +172,7 @@ extension PlaybackQueue {
         Task { [weak self, weak slot] in
             guard await Self.hasRelabelledPicture(asset), let self, let slot, slot.source == source, slot.player?.currentItem === item,
                   !slot.hadPicture, let next = self.nextWay(of: slot, after: source) else { return }
+            slot.unreadable.insert(source.file.name)
             self.change(slot, to: next)
         }
     }

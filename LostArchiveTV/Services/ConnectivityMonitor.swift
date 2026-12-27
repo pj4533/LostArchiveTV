@@ -21,10 +21,11 @@ struct NetworkConditions: Equatable, Sendable {
         return maximum
     }
 
-    /// How many videos to prime, see `PlaybackQueue`. Most cost about 3 MB, so only a few where data costs money.
+    /// How many videos to prime, see `PlaybackQueue`. Most cost about 3 MB, so fewer where data costs money. Four were used up by
+    /// four quick swipes there, and then every swipe waited.
     func primed(maximum: Int) -> Int {
         if isConstrained { return 0 }
-        if isExpensive { return min(4, maximum) }
+        if isExpensive { return min(8, maximum) }
         return maximum
     }
 
@@ -38,7 +39,7 @@ struct NetworkConditions: Equatable, Sendable {
     /// How many videos may load at the same time.
     func parallel(maximum: Int) -> Int {
         if isConstrained { return min(1, maximum) }
-        if isExpensive { return min(2, maximum) }
+        if isExpensive { return min(4, maximum) }
         return maximum
     }
 
@@ -51,7 +52,7 @@ enum ConnectivityMonitor {
     static func conditions() -> AsyncStream<NetworkConditions> {
         AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             #if DEBUG
-            // The simulator is always on wifi. See `--network` in scripts/swipetest.py.
+            // The simulator has the network of the Mac. See `--network` in scripts/swipetest.py.
             if let name = ProcessInfo.processInfo.environment["SIMULATED_NETWORK"] {
                 continuation.yield(NetworkConditions(isExpensive: name == "cellular", isConstrained: name == "low"))
                 return

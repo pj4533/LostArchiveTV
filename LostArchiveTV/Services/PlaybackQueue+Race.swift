@@ -70,12 +70,14 @@ extension PlaybackQueue {
     ///
     /// - Returns: false when there is no room for a second player now.
     func giveSound(_ slot: QueueSlot, _ source: PlaybackSource) -> Bool {
+        let playing = slot.isReady ? slot.player?.currentTime().seconds : nil
+        let place = playing.flatMap { $0.isFinite ? $0 : nil } ?? slot.lastReading?.time ?? slot.startTime
         guard slot.rival == nil, network.isSatisfied, memory == .normal, let first = slot.source,
               slot === current || playerCount < configuration.mostPlayers,
-              let session = configuration.films.session(for: source.film, identifier: slot.identifier, start: slot.lastReading?.time ?? slot.startTime,
+              let session = configuration.films.session(for: source.film, identifier: slot.identifier, start: place,
                                                         statedSeconds: source.file.duration) else { return false }
         slot.hadRival = true
-        begin(RivalLoad(source: source, start: slot.lastReading?.time ?? slot.startTime, session: session, onChange: rivalHandler(for: slot, source)),
+        begin(RivalLoad(source: source, start: place, session: session, onChange: rivalHandler(for: slot, source)),
               for: slot, first)
         return true
     }
@@ -87,11 +89,16 @@ extension PlaybackQueue {
     func rivalHandler(for slot: QueueSlot, _ source: PlaybackSource) -> @MainActor (RivalLoad, PlaybackFailure?) -> Void {
         { [weak self, weak slot] rival, failure in
             guard let self, let slot, slot.rival === rival else { return }
+            let bringsSound = self.isGettingSound(slot)
             if let failure {
                 if failure != .noResources { slot.failures[source.id] = failure }
                 self.endRace(slot)
+                if bringsSound, failure != .noResources, let next = self.filmWithSound(for: slot), self.giveSound(slot, next) { return }
                 // The same file, played the same way: the first one only waits for a picture that will not come either
                 if failure == .noPicture, source.way == slot.source?.way, slot.state == .buffering { self.playbackFailed(slot, failure) }
+            } else if bringsSound, self.hasMovedAway(slot, from: rival) {
+                self.endRace(slot)
+                _ = self.giveSound(slot, source)
             } else {
                 self.lostBytes += slot.heldBytes
                 self.noteTime(of: slot)
@@ -100,11 +107,19 @@ extension PlaybackQueue {
         }
     }
 
+    /// Whether the user has gone to another place while the film with the sound was loading. It would take them back.
+    private func hasMovedAway(_ slot: QueueSlot, from rival: RivalLoad) -> Bool {
+        guard slot.isReady, let place = slot.player?.currentTime().seconds, place.isFinite else { return false }
+        // Twice, because the video may run at double speed
+        return place < rival.start - 2 || place > rival.start + (now - rival.began) * 2 + 2
+    }
+
     private func begin(_ rival: RivalLoad, for slot: QueueSlot, _ first: PlaybackSource) {
         // One that has started has found its keyframe, so the rival goes to the same place
         rival.seek(toleranceBefore: slot.isPositioned ? .zero : Self.firstTolerance.before,
                    toleranceAfter: slot.isPositioned ? .zero : Self.toleranceAfter(isStored: rival.source.isStored))
         slot.rival = rival
+        rival.use(priority(of: slot))
         SwipeMetrics.event("rival_start", ["feed": configuration.feedName, "id": slot.identifier,
                                            "ms": "\(Int((now - slot.loadStarted) * 1000))",
                                            "first": first.host, "second": rival.source.host, "method": rival.source.method.rawValue,
@@ -131,7 +146,7 @@ extension PlaybackQueue {
         if !slot.isTimed, !slot.isPrimed { usedBytes += slot.heldBytes }
         noteTime(of: slot)
         // Unless it brings the sound that this one leaves out
-        if let rival = slot.rival, rival.source.id != filmWithSound(for: slot)?.id { endRace(slot) }
+        if !isGettingSound(slot) { endRace(slot) }
     }
 
     /// Notes how long the first source took, or has taken until now.

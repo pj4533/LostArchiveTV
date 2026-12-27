@@ -24,7 +24,7 @@ actor ArchiveThrottle {
 
         init(_ conditions: NetworkConditions) {
             self = conditions.isConstrained ? Limits(perHost: 1, total: 1)
-                : conditions.isExpensive ? Limits(perHost: 2, total: 2) : Limits()
+                : conditions.isExpensive ? Limits(perHost: 2, total: 4) : Limits()
         }
     }
 

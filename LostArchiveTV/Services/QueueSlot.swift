@@ -189,7 +189,12 @@ final class QueueSlot: ObservableObject, Identifiable {
     /// Sources that failed in this round, with their reasons, by their `id`.
     var failures: [String: PlaybackFailure] = [:]
     /// The methods that failed for a file with everything they needed, by its name. They would fail again, from wherever.
-    var tried: [String: Set<PlaybackMethod>] = [:]
+    var tried: [String: Set<PlaybackMethod>] = [:] {
+        didSet { for (name, methods) in tried where methods.contains(.direct) { unreadable.insert(name) } }
+    }
+    /// Files that AVFoundation cannot show, by name, whoever found out. The trim screen could not either, so it needs a film made of
+    /// them. Unlike `tried` this stays when the video plays well in another way, because it is about the file.
+    var unreadable: Set<String> = []
     /// Why each of them failed.
     var reasons: [Way: PlaybackFailure] = [:]
     /// Files that are here and did not play in any way, by name. They are not loaded again.

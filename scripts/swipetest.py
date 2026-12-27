@@ -38,7 +38,8 @@ run options:
                                  (Debug builds only)
   --heavy-from N                 megabits a second from which a film is heavy (Debug builds only; default: that of the build)
   --app PATH                     test this LATV.app instead of the one in .build, to compare two builds
-  --network cellular|low         make the app believe it is on cellular or in Low Data Mode (Debug builds only)
+  --network wifi|cellular|low    make the app believe it is on such a network (Debug builds only). Without it the app sees the network of
+                                 the Mac, and with --fixed it is always wifi
   --video                        record the screen to run.mp4, to look at the page animation
 
 The run turns the app's own buffer display on, so the screenshots can be compared with the report: previous, current
@@ -158,8 +159,9 @@ def launch(udid, fresh=False, defaults=(), network=None, fixed=None, switches=()
             if var.get("key") in KEYS and var.get("value") and var.get("isEnabled") == "YES":
                 env["SIMCTL_CHILD_" + var.get("key")] = var.get("value")
                 passed.append(var.get("key"))
-    if network:
-        env["SIMCTL_CHILD_SIMULATED_NETWORK"] = network
+    # A Mac on the hotspot of a phone would make the app save data, and the runs of the fixed list would not compare
+    if network or fixed:
+        env["SIMCTL_CHILD_SIMULATED_NETWORK"] = network or "wifi"
     r = subprocess.run(["xcrun", "simctl", "launch", "--terminate-running-process", udid, bundle,
                         *(["-FixedFeed", fixed[0]] if fixed else []), *(["-FixedHosts", fixed[1]] if fixed and fixed[1] else []),
                         *switches], env=env, capture_output=True)
@@ -711,7 +713,7 @@ def main():
     p.add_argument("--out")
     p.add_argument("--query", default="train")
     p.add_argument("--ids")
-    p.add_argument("--network", choices=["cellular", "low"])
+    p.add_argument("--network", choices=["wifi", "cellular", "low"])
     p.add_argument("--keep", action="store_true")
     p.add_argument("--fixed", action="store_true")
     p.add_argument("--kinds", type=fixedfeed.kinds_of, default=())

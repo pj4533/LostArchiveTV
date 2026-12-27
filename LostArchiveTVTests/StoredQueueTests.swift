@@ -256,6 +256,21 @@ struct StoredQueueTests {
 
     // MARK: - Who has a film
 
+    /// The one on screen decides who gets the converter and the connections. A film that was left ready kept its rank for good.
+    @Test func swiping_changesThePriorityOfFilmsThatAreReady() async throws {
+        let scene = try await stored(try await FilmScene("ordinary.mp4"))
+        defer { scene.end() }
+        scene.queue.start()
+        await eventually("plays") { scene.queue.current?.identifier == "odd" && scene.queue.current?.isReady == true }
+        let odd = try #require(scene.queue.current)
+        #expect(odd.toldPriority == .current)
+        scene.queue.advance()
+        await eventually("is left", within: 3) { odd.toldPriority == .neighbour }
+        #expect(odd.isReady || odd.isPrimed)
+        scene.queue.goBack()
+        await eventually("is back", within: 3) { odd.toldPriority == .current }
+    }
+
     @Test func noSessionOutlivesItsSlots() async throws {
         let scene = try await scene()
         defer { scene.end() }

@@ -8,6 +8,7 @@
 
 import AVFoundation
 import Foundation
+import os
 import Testing
 @testable import LATV
 
@@ -39,11 +40,12 @@ struct IndexCauseQueueTests {
 
     /// A list in which the lookup of `odd` asks the real table, with what is known of the file by then.
     private func scene(_ films: FilmScene, _ causes: Set<MethodRouter.IndexedCause>, names: [String] = ["odd"] + good, start: Double = 0, seconds: Double? = nil,
-                       others: [URL] = [], largeFrom: Int64 = 5_000_000, configure: (inout PlaybackQueue.Configuration) -> Void = { _ in }) async throws -> Scene {
+                       others: [URL] = [], largeFrom: Int64 = 5_000_000, methods: Set<PlaybackMethod> = [.direct, .indexed],
+                       configure: (inout PlaybackQueue.Configuration) -> Void = { _ in }) async throws -> Scene {
         let good = try await QueueTestClips.shared.clip(seconds: 30), server = try await TestVideoServer.start(serving: good), library = Library(good: good)
         let url = try films.web.url(), places = others + [url], permanent = url.deletingLastPathComponent().appending(path: "permanent.mp4")
         let file = ArchiveFile(name: "film.mp4", format: "h.264", size: nil, length: seconds.map { "\($0)" })
-        var settings = MethodRouter.Settings(methods: [.direct, .indexed], indexed: causes)
+        var settings = MethodRouter.Settings(methods: methods, indexed: causes)
         settings.indexedFromIndexBytes = largeFrom
         let kinds = KindCache(url: FileManager.default.temporaryDirectory.appending(path: "kinds-\(UUID().uuidString).json"), delay: 60)
         var configuration = PlaybackQueue.Configuration.quick
@@ -232,6 +234,59 @@ struct IndexCauseQueueTests {
         #expect(gaps == 0 && hadRival, "the player was given up \(gaps) times")
         try await expectHeard(odd)
         #expect(odd.attempts == 0 && odd.failures.isEmpty)
+    }
+
+    /// The file wins the race to the first picture while the film with its sound still loads. It must not end the film with that: nothing
+    /// would start it again, and the video would stay silent.
+    @Test func silentSound_comesAlsoWhenTheFileIsReadyFirst() async throws {
+        guard #available(iOS 27.0, *) else { return }
+        // Only what the app itself reads of the file is held back, and that is what the film is made of
+        let isOpen = OSAllocatedUnfairLock(initialState: false), looks = OSAllocatedUnfairLock(initialState: 0)
+        let films = try await FilmScene("mp3-in-mp4.mp4") { request in
+            Self.isPlayer(request) || isOpen.withLock { $0 } ? .content : looks.withLock { $0 += 1; return $0 } > 3 ? .silence : .content
+        }
+        let scene = try await scene(films, [.silentSound])
+        defer { scene.end() }
+        scene.queue.start()
+        await eventually("moving, as the file") { scene.queue.current?.isReady == true && Self.time(of: scene.queue.current) > 0.1 }
+        let odd = try #require(scene.queue.current)
+        await eventually("the film loads beside it") { odd.rival != nil }
+        // The first source reports once more that it has all it needs, as at the end of its loading
+        scene.queue.firstDataArrived(odd)
+        scene.queue.loadSucceeded(odd)
+        #expect(odd.rival != nil, "The film with the sound was given up")
+        isOpen.withLock { $0 = true }
+        await eventually("the film takes over", within: 30) { odd.source?.method == .indexed && odd.isReady }
+        try await expectHeard(odd)
+    }
+
+    /// The mark of MP3 with the older Layer II inside, as in half of the real files. The index cannot carry it, and the packager can.
+    @Test func olderSoundWithTheSameMark_comesFromThePackager() async throws {
+        guard #available(iOS 27.0, *), PackagerLibrary.isIncluded else { return }
+        let scene = try await scene(try await FilmScene("carried-mp2.mp4"), [.silentSound], methods: [.direct, .indexed, .packagedCopy])
+        defer { scene.end() }
+        scene.queue.start()
+        await eventually("plays with the packager", within: 30) { scene.queue.current?.source?.method == .packagedCopy && scene.queue.current?.isReady == true }
+        try await expectHeard(try #require(scene.queue.current))
+    }
+
+    /// The user goes to another place while the film with the sound loads. It takes over there, and not where it began.
+    @Test func silentSound_comesWhereTheUserIsByThen() async throws {
+        guard #available(iOS 27.0, *) else { return }
+        let films = try await FilmScene("mp3-in-mp4.mp4")
+        let scene = try await scene(films, [.silentSound])
+        defer { scene.end() }
+        scene.queue.start()
+        await eventually("moving, as the file") { scene.queue.current?.isReady == true && Self.time(of: scene.queue.current) > 0.1 }
+        let odd = try #require(scene.queue.current), length = try #require(odd.player?.currentItem?.duration.seconds)
+        await eventually("the film loads beside it") { odd.rival != nil }
+        let first = try #require(odd.rival), place = length * 0.8
+        try #require(place > 4)
+        odd.player?.pause()
+        await odd.player?.seek(to: CMTime(seconds: place, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        #expect(odd.rival === first)
+        await eventually("the film takes over", within: 30) { odd.source?.method == .indexed && odd.isReady }
+        #expect(Self.time(of: odd) > place - 1.5, "It went back to \(Self.time(of: odd))")
     }
 
     /// The user leaves while the film with the sound still loads. Coming back must not bring the silent player again.

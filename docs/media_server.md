@@ -3,8 +3,9 @@
 Some films cannot be given to AVPlayer as an address of the Internet Archive. The app makes small fragments of them and hands
 them over from a web server inside the app, on 127.0.0.1. The code is in `LostArchiveTV/Services/Media/`.
 
-The queue and the trim screen use it through `FilmSession`, see [playback_methods.md](playback_methods.md). **The methods that need
-it are switched off**, so the released app opens no port.
+The queue and the trim screen use it through `FilmSession`, see [playback_methods.md](playback_methods.md). The methods that need
+it are on, see "What is on" there: each film in pieces opens a port of its own on 127.0.0.1, which only this device can reach, and
+closes it with its last owner. An ordinary video opens none.
 
 ## Parts
 

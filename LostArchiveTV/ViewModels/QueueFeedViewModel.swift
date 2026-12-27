@@ -147,7 +147,7 @@ class QueueFeedViewModel: BaseVideoViewModel {
     /// The whole file, except for films that AVFoundation cannot read itself: of those, the part that is on screen.
     override var currentClipSource: ClipSource? {
         guard let slot = feedQueue.current, let source = slot.source, let session = slot.session,
-              source.needsPieces || slot.tried[source.file.name]?.contains(.direct) == true,
+              source.needsPieces || slot.unreadable.contains(source.file.name),
               let place = currentVideoTime?.seconds, place.isFinite else { return super.currentClipSource }
         return .film(session.clip(at: place, films: feedQueue.configuration.films))
     }

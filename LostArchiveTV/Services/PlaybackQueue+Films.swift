@@ -210,13 +210,18 @@ extension PlaybackQueue {
         slot === current ? .current : liveIDs.contains(slot.id) ? .neighbour : .stock
     }
 
-    /// From `checkDeadlines`, while a film loads: a swipe can bring it nearer, and then its bytes go first.
-    func tellPriority(_ slot: QueueSlot) {
-        guard let session = slot.session else { return }
-        let priority = priority(of: slot)
-        guard slot.toldPriority != priority else { return }
-        slot.toldPriority = priority
-        session.use(priority)
+    /// After every plan and from `checkDeadlines`: a swipe brings a film nearer or takes it away, whatever state it is in. A film that was
+    /// left and still counted as the one on screen would take the converter and the connections from the one that is there now.
+    func tellPriorities() {
+        let told = allSlots.filter { $0.session != nil }
+        // Two slots with the same video share its film, and the more urgent one decides
+        let highest = Dictionary(told.compactMap { slot in slot.session.map { (ObjectIdentifier($0), priority(of: slot)) } }, uniquingKeysWith: max)
+        for slot in told {
+            guard let session = slot.session, let priority = highest[ObjectIdentifier(session)], slot.toldPriority != priority else { continue }
+            slot.toldPriority = priority
+            session.use(priority)
+        }
+        for slot in allSlots { slot.rival?.use(priority(of: slot)) }
     }
 
     /// What a player of a film needs, and a player of a file does not.
