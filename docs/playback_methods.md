@@ -64,6 +64,8 @@ What a stored slot does differently is in `PlaybackQueue+Films`.
 - **Starved is not failed.** While a piece is missing that somebody asked for, the video is late: no deadline runs, no nudge, no
   attempt is counted, and an item that ends then gets a new one at the same place (`EVT slot_starved`). In Home it is slow like
   any other, so ready videos can go ahead of it.
+- **A piece that cannot be made is not awaited.** The film has failed then, as soon as its player needs that piece, and the slot goes on at
+  the same place in the next way (`leavesBrokenFilm`).
 - **Stuck with everything there** is a failure of the method: nothing comes for a piece with nonsense in it.
 - No server rival and no small copy: the store changes servers for each range, and holds the data itself.
 - **Primed without a player.** An indexed film further away gets its first pieces and its first picture from `FilmSession.prepare`. It
@@ -78,10 +80,12 @@ What a stored slot does differently is in `PlaybackQueue+Films`.
 - **List rows** open and prepare the film and hand their place among its owners to the slot. Rows of files hand over their players.
 - **The background.** `LostArchiveTVApp` suspends and resumes `FilmSessions`. After every absence each film gets a new player at the same
   place, because nobody can tell which player had asked a closed port. The last picture stays until the new one shows something.
+- **A film that stands still keeps its picture.** When its item dies while it waits, the last picture stays until the next one has one.
+- **New addresses.** The store goes on with those of the latest lookup, also for a film that is running (`RangeStore.use`).
 - **Another network and a media services reset** leave the film alone. The store starts over piece by piece.
 - **Memory.** A session counts once, however many slots show it. The store is a holder of its own at `MemoryLedger`, with at most a
-  quarter of the budget and 48 MB. At most two films of 4 Mbit/s and more wait in the stock. After a memory warning films without a
-  player give up their pieces and load again, mostly from disk.
+  quarter of the budget and 48 MB. A film that has not loaded yet is counted with 10 seconds at its bit rate, so the memory decides how many
+  heavy ones wait in the stock. After a memory warning films without a player give up their pieces and load again, mostly from disk.
 - **Double speed** loads 16 s ahead instead of 8, and 6 s in the player instead of 3.
 
 `FilmFailure` translates what a film or the store throws:
@@ -155,7 +159,8 @@ As of 26 December 2026:
 - Nothing of this has run on a phone.
 - A feed in which every video is a stored film, a quarter of them with a very high bit rate, runs dry after about three minutes of flicking: in
   the simulator, 27 to 31 of 156 swipes landed on a film that was not ready (`swipetest.py run --fixed --kinds soundApart,largeIndex,heavy,relabelled`).
-  At most 8 films are prepared at a time (`mostPreparing`), which helped but was not all. With ordinary videos between them it does not happen.
+  At most 8 films are prepared at a time (`mostPreparing`), which helped but was not all. Films whose servers have been silent for 8 seconds
+  leave their place to others (`silentAfter`), and in Home they go back to the feed. With ordinary videos between them it does not happen.
 
 ## Tests
 
