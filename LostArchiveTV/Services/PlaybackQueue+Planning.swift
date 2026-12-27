@@ -202,7 +202,9 @@ extension PlaybackQueue {
         countStore()
         forgetEmptyMarks()
         shareData()
-        let wanted = shortageBegan != nil ? [] : interleave(stockWindow(upcoming, depth.travel), stockWindow(passed, depth.other), isEven: false)
+        let widest = depth.travel > 0 ? network.primed(maximum: configuration.primeDepth) + configuration.flickExtra + configuration.roomyExtra : 0
+        let wanted = shortageBegan != nil ? [] : interleave(stockWindow(upcoming, depth.travel, finishing: widest),
+                                                            stockWindow(passed, depth.other, finishing: widest), isEven: false)
             .filter { !liveIDs.contains($0.id) }
         let (stock, keptData) = affordable(wanted, others: interleave(upcoming, passed, isEven: false))
 
@@ -272,7 +274,6 @@ extension PlaybackQueue {
         plannedBytes = most
         let limit = max(most / 4, most - heldBytes(of: liveSlots))
         var bytes: Int64 = 0
-        var heavy = Set<String>()
         /// A little more to stay than to come in. Otherwise one that turns out larger than expected is loaded for nothing.
         func fits(_ size: Int64, isLoaded: Bool) -> Bool {
             guard bytes + size <= (isLoaded ? limit / 4 * 5 : limit) else { return false }
@@ -282,13 +283,9 @@ extension PlaybackQueue {
         var kept = Set<UUID>()
         let stock = wanted.filter { slot in
             if slot.isPrimed, let data = holding(slot), !counted.insert(data).inserted { return true }
-            let film = heavyFilm(slot)
-            if let film, !heavy.contains(film), heavy.count >= Self.heavyFilms { return false }
             let held = heldBytes(of: slot)
             let known = slot.isPrimed && held > 0 ? held : slot.knownBytes
-            guard fits(known ?? typicalBytes, isLoaded: slot.isPrimed || slot.state == .buffering) else { return false }
-            if let film { heavy.insert(film) }
-            return true
+            return fits(known ?? expectedBytes(of: slot), isLoaded: slot.isPrimed || slot.state == .buffering)
         }
         kept.formUnion(stock.map(\.id))
         let tried = Set(wanted.map(\.id)).union(liveIDs)
@@ -305,14 +302,19 @@ extension PlaybackQueue {
 
     // MARK: - What is held
 
-    /// Heavy films in the stock at the same time, and from how many bits a second a film is one. Two groups of pictures of such a
-    /// film can take 24 MB. Only films from the byte store: the others stop by their size.
-    private static let heavyFilms = 2
+    /// From how many bits a second a film from the byte store is heavy, and how much of it the first two pieces can be: two groups of
+    /// pictures, which are up to 8 seconds each in most films of the Archive, and no more than 24 MB.
     private static let heavyBitrate = 4_000_000.0
+    private static let heavySeconds = 16.0
+    private static let mostHeavyBytes: Int64 = 24_000_000
 
-    private func heavyFilm(_ slot: QueueSlot) -> String? {
-        guard slot.isStored, let file = slot.source?.file, file.averageBitrate ?? 0 >= Self.heavyBitrate else { return nil }
-        return "\(slot.identifier)/\(file.name)"
+    /// What a video is expected to hold once its first seconds are loaded, as long as nobody has seen it. A heavy film counts by its
+    /// bit rate until then. There used to be only two of them in the stock, whatever the memory: in a feed with many such films the
+    /// others waited without loading, the ready videos went ahead of them, and a run of flicks ended on a row of films that had
+    /// nothing. They are prepared like all others now, and it is the memory that sets the limit.
+    func expectedBytes(of slot: QueueSlot) -> Int64 {
+        guard slot.isStored, let bitrate = slot.source?.file.averageBitrate, bitrate >= Self.heavyBitrate else { return typicalBytes }
+        return max(typicalBytes, min(Self.mostHeavyBytes, Int64(bitrate / 8 * Self.heavySeconds)))
     }
 
     /// What holds the data of a slot. Several slots can have it in common: a film from the byte store is in its session,
@@ -439,14 +441,19 @@ extension PlaybackQueue {
     }
 
     /// Slow videos do not use up the count, wherever they are by now: in Home the others go ahead of them.
-    private func stockWindow(_ slots: [QueueSlot], _ depth: Int) -> [QueueSlot] {
+    ///
+    /// - Parameter widest: the most that `depth` can be. It is larger while the user flicks and while there is memory to spare, and
+    ///   both end from one moment to the next. A film whose first seconds were on their way then lost its place, and all that had
+    ///   arrived for it went with its session: four in ten were begun twice. So one that is being prepared within the widest stock
+    ///   finishes. It takes no player, and whether it may keep what it loads is still decided by the memory.
+    private func stockWindow(_ slots: [QueueSlot], _ depth: Int, finishing widest: Int) -> [QueueSlot] {
         var count = 0
-        return slots.prefix(depth * 2).filter { slot in
+        return slots.prefix(max(depth, widest) * 2).enumerated().filter { place, slot in
             if slot.isUnavailable { return false }
-            if slot.isSlow { return true }
-            count += 1
-            return count <= depth
-        }
+            if slot.isSlow, place < depth * 2 { return true }
+            if !slot.isSlow { count += 1 }
+            return count <= depth && place < depth * 2 || slot.isPreparing && count <= widest
+        }.map(\.element)
     }
 
     /// The very first video has the connection to itself and its neighbours. Somebody is looking at a loading screen.

@@ -5,6 +5,7 @@
 
 import AVFoundation
 import Foundation
+import os
 import Testing
 import UIKit
 @testable import LATV
@@ -84,11 +85,12 @@ struct StoredMemoryTests {
     ///   - bitrate: what the metadata says.
     private func scene(_ method: PlaybackMethod = .indexed, budget: Int64, names: [String] = (0..<60).map { "film\($0)" },
                        isLarge: Bool = true, pace: Int? = nil, bitrate: Double? = nil, network: NetworkConditions = NetworkConditions(),
+                       script: @escaping RangeServer.Script = { _ in .content },
                        configure: (inout PlaybackQueue.Configuration) -> Void = { _ in }) async throws -> Scene {
         // A plain file with sound for those that are played directly
         let data = !isLarge ? try Data(contentsOf: try await QueueTestClips.shared.clip(seconds: 30)) : try await Self.film.value
         let seconds = !isLarge ? 30.0 : 40
-        let films = try await FilmScene(content: data, pace: pace)
+        let films = try await FilmScene(content: data, pace: pace, script: script)
         // The system opens only a few connections to one server, and each file keeps one for as long as it has a player
         var servers = [films.web]
         if method == .direct, isLarge { for _ in 0..<11 { servers.append(try await RangeServer(data, pace: pace)) } }
@@ -211,17 +213,62 @@ struct StoredMemoryTests {
         #expect(scene.held == scene.films.films.heldBytes)
     }
 
-    /// The pieces of a heavy film are large, so only the nearest two are prepared beyond the videos that have a player.
-    @Test func heavyFilms_areTwoInTheStock() async throws {
+    /// Heavy films are prepared like all others while their pieces fit. There used to be two of them in the stock, whatever the memory:
+    /// in a feed with many of them the others waited with nothing loaded, and a run of flicks ended on a row of those.
+    @Test func heavyFilms_fillTheStock_whileTheMemoryAllows() async throws {
         let scene = try await scene(budget: 800 * megabyte, bitrate: 5_000_000)
         defer { scene.end() }
         scene.queue.start()
-        await eventually("two", within: 30) { scene.stock.filter(\.isPrimed).count == 2 }
-        await always("no more", for: 2) { scene.stock.count <= 2 }
-        let nearest = Array(scene.queue.ahead.filter { !scene.queue.liveIDs.contains($0.id) }.prefix(2))
-        #expect(nearest.allSatisfy { $0.isPrimed })
+        await eventually("more than two", within: 40) { scene.stock.filter(\.isPrimed).count >= 6 }
+    }
+
+    /// Nobody knows how large the first pieces of a heavy film are before they are here, so until then it counts by its bit rate, and
+    /// only as many are begun as would fit with that.
+    @Test func heavyFilms_countByTheirBitRate_untilTheirPiecesAreKnown() async throws {
+        let budget = 80 * megabyte, scene = try await scene(budget: budget, pace: 2_000_000, bitrate: 12_000_000)
+        defer { scene.end() }
+        scene.queue.start()
+        await eventually("a film is looked up") { scene.queue.ahead.first?.source != nil }
+        // 16 seconds at 12 Mbit/s
+        #expect(try scene.queue.expectedBytes(of: #require(scene.queue.ahead.first)) == 24 * megabyte)
+        var most = 0
+        await eventually("they are prepared all the same", within: 60) {
+            most = max(most, scene.queue.allSlots.filter(\.isPreparing).count)
+            return scene.stock.filter(\.isPrimed).count >= 5
+        }
+        // Four of them would be more than the whole budget, and the videos with a player have their part of it. Counted like any
+        // other video, five were begun at once.
+        #expect(most <= 3, "\(most) at a time")
+    }
+
+    /// While the user flicks, the stock reaches further, and two seconds later it does not. A film that was being prepared out there
+    /// lost everything that had arrived for it, and began again when the next flick came.
+    @Test func filmBeingPrepared_finishes_whenTheStockBecomesSmaller() async throws {
+        // The server says nothing for a while, so that no film can be finished before the flicks are over
+        let isSilent = OSAllocatedUnfairLock(initialState: false)
+        let scene = try await scene(budget: 400 * megabyte, isLarge: false, script: { _ in isSilent.withLock { $0 } ? .silence : .content }) {
+            $0.primeDepth = 5; $0.primeOther = 0; $0.flickExtra = 4; $0.roomyExtra = 0
+        }
+        defer { scene.end() }
+        scene.queue.start()
+        await eventually("the stock is there", within: 40) {
+            scene.queue.current?.isReady == true && scene.queue.readyAhead(2) && scene.queue.ahead.prefix(5).allSatisfy(\.isSwipeReady)
+        }
+        #expect(scene.queue.ahead.dropFirst(5).allSatisfy { !$0.isPreparing && !$0.holdsData })
+
+        isSilent.withLock { $0 = true }
         scene.queue.advance()
-        await eventually("the next one follows", within: 20) { scene.stock.filter(\.isPrimed).count == 2 && scene.queue.ahead[4].holdsData }
+        scene.queue.advance()
+        #expect(scene.queue.isFlicking)
+        var begun: [QueueSlot] = []
+        await eventually("films further away begin", within: 1.5) {
+            begun = scene.queue.ahead.dropFirst(5).filter(\.isPreparing)
+            return begun.count >= 2
+        }
+        await always("they go on after the flicks", for: 3) { begun.allSatisfy { $0.isPreparing || $0.isPrimed } }
+        #expect(!scene.queue.isFlicking)
+        isSilent.withLock { $0 = false }
+        await eventually("and are there for the next flick", within: 40) { begun.allSatisfy(\.isPrimed) }
     }
 
     /// Without the switch they are files like any other.
