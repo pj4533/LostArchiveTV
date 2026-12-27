@@ -102,7 +102,9 @@ No error of a film, the store or the server in the app is proof against a video.
   its times starting at 0 (`ClipFile`). Its timeline then covers that part only. Every other video is downloaded whole, as before.
 - **AirPlay.** An Apple TV cannot reach a server inside the app, so a stored film keeps its picture on the phone
   (`allowsExternalPlayback = false`) and sends the sound to the route. While AirPlay is in use, the router puts direct first where
-  it can (`ExternalRoute`), for videos looked up from then on.
+  it can (`ExternalRoute`). When AirPlay starts, the videos that are looked up already follow, the one on screen at the same place
+  (`PlaybackQueue+Route`). When it ends, only those that have not loaded change back. A loudspeaker with AirPlay looks like a television to
+  the app, so there too direct goes first. A film with no direct way stays on the phone.
 - **Now Playing** is the same: every item gets the video's title as `externalMetadata` (`setTitle`). Without it the system had none for
   most files and for no list of pieces. Read from the log of `mediaremoted` in the simulator, not checked on a phone.
 - **VoiceOver** says the same for both: Loading, Playing, Paused, Not available. `PlayerAccessibilityTests` compares them.
@@ -122,6 +124,8 @@ those that need to know more than the metadata say, then packaged copies, conver
 2. With `-Methods direct` the new build is no slower than the old one (gate F), and swipes to prepared stored videos land in time.
 3. On real examples the new method is better, picture and sound, in four of five pairs, or plays all five where direct plays none.
 4. Trimming works for it, and it survives the background.
+5. With a real Apple TV: a video that plays when AirPlay starts, and the next ones, show their picture on the television. No simulator can
+   show that.
 
 ## Before a release
 

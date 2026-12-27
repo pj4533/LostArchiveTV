@@ -138,6 +138,8 @@ extension PlaybackQueue {
             }
             if !isPlayable { useNextSource(slot) }
             noteProbe(slot)
+            // The answer can be from before
+            if slot.loadStarted < routeChanged { followRoute([slot]) }
         } else {
             resolved.session?.release()
             resolved.rowLoad?.stop()

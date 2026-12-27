@@ -26,6 +26,7 @@ final class RowPreparer {
         // What the result depends on
         let conditions: NetworkConditions
         let startsAtBeginning: Bool
+        let isExternal: Bool
         /// Set once it is looked up.
         var found: ResolvedVideo?
         /// While its first seconds load.
@@ -84,6 +85,8 @@ final class RowPreparer {
     var primerPatience = AssetPrimer.Patience()
     /// The network as the queue sees it.
     var conditions: () -> NetworkConditions = { NetworkConditions() }
+    /// AirPlay changes the order of the ways to play a video.
+    var isExternal: () -> Bool = { ExternalRoute.shared.hasExternalRoute }
 
     /// The setting that decides where videos start.
     var startsAtBeginning: () -> Bool = { PlaybackPreferences.shared.alwaysStartAtBeginning }
@@ -231,7 +234,7 @@ final class RowPreparer {
                   let holder = holder(slot), !watched.contains(holder) else { continue }
             if let old = entries[slot.identifier] { drop(slot.identifier, old.id) }
             let found = ResolvedVideo(video: video, sources: slot.sources.sorted { a, _ in a == slot.source }, stillFrames: slot.stillFrames)
-            var entry = Entry(lookup: Task { found }, conditions: conditions(), startsAtBeginning: startsAtBeginning())
+            var entry = Entry(lookup: Task { found }, conditions: conditions(), startsAtBeginning: startsAtBeginning(), isExternal: isExternal())
             entry.found = found
             entry.primed = PrimedStart(time: time, bytes: slot.heldBytes)
             entry.picture = slot.picture
@@ -270,7 +273,7 @@ final class RowPreparer {
 
     private func isValid(_ entry: Entry) -> Bool {
         entry.conditions == conditions() && Date().timeIntervalSince(entry.date) < Self.lifetime
-            && entry.startsAtBeginning == startsAtBeginning()
+            && entry.startsAtBeginning == startsAtBeginning() && entry.isExternal == isExternal()
     }
 
     // MARK: - Preparing
@@ -330,7 +333,7 @@ final class RowPreparer {
     private func prepare(_ row: ArchiveIdentifier, _ conditions: NetworkConditions) {
         let name = row.identifier
         let lookup = Task { [lookUp] in try await lookUp(FeedDescriptor(identifier: row)) }
-        let entry = Entry(lookup: lookup, conditions: conditions, startsAtBeginning: startsAtBeginning())
+        let entry = Entry(lookup: lookup, conditions: conditions, startsAtBeginning: startsAtBeginning(), isExternal: isExternal())
         makeRoom()
         entries[name] = entry
         log("row_begun", name, entry.id)

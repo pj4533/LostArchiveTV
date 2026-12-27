@@ -333,6 +333,54 @@ struct StoredPrimingTests {
         #expect(most >= configuration.parallelLoads, "\(most) at a time")
     }
 
+    // MARK: - AirPlay
+
+    /// A television cannot reach the server in this app. So the films that were looked up before it was connected change to the file, the
+    /// one on screen where it is, and those in the stock although they are loaded.
+    @Test func filmsFollowTheRoute() async throws {
+        let films = try await FilmScene("ordinary.mp4"), url = try films.web.url()
+        let outputs = OSAllocatedUnfairLock<[AVAudioSession.Port]>(initialState: [.builtInSpeaker]), center = NotificationCenter()
+        let route = ExternalRoute(outputs: { outputs.withLock { $0 } }, center: center)
+        func connect(_ port: AVAudioSession.Port) {
+            outputs.withLock { $0 = [port] }
+            center.post(name: AVAudioSession.routeChangeNotification, object: nil)
+        }
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.films = films.films
+        configuration.probe = FilmProbe(kinds: Self.kinds(), store: films.store)
+        configuration.methods = [.direct, .indexed]
+        configuration.route = route
+        let names = (1...40).map { "film\($0)" }
+        let queue = PlaybackQueue(source: ListFeedSource(items: { identifiers(names) }), configuration: configuration,
+                                  connectivity: AsyncStream { $0.yield(NetworkConditions()) }) { descriptor in
+            let file = ArchiveFile(name: "\(descriptor.identifier.identifier).mp4", format: "h.264", size: nil, length: nil)
+            let stored = PlaybackSource.stored(file: file, method: .indexed, mirrors: [url], download: url)
+            let direct = PlaybackSource.direct(file: file, url: url, download: url)
+            // As `MethodRouter` does for a film whose sound is far from its picture. The third has no direct way.
+            let sources = descriptor.identifier.identifier == "film3" ? [stored] : route.hasExternalRoute ? [direct, stored] : [stored, direct]
+            return ResolvedVideo(video: Self.video(file, url, sources, start: 0), sources: sources)
+        }
+        defer { queue.endSession() }
+        queue.start()
+        func stock() -> [QueueSlot] { queue.ahead.filter { !queue.liveIDs.contains($0.id) && $0.isPrimed } }
+        await eventually("plays, with a stock", within: 40) { Self.time(of: queue.current) > 1.5 && stock().count >= 4 }
+        #expect(queue.allSlots.allSatisfy { $0.source?.isStored ?? true })
+        let current = try #require(queue.current), prepared = stock(), place = Self.time(of: current)
+
+        connect(.airPlay)
+        await eventually("goes on from the file") { current.source?.method == .direct && current.isReady && Self.time(of: current) > place + 0.5 }
+        #expect(queue.current === current && current.player?.allowsExternalPlayback == true && current.attempts == 0)
+        #expect(current.startTime > place - 1.01 && current.startTime < place + 1.5, "from \(current.startTime) after \(place)")
+        await eventually("the others follow") { queue.allSlots.allSatisfy { $0.source?.isStored != true || $0.identifier == "film3" } }
+        #expect(queue.allSlots.first { $0.identifier == "film3" }?.source?.isStored == true, "It has no other way")
+        await eventually("and are prepared again", within: 40) { prepared.prefix(3).allSatisfy(\.isSwipeReady) }
+
+        // Back on the phone, what is loaded stays as it is, and the rest is played as before
+        connect(.builtInSpeaker)
+        await eventually("the last ones change back") { queue.allSlots.last { $0.source != nil }?.source?.isStored == true }
+        #expect(current.source?.method == .direct && current.isReady && prepared[0].source?.method == .direct)
+    }
+
     // MARK: - A look into the file
 
     /// What a lookup gives for `odd`, with what is known about the file by then: the real table, from the real cache.

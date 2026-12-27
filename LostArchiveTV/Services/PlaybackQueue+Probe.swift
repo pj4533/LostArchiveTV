@@ -115,12 +115,17 @@ extension PlaybackQueue {
         configuration.inspector.record.noteAddresses(of: slot.identifier, sources)
         guard isUntouched, slot.source?.method == .direct, first.way != slot.source?.way, slot.state != .waiting,
               first.file.name == slot.video?.mp4File.name else { return }
-        Logger.videoPlayback.notice("\(slot.identifier) is played as \(first.method.rawValue) after a look into the file")
-        SwipeMetrics.event("slot_rerouted", ["feed": configuration.feedName, "id": slot.identifier, "method": first.method.rawValue])
+        change(slot, to: first)
+    }
+
+    /// Nothing has failed, and another way is better now.
+    func change(_ slot: QueueSlot, to source: PlaybackSource) {
+        Logger.videoPlayback.notice("\(slot.identifier) is played as \(source.method.rawValue) from now on")
+        SwipeMetrics.event("slot_rerouted", ["feed": configuration.feedName, "id": slot.identifier, "method": source.method.rawValue])
         park(slot)
         // Its requests would go on for a minute, also without a player
         if let old = slot.video?.asset, !allSlots.contains(where: { $0 !== slot && $0.video?.asset === old }) { old.cancelLoading() }
-        if setSource(slot, first) {
+        if setSource(slot, source) {
             slot.forgetData()
             slot.state = .idle
         } else {

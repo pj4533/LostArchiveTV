@@ -131,6 +131,8 @@ final class PlaybackQueue: ObservableObject {
         var backoff = [1.0, 2, 4, 8, 15, 30, 60]
         /// The ways to play a file that are switched on.
         var methods = MethodRouter.Settings.app.methods
+        /// Whether AirPlay is in use, which changes the order of the ways. Whoever looks videos up must go by the same one.
+        var route = ExternalRoute.shared
         /// The films that are played from the byte store.
         var films = FilmSessions.shared
         /// Looks into files whose metadata says too little.
@@ -267,6 +269,11 @@ final class PlaybackQueue: ObservableObject {
     private(set) var pausedAt: Double?
     private var wasFlicking = false
 
+    /// Looks up the ways of the videos again, see `routeDidChange`.
+    var rerouting: Task<Void, Never>?
+    /// When AirPlay last came or went.
+    var routeChanged = -Double.infinity
+
     private var ticker: Task<Void, Never>?
     private var networkTask: Task<Void, Never>?
     private var subscriptions: Set<AnyCancellable> = []
@@ -315,6 +322,13 @@ final class PlaybackQueue: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] note in MainActor.assumeIsolated { self?.interruptionDidChange(note) } }
             .store(in: &subscriptions)
+        // Without stored films the order never changes
+        if configuration.methods != [.direct] {
+            configuration.route.changes
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] isExternal in MainActor.assumeIsolated { self?.routeDidChange(isExternal: isExternal) } }
+                .store(in: &subscriptions)
+        }
         if configuration.mostBytes == nil {
             ledger.register(self, held: { [weak self] in self?.heldBytes ?? 0 }, changed: { [weak self] in self?.budgetChanged() })
         }
@@ -327,6 +341,7 @@ final class PlaybackQueue: ObservableObject {
         ticker?.cancel()
         networkTask?.cancel()
         returning?.cancel()
+        rerouting?.cancel()
     }
 
     // MARK: - Session
