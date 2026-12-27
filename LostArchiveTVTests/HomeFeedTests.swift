@@ -160,11 +160,6 @@ struct HomeFeedTests {
     }
 
     @Test
-    func thumbnails_canBeCounted_withoutADuration() {
-        #expect([Double.nan, .infinity, 0, 100, 1e300].map(VideoTrimViewModel.thumbnailCount) == [10, 10, 10, 20, 30])
-    }
-
-    @Test
     func trimming_pausesTheFeed_untilItEnds_whateverElseHappens() async throws {
         let model = try await makeModel()
         await playsSteadily(model.feedQueue)

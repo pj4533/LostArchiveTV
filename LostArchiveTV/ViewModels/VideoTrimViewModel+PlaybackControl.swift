@@ -17,32 +17,26 @@ extension VideoTrimViewModel {
     private func play() {
         guard player.currentItem != nil else { return }
         configureAudio()
-        
-        // Begin at the left handle, unless the playhead was left somewhere inside the selection
-        let time = player.currentTime()
-        let isInside = time >= startTrimTime && time.seconds < endTrimTime.seconds - 0.5
-        if lastDraggedRightHandle || !isInside {
-            playFromStart()
-        } else {
-            startPlaying()
+        change { timeline in
+            seek(to: timeline.beginPlaying())
+            return timeline.followPlayhead()
         }
-    }
-    
-    /// Also at the end of the selection, which plays in a loop.
-    func playFromStart() {
-        lastDraggedRightHandle = false
-        seekToTime(startTrimTime)
         startPlaying()
     }
     
-    private func startPlaying() {
-        isPlaying = true
-        shouldShowPlayButton = false
-        if player.rate == 0 { player.play() }
-        startPlayheadUpdateTimer()
+    /// At the end of the selection, which plays in a loop.
+    func playFromStart() {
+        seek(to: timeline.start)
+        change { $0.played(to: $0.start) }
+        startPlaying()
     }
     
-    /// The video has controls of the system as well, which start and stop the player themselves.
+    func startPlaying() {
+        isPlaying = true
+        if player.rate == 0 { player.play() }
+    }
+    
+    /// Headphones and the system start and stop the player themselves.
     func followPlayer() {
         let isRunning = player.rate > 0
         guard isRunning != isPlaying else { return }
@@ -51,33 +45,23 @@ extension VideoTrimViewModel {
     
     func pause() {
         player.pause()
-        stopPlayheadUpdateTimer()
         isPlaying = false
-        shouldShowPlayButton = true
     }
     
-    private func startPlayheadUpdateTimer() {
-        stopPlayheadUpdateTimer()
-        playheadUpdateTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updatePlayhead() }
+    /// Called by the player about thirty times a second.
+    func followPlayhead(_ time: CMTime) {
+        // Until the player has arrived, it still tells the old time
+        guard isPlaying, arrivals == seeks, time.isNumeric else { return }
+        if time.seconds >= timeline.end { playFromStart() } else { change { $0.played(to: time.seconds) } }
+    }
+    
+    /// To the place where playing begins
+    private func seek(to time: Double) {
+        seeker.stop()
+        seeks += 1
+        let seek = seeks
+        player.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor in self?.arrivals = max(seek, self?.arrivals ?? 0) }
         }
-    }
-    
-    private func updatePlayhead() {
-        guard isPlaying else { return }
-        let time = player.currentTime()
-        if time >= endTrimTime { playFromStart() } else { currentTime = time }
-    }
-    
-    private func stopPlayheadUpdateTimer() {
-        playheadUpdateTimer?.invalidate()
-        playheadUpdateTimer = nil
-    }
-    
-    func seekToTime(_ time: CMTime, fromHandleDrag: Bool = false) {
-        let time = min(max(time, .zero), assetDuration)
-        // At once, so that the playhead does not lag behind the finger
-        currentTime = time
-        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
     }
 }

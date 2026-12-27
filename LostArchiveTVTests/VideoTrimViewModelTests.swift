@@ -39,27 +39,24 @@ struct VideoTrimViewModelTests {
     }
     
     @Test
-    func timelineNearTheEnd_leavesRoomToMakeTheClipLonger() {
+    func openingNearTheEnd_leavesRoomToMakeTheClipLonger() {
         let trim = VideoTrimViewModel(assetURL: URL(fileURLWithPath: "/none.mp4"), currentPlaybackTime: time(599), duration: time(600))
-        let window = trim.calculateVisibleTimeWindow()
-        #expect(window == (575, 600))
-        trim.startLeftHandleDrag(position: 0)
-        trim.updateLeftHandleDrag(currentPosition: 0, timelineWidth: 300)
-        trim.endLeftHandleDrag()
-        #expect(trim.startTrimTime.seconds == 575 && trim.currentTime.seconds == 575)
+        let layout = trim.timeline.layout
+        #expect(trim.startTrimTime.seconds == 590 && trim.timeline.viewport.lower == 570)
+        #expect(layout.start > 100 && !layout.isStartPinned && !layout.isEndPinned)
     }
     
     /// Issue #166: VoiceOver moves the handles without dragging.
     @Test
     func handles_moveByOneSecond_withinTheVideo() {
         let trim = VideoTrimViewModel(assetURL: URL(fileURLWithPath: "/none.mp4"), currentPlaybackTime: time(0), duration: time(20))
-        trim.moveStart(by: 1)
-        trim.moveEnd(by: -1)
+        trim.move(.start, by: 1)
+        trim.move(.end, by: -1)
         #expect(trim.startTrimTime.seconds == 1 && trim.endTrimTime.seconds == 19)
-        trim.moveStart(by: -5)
-        trim.moveEnd(by: 5)
+        trim.move(.start, by: -5)
+        trim.move(.end, by: 5)
         #expect(trim.startTrimTime.seconds == 0 && trim.endTrimTime.seconds == 20)
-        trim.moveStart(by: 50)
+        trim.move(.start, by: 50)
         #expect(trim.startTrimTime.seconds == 19)
     }
     
@@ -146,23 +143,85 @@ struct VideoTrimViewModelTests {
     // MARK: - #115
     
     @Test
-    func thumbnails_coverTheVisiblePart() async throws {
+    func pictures_coverTheWholeVideo() async throws {
         let trim = VideoTrimViewModel(assetURL: try await download(), currentPlaybackTime: time(2), duration: time(20))
         await trim.prepareForTrimming()
-        #expect(await eventually { !trim.thumbnails.isEmpty && trim.thumbnails.allSatisfy { $0 != nil } })
+        #expect(await eventually { trim.pictures?.hasWholeVideo == true })
+        #expect(trim.pictures?.failed.isEmpty == true)
         trim.prepareForDismissal()
     }
     
-    /// The controls of the system on the video used to leave the trim screen thinking that it still played.
+    /// Headphones, for example. The trim screen used to think that the video still played.
     @Test
-    func controlsOnTheVideo_areFollowed() async throws {
+    func playingAndPausingFromOutside_isFollowed() async throws {
         let trim = VideoTrimViewModel(assetURL: try await download(), currentPlaybackTime: time(2), duration: time(20))
         await trim.prepareForTrimming()
         trim.togglePlayback()
         trim.player.pause()
-        #expect(await eventually(timeout: .seconds(3)) { !trim.isPlaying && trim.shouldShowPlayButton && trim.playheadUpdateTimer == nil })
+        #expect(await eventually(timeout: .seconds(3)) { !trim.isPlaying })
         trim.player.play()
-        #expect(await eventually(timeout: .seconds(3)) { trim.isPlaying && trim.playheadUpdateTimer != nil })
+        #expect(await eventually(timeout: .seconds(3)) { trim.isPlaying })
+        trim.prepareForDismissal()
+    }
+    
+    // MARK: - #211
+    
+    /// The clip is checked where it was changed.
+    @Test
+    func playing_afterTheEndWasMoved_showsTheNewEnd_andGoesOnFromTheStart() async throws {
+        let trim = VideoTrimViewModel(assetURL: try await download(), currentPlaybackTime: time(2), duration: time(20))
+        await trim.prepareForTrimming()
+        trim.move(.end, by: -8)
+        trim.togglePlayback()
+        #expect(trim.timeline.playhead == 9 && trim.isPlaying)
+        var seen: [Double] = []
+        #expect(await eventually(timeout: .seconds(10)) {
+            seen.append(trim.timeline.playhead)
+            return trim.timeline.playhead < 4 && trim.timeline.playhead > 2.2
+        })
+        #expect(seen.max() ?? 0 > 11.5 && seen.max() ?? 0 <= 12, "up to the end of the clip and no further")
+        #expect(!seen.contains { $0 > 4 && $0 < 9 } && seen.min() == 2 && trim.isPlaying)
+        trim.prepareForDismissal()
+    }
+    
+    @Test
+    func draggingAHandle_showsThePictureOfTheCut() async throws {
+        let trim = VideoTrimViewModel(assetURL: try await download(), currentPlaybackTime: time(0), duration: time(20))
+        await trim.prepareForTrimming()
+        trim.togglePlayback()
+        
+        // Act
+        let x = trim.timeline.layout.end + 9
+        trim.touchBegan(x: x)
+        #expect(trim.isPlaying, "it may be the first finger of two")
+        for step in 1...20 { trim.touchMoved(x: x - CGFloat(step * 6)) }
+        
+        // Assert
+        let end = trim.timeline.end
+        #expect(!trim.isPlaying && end < 14 && trim.timeline.dragged == .end)
+        // The finger rests, and the clock of the screen notices it
+        #expect(await eventually(timeout: .seconds(3)) { trim.timeline.held != nil })
+        #expect(trim.timeline.end == end)
+        trim.touchEnded()
+        #expect(trim.timeline.held == nil && trim.clock == nil && abs(trim.endTrimTime.seconds - end) < 0.001)
+        #expect(await eventually { abs(trim.player.currentTime().seconds - end) < 0.002 })
+        trim.prepareForDismissal()
+    }
+    
+    @Test
+    func pinchThatBeginsOnAHandle_letsTheVideoPlayOn() async throws {
+        let trim = VideoTrimViewModel(assetURL: try await download(), currentPlaybackTime: time(0), duration: time(20))
+        await trim.prepareForTrimming()
+        trim.togglePlayback()
+        let x = trim.timeline.layout.end + 9
+        trim.touchBegan(x: x)
+        for step in 1...20 { trim.touchMoved(x: x - CGFloat(step)) }
+        #expect(!trim.isPlaying && trim.canBeginTwoFingers)
+        trim.twoFingersBegan(centre: 200)
+        trim.twoFingersChanged(scale: 2, centre: 200, touches: 2)
+        trim.touchCancelled()
+        #expect(trim.isPlaying && !trim.timeline.hasChanges && abs(trim.timeline.viewport.span - 10) < 0.1)
+        trim.twoFingersEnded()
         trim.prepareForDismissal()
     }
     
@@ -177,7 +236,7 @@ struct VideoTrimViewModelTests {
         #expect(trim.isPlaying && trim.player.rate > 0)
         trim.prepareForDismissal()
         trim.prepareForDismissal()
-        #expect(!trim.isPlaying && trim.player.currentItem == nil && trim.playheadUpdateTimer == nil)
+        #expect(!trim.isPlaying && trim.player.currentItem == nil)
         #expect(!FileManager.default.fileExists(atPath: file.path))
     }
     
@@ -188,6 +247,7 @@ struct VideoTrimViewModelTests {
             let trim = VideoTrimViewModel(assetURL: try await download(), currentPlaybackTime: time(2), duration: time(20))
             await trim.prepareForTrimming()
             trim.togglePlayback()
+            trim.touchBegan(x: 50) // The clock runs
             trim.prepareForDismissal()
             released = trim
         }

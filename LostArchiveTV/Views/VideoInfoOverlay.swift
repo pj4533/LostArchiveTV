@@ -165,6 +165,8 @@ struct VideoInfoOverlay: View {
                         duration: trimStart.duration
                     )
                 }
+                // As large as an iPad allows
+                .presentationSizing(.page)
             } else {
                 // Fallback view (should never be seen)
                 Text("Preparing...")
