@@ -65,6 +65,18 @@ extension PlaybackQueue {
         begin(RivalLoad(source: source, start: slot.startTime, session: session, onChange: rivalHandler(for: slot, source)), for: slot, first)
     }
 
+    /// The video plays, or could at once, but without its sound. The film that has it starts beside, at the same place, and takes over
+    /// when it can play. So the picture goes on, and the few seconds that nobody has heard come once more.
+    func giveSound(_ slot: QueueSlot, _ source: PlaybackSource) {
+        guard slot.rival == nil, network.isSatisfied, memory == .normal, let first = slot.source,
+              slot === current || playerCount < configuration.mostPlayers,
+              let session = configuration.films.session(for: source.film, identifier: slot.identifier, start: slot.lastReading?.time ?? slot.startTime,
+                                                        statedSeconds: source.file.duration) else { return }
+        slot.hadRival = true
+        begin(RivalLoad(source: source, start: slot.lastReading?.time ?? slot.startTime, session: session, onChange: rivalHandler(for: slot, source)),
+              for: slot, first)
+    }
+
     /// Seconds of video that have arrived as bytes, with none of it loaded, before the other way starts.
     private static let starvedSeconds = 5.0
 

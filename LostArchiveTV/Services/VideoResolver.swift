@@ -19,6 +19,8 @@ struct PlaybackSource: Equatable, Sendable {
     let downloadURL: URL
     /// AVFoundation cannot read the file itself, or leaves its sound out. So a part of it can only be saved from the film.
     let needsPieces: Bool
+    /// The player shows the picture and leaves the sound out, without a word. Better than nothing.
+    var isSilent = false
     /// Tells the ways to play a video apart, also those of one file.
     let id: String
 
@@ -269,7 +271,13 @@ struct VideoResolver: Sendable {
         switch MethodRouter.routes(for: copies, kinds: kinds, settings: settings, decodes: decodes) {
         case .play(let routes):
             return routes.flatMap { route -> [PlaybackSource] in
-                guard route.method != .direct else { return direct.filter { $0.file.name == route.file.name } }
+                guard route.method != .direct else {
+                    return direct.filter { $0.file.name == route.file.name }.map {
+                        var source = $0
+                        source.isSilent = route.isSilent
+                        return source
+                    }
+                }
                 guard let (all, download) = places(route.file) else { return [] }
                 return [.stored(file: route.file, method: route.method, mirrors: all, download: download,
                                 needsPieces: route.method != .indexed || !MethodRouter.isReadWhole(kinds[route.file.name]))]

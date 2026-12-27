@@ -74,9 +74,12 @@ extension PlaybackQueue {
         let near = [current, ahead.first].compactMap { $0 }
         let candidates = network.isGenerous ? near + ahead.dropFirst() + behind.reversed() : near
         let wanted = candidates.filter { $0.probe == .wanted && $0.video != nil && !$0.isUnavailable }
-        // One that has shown nothing yet can still change its way. For the others the look only serves the next failure, and
-        // a look that hangs would keep the first kind waiting.
-        guard let slot = wanted.first(where: { !$0.hadPicture && !$0.isPrimed }) ?? wanted.first,
+        // One that has shown nothing yet can still change its way. For the others the look serves the next failure, or tells that the
+        // player leaves their sound out. A look that hangs would keep the first kind waiting, so the others come later, apart from the
+        // video on screen and the next one: whoever waits for a sound waits there.
+        let isNew = { (slot: QueueSlot) in !slot.hadPicture && !slot.isPrimed }
+        guard let slot = wanted.first(where: { slot in isNew(slot) && near.contains { $0 === slot } })
+                ?? wanted.first(where: { slot in near.contains { $0 === slot } }) ?? wanted.first(where: isNew) ?? wanted.first,
               network.isGenerous || slot === ahead.first || showsDistantSound(slot) else { return }
         // Everything else near the screen has what it needs. The video itself may be the one that does not come.
         let others = allSlots.filter { $0 !== slot && ($0 === current || liveIDs.contains($0.id)) }
@@ -113,9 +116,12 @@ extension PlaybackQueue {
         let isUntouched = slot.attempts == 0 && slot.failures.isEmpty && slot.tried.isEmpty && !slot.hadPicture && !slot.isPrimed
         slot.sources = sources
         configuration.inspector.record.noteAddresses(of: slot.identifier, sources)
-        guard isUntouched, slot.source?.method == .direct, first.way != slot.source?.way, slot.state != .waiting,
+        guard slot.source?.method == .direct, first.way != slot.source?.way, slot.state != .waiting,
               first.file.name == slot.video?.mp4File.name else { return }
-        change(slot, to: first)
+        if isUntouched { return change(slot, to: first) }
+        // It has shown its picture, and nobody would ever hear it: no failure comes from a player that leaves the sound out
+        guard first.isStored, !first.isSilent, slot.failures[first.id] == nil, sources.contains(where: { $0.id == slot.source?.id && $0.isSilent }) else { return }
+        if slot.isReady { giveSound(slot, first) } else { change(slot, to: first) }
     }
 
     /// Nothing has failed, and another way is better now.
