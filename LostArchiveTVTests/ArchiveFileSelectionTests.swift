@@ -107,8 +107,34 @@ struct PlayableFileSelectorTests {
     /// A favorite whose uploaded copy was removed is found again through the other copies.
     @Test
     func missingUploadedCopy_isReplacedByTheSameVideo() {
-        let files = ArchiveItem.bestOfComdex.filter { $0.name != "BestofCo99_64kb.mp4" } + ArchiveItem.gasolineAge
-        #expect(VideoResolver.file(ofFavorite: "BestofCo99_64kb.mp4", in: files)?.name == "BestofCo99.mp4")
+        let name = "BestofCo99_64kb.mp4", known = ArchiveItem.bestOfComdex.first { $0.name == name }
+        let files = ArchiveItem.bestOfComdex.filter { $0.name != name } + ArchiveItem.gasolineAge
+        #expect(VideoResolver.file(ofFavorite: name, known: known, in: files)?.name == "BestofCo99.mp4")
+        // By its name alone it could be anything
+        #expect(VideoResolver.file(ofFavorite: name, in: files) == nil)
+    }
+
+    /// A cut of an interview beside the whole one. As a copy it would never be offered, and it would be played in place of the whole one
+    /// when that one fails.
+    @Test
+    func uploadWithAnotherLength_isAVideoOfItsOwn() {
+        let whole = archiveFile("Interview.mp4", "MPEG4", size: 900_000_000, length: "3600")
+        for ending in ["_edit", "_64kb", "_256kb"] {
+            let cut = archiveFile("Interview\(ending).mp4", "MPEG4", size: 150_000_000, length: "600")
+            #expect(PlayableFileSelector.videos(in: [cut, whole]).map { $0.map(\.name) } == [[whole.name], [cut.name]])
+            #expect(PlayableFileSelector.copies(of: whole.name, in: [cut, whole]).map(\.name) == [whole.name])
+            // Its own copies stay with it, whether the upload is still in the list or not
+            let small = archiveFile("Interview\(ending).ia.mp4", "h.264 IA", length: "600.1", original: cut.name)
+            #expect(PlayableFileSelector.videos(in: [cut, whole, small]).map(\.count) == [1, 2])
+            #expect(PlayableFileSelector.videos(in: [whole, small]).map(\.count) == [1, 1])
+            // The favorite is gone, and what is left is another video
+            let other = archiveFile("Talk.mp4", "MPEG4", length: "60")
+            #expect(VideoResolver.file(ofFavorite: cut.name, known: cut, in: [whole, other]) == nil)
+            // Nobody knows how long it is
+            #expect(PlayableFileSelector.videos(in: [archiveFile(cut.name, "MPEG4", length: nil), whole]).count == 2)
+            // The same film once more
+            #expect(PlayableFileSelector.videos(in: [archiveFile(cut.name, "MPEG4", length: "3605"), whole]).count == 1)
+        }
     }
 
     @Test
