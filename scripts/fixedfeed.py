@@ -13,7 +13,7 @@ number, so two runs differ only in what the app does. The speeds are those of th
 second for each connection. One entry in twelve is on a first server that hardly sends anything.
 
 With --kinds the list is another one: the named kinds in turn, for films that the app plays from its byte store. They are
-ordinary, soundApart, largeIndex, heavy, relabelled and middle, most called like the causes in `MethodRouter`, and an entry has its
+ordinary, soundApart, largeIndex, heavy, relabelled, silentSound and middle, most called like the causes in `MethodRouter`, and an entry has its
 kind in its name. The first list never changes for this, so that new builds can still be compared with old ones. The entries of a list of kinds
 are spread over 21 servers, each with a port of its own, because the byte store counts connections and trouble by host and port.
 soundApart, largeIndex, heavy and middle are recognised by their metadata, relabelled only by the app's look into the file.
@@ -36,6 +36,7 @@ FILMS = {
     "heavy": (90, 9500, 2, "h.264"),             # more than 8 Mbit/s
     "relabelled": (300, 800, 4, "h.264"),        # HEVC marked hev1, which AVPlayer does not show
     "middle": (120, 6000, 4, "h.264"),           # 4 to 8 Mbit/s, for `swipetest.py --heavy-from`
+    "silentSound": (300, 800, 4, "MPEG4"),       # MP3 sound, which AVPlayer leaves out
 }
 KINDS = ("ordinary", *FILMS)
 PART = 24  # seconds that are encoded. The rest repeats them, which takes no time.
@@ -67,6 +68,13 @@ def make(path, n, seconds, rate, gap, kind=None):
     ff("-f", "lavfi", "-i", f"testsrc2=size=640x480:rate=30:duration={PART},hue=h={n * 45},noise=alls={noise}:allf=t:all_seed={n + 1},format=yuv420p",
        "-f", "lavfi", "-i", f"sine=frequency={220 + n * 60}:sample_rate=44100:duration={PART}",
        *picture, "-threads", 1, "-flags:v", "+bitexact", "-c:a", "aac", "-b:a", "64k", "-ac", 1, "-flags:a", "+bitexact", part)
+    if kind == "silentSound":  # joined as it is, MP3 would have a gap at each repeat
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-fflags", "+bitexact", "-stream_loop", "-1", "-i", part, "-f", "lavfi", "-i",
+                        f"sine=frequency=520:sample_rate=44100:duration={seconds}", "-map", "0:v", "-map", "1:a", "-t", str(seconds), "-c:v", "copy",
+                        "-c:a", "libmp3lame", "-b:a", "64k", "-flags:a", "+bitexact", "-movflags", "+faststart", whole], check=True, stdin=subprocess.DEVNULL)
+        os.remove(part)
+        os.rename(whole, path)
+        return
     tag = ["-tag:v", "hev1"] if kind == "relabelled" else []
     ff("-stream_loop", -1, "-i", part, "-t", seconds, "-c", "copy", *tag, "-movflags", "+faststart", whole)
     if kind == "soundApart":

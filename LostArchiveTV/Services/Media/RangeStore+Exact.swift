@@ -68,7 +68,11 @@ extension RangeStore {
     /// A small read is mostly the wait for its answer. A server that takes several times as long as the others is asked after them
     /// for a while: the index of a film is read in a dozen or more of these, one after the other.
     private func noteAnswer(_ seconds: Double, host: String) {
-        guard usual.knowsAnswer, seconds > max(1, usual.answer * configuration.lateShare) else { return usual.note(answer: seconds) }
+        let isKnown = usual.knowsAnswer
+        let isLate = seconds > max(1, (isKnown ? usual.answer : configuration.expectedAnswer) * configuration.lateShare)
+        // On a slow line the first ones are all late, and that is how it is known to be one
+        if !isLate || !isKnown { usual.note(answer: seconds) }
+        guard isLate else { return }
         slow[host] = ProcessInfo.processInfo.systemUptime + configuration.slowFor
     }
 

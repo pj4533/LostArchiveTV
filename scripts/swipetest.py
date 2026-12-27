@@ -29,11 +29,11 @@ run options:
                                  keys. Only for home. Unless told otherwise it rests 25 s and then flicks 240 times, both ways, one
                                  swipe every 0.6 s
   --kinds K,K                    with --fixed: play another list, of these kinds of film in turn: ordinary, soundApart, largeIndex,
-                                 heavy, middle, relabelled. Unless told otherwise it flicks 156 times in runs of 6, 12 and 8, two swipes
+                                 heavy, middle, relabelled, silentSound. Unless told otherwise it flicks 156 times in runs of 6, 12 and 8, two swipes
                                  a second, with a rest after each run
   --methods M,M                  let the app play in these ways: direct, indexed, packagedCopy ... (Debug builds only; default:
                                  what the build has switched on)
-  --indexed C,C                  play these kinds through their index first: soundApart, largeIndex, heavy, relabelled ...
+  --indexed C,C                  play these kinds through their index first: soundApart, largeIndex, heavy, relabelled, silentSound ...
                                  (Debug builds only)
   --heavy-from N                 megabits a second from which a film is heavy (Debug builds only; default: that of the build)
   --app PATH                     test this LATV.app instead of the one in .build, to compare two builds

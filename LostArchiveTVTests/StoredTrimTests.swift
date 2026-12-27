@@ -59,6 +59,21 @@ struct StoredTrimTests {
         withExtendedLifetime(web) {}
     }
 
+    /// MP3 in MP4: a part of the file itself would be silent, and what is saved to Photos must not be.
+    @Test func soundThatThePlayerLeavesOut_isInTheClip() async throws {
+        let (session, web) = try await IndexedSession.serving("mp3-in-mp4.mp4")
+        let (download, written) = try await start(FilmClip(film: session, place: 2, hold: Holds().take))
+        let file = try #require(written, "\(download.errorMessage ?? "")")
+        defer { try? FileManager.default.removeItem(at: file.url) }
+        var exported: SeenFile?
+        try await VideoTrimManager().withTrimmedVideo(from: file.url, startTime: CMTime(seconds: 1, preferredTimescale: 600),
+                                                      endTime: CMTime(seconds: 3, preferredTimescale: 600)) { exported = try await SeenFile($0) }
+        let saved = try #require(exported), original = try await SeenFile(try QueueTestClips.file("mp3-in-mp4", type: "mp4"))
+        #expect(saved.peak > 0.05 && abs(saved.soundSeconds - 2) < 0.1 && !saved.pictures.isEmpty, "\(saved.peak) \(saved.soundSeconds)")
+        #expect(original.peak == 0, "The file itself can be heard, so nothing was tested")
+        withExtendedLifetime(web) {}
+    }
+
     @Test func placeInTheFilm_becomesThePlaceInTheFile() {
         let start = QueueFeedViewModel.TrimStart(time: CMTime(seconds: 4000, preferredTimescale: 600), duration: CMTime(seconds: 6000, preferredTimescale: 600))
         let file = URL(fileURLWithPath: "/none.mp4")

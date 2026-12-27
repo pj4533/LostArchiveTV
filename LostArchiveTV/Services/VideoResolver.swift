@@ -19,6 +19,8 @@ struct PlaybackSource: Equatable, Sendable {
     let downloadURL: URL
     /// AVFoundation cannot read the file itself, or leaves its sound out. So a part of it can only be saved from the film.
     let needsPieces: Bool
+    /// The player shows the picture and leaves the sound out, without a word. Better than nothing.
+    var isSilent = false
     /// Tells the ways to play a video apart, also those of one file.
     let id: String
 
@@ -269,12 +271,18 @@ struct VideoResolver: Sendable {
         switch MethodRouter.routes(for: copies, kinds: kinds, settings: settings, decodes: decodes) {
         case .play(let routes):
             return routes.flatMap { route -> [PlaybackSource] in
-                guard route.method != .direct else { return direct.filter { $0.file.name == route.file.name } }
-                guard let (places, download) = places(route.file) else { return [] }
-                // From the server that is faster at the moment, as for the player
-                let quickest = direct.filter { $0.file.name == route.file.name }.compactMap(\.directURL)
-                let all = quickest + places.filter { !quickest.contains($0) }
-                return [.stored(file: route.file, method: route.method, mirrors: all, download: download,
+                guard route.method != .direct else {
+                    return direct.filter { $0.file.name == route.file.name }.map {
+                        var source = $0
+                        source.isSilent = route.isSilent
+                        return source
+                    }
+                }
+                guard let (all, download) = places(route.file) else { return [] }
+                // The servers in the order in which the player would try them: the one that is faster at the moment comes first here too
+                let known = direct.filter { $0.file.name == route.file.name }.compactMap(\.directURL)
+                let mirrors = known + all.filter { !known.contains($0) }
+                return [.stored(file: route.file, method: route.method, mirrors: mirrors, download: download,
                                 needsPieces: route.method != .indexed || !MethodRouter.isReadWhole(kinds[route.file.name]))]
             }
         case .setAside(let need): throw PlaybackFailure.needs(need)

@@ -147,6 +147,14 @@ A release contains FFmpeg and dav1d (`Packager.xcframework`), whether a method t
    from. The tag has the build script and the replaced files. Nobody has done this yet, and no script checks it. A TestFlight build for
    people outside the team counts as a release too.
 
+## Sound that the player leaves out
+
+Nothing fails when AVPlayer has no use for the sound of a file, so no fallback would ever come (`PlaybackSource.isSilent`). With
+`silentSound` on, a look into the file finds MP3 in MP4. A video that plays by then keeps its player: the film starts beside it at the same
+place (`giveSound`) and takes over when it can play, so the seconds since then are shown once more. One that is left before that has the
+film on the next visit. The mark of MP3 also stands for MPEG-1 Layer II, which only the first packet tells. Such a film refuses to open,
+and the video stays silent. About half of the real files with the mark were of that kind.
+
 ## Which file of an item
 
 The switches do not change which videos an item has, but this version does, also with only `direct`. Release 1.2 took `X_64kb`, `X_256kb` and
@@ -166,6 +174,8 @@ that was not prepared before them, and none after.
   is within the widest stock. Otherwise what had arrived for it was thrown away and asked for again at the next flick.
 - `RangeStore` leaves a server that sends less than a quarter of what requests usually bring, when the film has another address
   (`lateAfter`, `lateShare`, `slowFor`). A few films on such a server held most connections and most of the `mostPreparing` places.
+  Until a few requests have shown what is usual, `expectedSpeed` and `expectedAnswer` stand in for it, because the first film after the
+  launch is the one that somebody looks at. The servers are asked in the order of `ServerRecord`, as for the player.
 - A film whose servers have been silent for 8 seconds leaves its place among the `mostPreparing` to another one (`silentAfter`), and in
   Home it goes back to the feed after a while.
 

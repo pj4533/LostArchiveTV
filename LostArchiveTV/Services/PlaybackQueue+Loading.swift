@@ -47,6 +47,8 @@ extension PlaybackQueue {
         slot.releasePlayer()
         if let buffered, buffered > 0 { slot.bufferedAhead = buffered }
         if slot.state != .waiting, !slot.isUnavailable { slot.state = .idle }
+        // The user left before the film with the sound could take over. The next visit has it from the start.
+        if slot.state == .idle, let film = filmWithSound(for: slot), setSource(slot, film) { slot.forgetData() }
     }
 
     func markPrimed(_ slot: QueueSlot, at time: Double) {
@@ -661,6 +663,8 @@ extension PlaybackQueue {
             case .buffering:
                 // Not every kind of progress is announced
                 slot.observer?.report()
+                // It finds out by the clock that there is no picture, and a short file that has all loaded tells nothing by itself
+                slot.rival?.observer?.report()
                 let isDirect = slot.source?.isDirect ?? false
                 let patience = isDirect && slot.isOpened && slot.round == 0 ? configuration.directStallDeadline
                     : configuration.stallDeadline * Double(min(slot.round + 1, 4))

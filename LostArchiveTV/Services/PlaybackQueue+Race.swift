@@ -65,6 +65,21 @@ extension PlaybackQueue {
         begin(RivalLoad(source: source, start: slot.startTime, session: session, onChange: rivalHandler(for: slot, source)), for: slot, first)
     }
 
+    /// The video plays, or could at once, but without its sound. The film that has it starts beside, at the same place, and takes over
+    /// when it can play. So the picture goes on, and the few seconds that nobody has heard come once more.
+    ///
+    /// - Returns: false when there is no room for a second player now.
+    func giveSound(_ slot: QueueSlot, _ source: PlaybackSource) -> Bool {
+        guard slot.rival == nil, network.isSatisfied, memory == .normal, let first = slot.source,
+              slot === current || playerCount < configuration.mostPlayers,
+              let session = configuration.films.session(for: source.film, identifier: slot.identifier, start: slot.lastReading?.time ?? slot.startTime,
+                                                        statedSeconds: source.file.duration) else { return false }
+        slot.hadRival = true
+        begin(RivalLoad(source: source, start: slot.lastReading?.time ?? slot.startTime, session: session, onChange: rivalHandler(for: slot, source)),
+              for: slot, first)
+        return true
+    }
+
     /// Seconds of video that have arrived as bytes, with none of it loaded, before the other way starts.
     private static let starvedSeconds = 5.0
 
@@ -75,6 +90,8 @@ extension PlaybackQueue {
             if let failure {
                 if failure != .noResources { slot.failures[source.id] = failure }
                 self.endRace(slot)
+                // The same file, played the same way: the first one only waits for a picture that will not come either
+                if failure == .noPicture, source.way == slot.source?.way, slot.state == .buffering { self.playbackFailed(slot, failure) }
             } else {
                 self.lostBytes += slot.heldBytes
                 self.noteTime(of: slot)
@@ -113,7 +130,8 @@ extension PlaybackQueue {
         }
         if !slot.isTimed, !slot.isPrimed { usedBytes += slot.heldBytes }
         noteTime(of: slot)
-        if slot.rival != nil { endRace(slot) }
+        // Unless it brings the sound that this one leaves out
+        if let rival = slot.rival, rival.source.id != filmWithSound(for: slot)?.id { endRace(slot) }
     }
 
     /// Notes how long the first source took, or has taken until now.
