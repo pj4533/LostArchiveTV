@@ -111,6 +111,7 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - **IdentifierSelectionService**: Takes turns between the collections and videos of a preset
 - **PresetManager**, **HomeFeedPreferences**: Presets and the settings of the home feed
 - **FavoritesManager**: Favorite videos
+- **BlockedItems**: Items that are never played, whatever leads to them
 - **SearchManager**: Search and similar videos, with **OpenAIService** (embeddings) and **PineconeService** (vector search)
 
 ### Trim

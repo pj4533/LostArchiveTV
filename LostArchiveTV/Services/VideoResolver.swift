@@ -109,12 +109,14 @@ struct VideoResolver: Sendable {
     /// Picks one video of an item. Items with several videos avoid the ones already in the feed.
     func resolve(_ descriptor: FeedDescriptor) async throws -> ResolvedVideo {
         let identifier = descriptor.identifier
+        try Self.refuseBlocked(identifier.identifier)
         let metadata = try await archiveService.fetchMetadata(for: identifier.identifier, refresh: descriptor.isRetry)
         return try await resolve(descriptor, in: metadata)
     }
 
     func resolve(_ descriptor: FeedDescriptor, in metadata: ArchiveMetadata) async throws -> ResolvedVideo {
         let identifier = descriptor.identifier
+        try Self.refuseBlocked(identifier.identifier)
         let files = await archiveService.findPlayableFiles(in: metadata)
         let settings = routing(), known = await known(of: files, identifier.identifier, metadata, settings)
         var left = files, reason: PlaybackFailure?
@@ -131,6 +133,11 @@ struct VideoResolver: Sendable {
             }
         }
         throw reason ?? PlayableFileSelector.reasonForNothing(in: metadata.files, enabled: settings.methods)
+    }
+
+    /// The queue takes it for a video that this build has no way to play: it is passed over at once, and never asked for again.
+    private static func refuseBlocked(_ identifier: String) throws {
+        if BlockedItems.contains(identifier) { throw PlaybackFailure.needs(.method([])) }
     }
 
     /// What is known of these videos and their copies, by file name.
@@ -154,6 +161,7 @@ struct VideoResolver: Sendable {
     /// of files is passed on, because only then can the item be found to be gone.
     func resolve(favorite: CachedVideo, isRetry: Bool = false) async throws -> ResolvedVideo {
         let identifier = favorite.identifier
+        try Self.refuseBlocked(identifier)
         let start = startsAtBeginning() ? 0 : favorite.startPosition
         let name = ArchiveAddress.fileName(inDownloadURL: favorite.videoURL, identifier: identifier)
         let metadata: ArchiveMetadata

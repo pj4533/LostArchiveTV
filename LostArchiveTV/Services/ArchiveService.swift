@@ -13,10 +13,14 @@ actor ArchiveService {
     private var collections: [ArchiveCollection] = []
 
     private let record: ControlRecord
+    private let selection: IdentifierSelectionService
 
-    /// - Parameter record: hears of every complete answer of the metadata service.
-    init(record: ControlRecord = .shared) {
+    /// - Parameters:
+    ///   - record: hears of every complete answer of the metadata service.
+    ///   - selection: picks from the active preset.
+    init(record: ControlRecord = .shared, selection: IdentifierSelectionService = .shared) {
         self.record = record
+        self.selection = selection
         self.dbService = DatabaseService.shared
 
         // Try to initialize database and collections
@@ -154,6 +158,7 @@ actor ArchiveService {
     /// - Returns: fewer than asked for, or none, when the preset has nothing else.
     func pickHomeIdentifiers(count: Int, recent: [String], failed: Set<String>) throws -> [ArchiveIdentifier] {
         if collections.isEmpty { try loadCollections() }
+        let failed = failed.union(BlockedItems.all)
         var seen = recent
         var picked: [ArchiveIdentifier] = []
         for _ in 0..<count {
@@ -168,7 +173,7 @@ actor ArchiveService {
         var avoided = recent[...]
         while true {
             let excluded = failed.union(avoided)
-            let pick = IdentifierSelectionService.shared.selectRandomIdentifier(
+            let pick = selection.selectRandomIdentifier(
                 from: [], collections: collections, excluding: excluded
             ) ?? randomIdentifierFromAnyCollection()
             guard let pick else { return nil }
