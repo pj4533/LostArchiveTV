@@ -12,11 +12,12 @@ import AVKit
 
 class FavoritesManager: ObservableObject {
     @Published private(set) var favorites: [CachedVideo] = []
-    private let favoritesKey = "com.lostarchivetv.favorites"
+    // The key and the stored format are shared with released versions: do not change them.
+    static let favoritesKey = "com.lostarchivetv.favorites"
+    private let defaults: UserDefaults
     private let encoder = JSONEncoder()
-    private let decoder = JSONDecoder()
     
-    struct StoredFavorite: Codable {
+    struct StoredFavorite: Codable, SalvageDecodable {
         let identifier: String
         let collection: String
         let title: String
@@ -26,18 +27,15 @@ class FavoritesManager: ObservableObject {
         let timestamp: Date?
     }
     
-    init() {
+    init(defaults: UserDefaults = .app) {
+        self.defaults = defaults
         loadFavorites()
     }
     
     func loadFavorites() {
         favorites = []
         Logger.metadata.debug("Loading favorites from UserDefaults")
-        guard let data = UserDefaults.standard.data(forKey: favoritesKey),
-              let storedFavorites = try? decoder.decode([StoredFavorite].self, from: data) else {
-            Logger.metadata.debug("No favorites found in UserDefaults")
-            return
-        }
+        let storedFavorites = SavedList.load(StoredFavorite.self, forKey: Self.favoritesKey, from: defaults)
         
         var loadedFavorites: [CachedVideo] = []
         
@@ -89,15 +87,21 @@ class FavoritesManager: ObservableObject {
             }
         }
         
+        // Favorites without a usable URL can't be shown, so the next save would drop them
+        if loadedFavorites.count < storedFavorites.count {
+            Logger.metadata.error("\(storedFavorites.count - loadedFavorites.count) favorites have no usable URL")
+            SavedList.backUp(key: Self.favoritesKey, in: defaults)
+        }
+        
         // Sort favorites by timestamp (newest first)
         favorites = loadedFavorites.sorted { 
             // If first item has a date but second doesn't, first should come first
-            if let date1 = $0.addedToFavoritesAt, $1.addedToFavoritesAt == nil {
+            if $0.addedToFavoritesAt != nil, $1.addedToFavoritesAt == nil {
                 return true
             }
             
             // If second item has a date but first doesn't, second should come first
-            if $0.addedToFavoritesAt == nil, let date2 = $1.addedToFavoritesAt {
+            if $0.addedToFavoritesAt == nil, $1.addedToFavoritesAt != nil {
                 return false
             }
             
@@ -118,18 +122,21 @@ class FavoritesManager: ObservableObject {
             StoredFavorite(
                 identifier: video.identifier,
                 collection: video.collection,
-                title: video.title,
-                description: video.description,
+                // As the Archive wrote them. Views clean them up for display.
+                title: video.metadata.metadata?.title ?? video.title,
+                description: video.metadata.metadata?.description ?? video.description,
                 videoURLString: video.videoURL.absoluteString,
-                startPosition: video.startPosition,
+                // JSON can't hold NaN or infinity, and one bad number would stop every favorite from being saved
+                startPosition: video.startPosition.isFinite ? video.startPosition : 0,
                 timestamp: video.addedToFavoritesAt
             )
         }
         
-        if let data = try? encoder.encode(storedFavorites) {
-            UserDefaults.standard.set(data, forKey: favoritesKey)
-            UserDefaults.standard.synchronize()
+        do {
+            defaults.set(try encoder.encode(storedFavorites), forKey: Self.favoritesKey)
             Logger.metadata.debug("Saved \(storedFavorites.count) favorites to UserDefaults")
+        } catch {
+            Logger.metadata.error("Failed to save favorites: \(error)")
         }
     }
     

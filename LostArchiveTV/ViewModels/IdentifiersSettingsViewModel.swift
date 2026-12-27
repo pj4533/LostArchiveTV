@@ -15,7 +15,7 @@ class IdentifiersSettingsViewModel: ObservableObject {
     @Published var searchText: String = ""
     
     private let logger = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "IdentifiersSettings")
-    private let presetManager = PresetManager.shared
+    private let presetManager: PresetManager
     
     // Reference to the preset being viewed
     var preset: FeedPreset?
@@ -32,20 +32,22 @@ class IdentifiersSettingsViewModel: ObservableObject {
     }
     
     // Default init for currently selected preset's identifiers
-    init() {
+    init(presetManager: PresetManager? = nil) {
+        self.presetManager = presetManager ?? .shared
         loadIdentifiers()
     }
     
     // Init with a specific preset reference
-    init(preset: FeedPreset) {
+    init(preset: FeedPreset, presetManager: PresetManager? = nil) {
+        self.presetManager = presetManager ?? .shared
         self.preset = preset
         self.identifiers = preset.savedIdentifiers
     }
     
     func loadIdentifiers() {
         if let preset = preset {
-            // If we have a specific preset, reload it from HomeFeedPreferences to get latest data
-            let allPresets = HomeFeedPreferences.getAllPresets()
+            // If we have a specific preset, reload it to get latest data
+            let allPresets = presetManager.preferences.getAllPresets()
             if let updatedPreset = allPresets.first(where: { $0.id == preset.id }) {
                 self.preset = updatedPreset
                 self.identifiers = updatedPreset.savedIdentifiers

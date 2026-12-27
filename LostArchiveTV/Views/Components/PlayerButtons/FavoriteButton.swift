@@ -16,5 +16,6 @@ struct FavoriteButton: View {
             disabled: disabled,
             hapticFeedback: .medium
         )
+        .accessibilityLabel(isFavorite ? "Remove from Favorites" : "Add to Favorites")
     }
 }

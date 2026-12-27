@@ -12,7 +12,6 @@ struct PlayerButton: View {
     let disabled: Bool
     let showShadow: Bool
     let hapticFeedback: UIImpactFeedbackGenerator.FeedbackStyle?
-    let customPadding: EdgeInsets?
     let touchTargetSize: CGFloat
     
     // MARK: - Initialization
@@ -26,7 +25,6 @@ struct PlayerButton: View {
         disabled: Bool = false,
         showShadow: Bool = true,
         hapticFeedback: UIImpactFeedbackGenerator.FeedbackStyle? = nil,
-        customPadding: EdgeInsets? = nil,
         touchTargetSize: CGFloat = 44
     ) {
         self.icon = icon
@@ -37,22 +35,15 @@ struct PlayerButton: View {
         self.disabled = disabled
         self.showShadow = showShadow
         self.hapticFeedback = hapticFeedback
-        self.customPadding = customPadding
         self.touchTargetSize = touchTargetSize
     }
     
     // MARK: - Body
     
     var body: some View {
-        Group {
-            if style.usesOverlay {
-                overlayButton
-            } else {
-                standardButton
-            }
-        }
-        .if(customPadding != nil) { view in
-            view.padding(customPadding!)
+        switch style {
+        case .overlay: overlayButton
+        case .minimal: minimalButton
         }
     }
 }
@@ -83,17 +74,6 @@ struct PlayerButton: View {
                 isActive: false,
                 action: {}
             )
-        }
-        
-        HStack(spacing: 20) {
-            // Minimal button
-            PlayerButton.minimal("plus", action: {})
-            PlayerButton.minimal("plus", action: {}, disabled: true)
-        }
-        
-        HStack(spacing: 20) {
-            // Back button
-            PlayerButton.back(action: {})
         }
     }
     .padding()

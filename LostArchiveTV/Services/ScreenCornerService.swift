@@ -1,44 +1,35 @@
 import UIKit
 import SwiftUI
 
-// Service to get the device's display corner radius
-class ScreenCornerService {
-    static let shared = ScreenCornerService()
+/// The corner radius of the screen, for the glowing edge of the player.
+///
+/// iOS has no public value for it, so it is estimated from the shape of the device. The edge is blurred, so a few
+/// points more or less cannot be seen.
+@MainActor
+enum ScreenCorners {
+    private static var known: CGFloat?
     
-    private init() {}
-    
-    // Access the private property safely and cache it
-    private lazy var _cornerRadius: CGFloat = {
-        return UIScreen.main.displayCornerRadius
-    }()
-    
-    var cornerRadius: CGFloat {
-        return _cornerRadius
+    static var radius: CGFloat {
+        if let known { return known }
+        let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows.first }
+        // Without a window the insets are not known yet, so the estimate is not kept.
+        guard let window = windows.first else { return 0 }
+        let radius = estimate(insets: window.safeAreaInsets, isPad: window.traitCollection.userInterfaceIdiom == .pad)
+        known = radius
+        return radius
     }
-}
-
-// Extension to get the device's corner radius
-extension UIScreen {
-    // Selector constructed at runtime to avoid direct reference
-    private static let cornerRadiusKey: String = {
-        let components = ["Radius", "Corner", "display", "_"]
-        return components.reversed().joined()
-    }()
     
-    // Public interface to get the display corner radius
-    var displayCornerRadius: CGFloat {
-        guard let cornerRadius = self.value(forKey: UIScreen.cornerRadiusKey) as? CGFloat else {
-            // Fall back to a sensible default if the private API fails
-            // Values based on research of common iOS devices
-            let screenWidth = self.bounds.width
-            // Scale corner radius based on screen width
-            // Approximate corner radius for iPhone models:
-            // 39 for phones like iPhone 12/13 Pro Max
-            // ~31 for devices like iPhone 12/13 mini
-            return screenWidth > 400 ? 39.0 : 31.0
+    /// Devices with a home button have square screens and no inset at the bottom. The inset at the notch or the
+    /// Dynamic Island, which moves to the sides in landscape, grew together with the corner radius.
+    nonisolated static func estimate(insets: UIEdgeInsets, isPad: Bool) -> CGFloat {
+        guard insets.bottom > 0 else { return 0 }
+        if isPad { return 18 }
+        switch max(insets.top, insets.left, insets.right) {
+        case 60...: return 62
+        case 51...: return 55
+        case 45...: return 47
+        default: return 40
         }
-        
-        return cornerRadius
     }
 }
 
@@ -55,6 +46,8 @@ struct DeviceScreenShape {
     static func borderPath(in rect: CGRect, cornerRadius: CGFloat, lineWidth: CGFloat) -> Path {
         let outerRect = rect
         let innerRect = rect.insetBy(dx: lineWidth, dy: lineWidth)
+        // Too small for a border: the inner rectangle would have no valid place
+        guard !innerRect.isEmpty else { return Path() }
         
         var path = Path()
         

@@ -1,22 +1,19 @@
 import Foundation
 import SwiftUI
-import OSLog
 
 @MainActor
 class PresetSelectionViewModel: ObservableObject {
     @Published var presets: [FeedPreset] = []
-    @Published var showingNewPresetAlert = false
-    @Published var newPresetName = ""
     
-    private let presetManager = PresetManager.shared
-    private let logger = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "PresetSelection")
+    private let presetManager: PresetManager
     
-    init() {
+    init(presetManager: PresetManager? = nil) {
+        self.presetManager = presetManager ?? .shared
         loadPresets()
     }
     
     func loadPresets() {
-        presets = HomeFeedPreferences.getAllPresets()
+        presets = presetManager.preferences.getAllPresets()
     }
     
     func saveIdentifierToPreset(preset: FeedPreset, identifier: String, title: String, collection: String, fileCount: Int) -> (title: String, presetName: String, isDuplicate: Bool) {
@@ -34,7 +31,7 @@ class PresetSelectionViewModel: ObservableObject {
         
         if !alreadyExists {
             // Add to the preset via the PresetManager
-            PresetManager.shared.addIdentifier(newSavedIdentifier, toPresetWithId: preset.id)
+            presetManager.addIdentifier(newSavedIdentifier, toPresetWithId: preset.id)
             
             return (title: title, presetName: preset.name, isDuplicate: false)
         } else {
@@ -44,7 +41,7 @@ class PresetSelectionViewModel: ObservableObject {
     
     func createNewPresetAndSaveIdentifier(name: String, identifier: String, title: String, collection: String, fileCount: Int) -> (title: String, presetName: String) {
         // Get enabled collections from current settings
-        let enabledCollectionIds = HomeFeedPreferences.getEnabledCollections() ?? []
+        let enabledCollectionIds = presetManager.preferences.getEnabledCollections() ?? []
         
         // Create identifier
         let newSavedIdentifier = UserSelectedIdentifier(
@@ -63,7 +60,7 @@ class PresetSelectionViewModel: ObservableObject {
             isSelected: false // Don't auto-select the new preset
         )
         
-        HomeFeedPreferences.addPreset(newPreset)
+        presetManager.preferences.addPreset(newPreset)
         loadPresets()
         
         return (title: title, presetName: name)

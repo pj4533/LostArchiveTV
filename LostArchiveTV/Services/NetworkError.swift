@@ -19,6 +19,19 @@ enum NetworkError: Error {
     case noInternetConnection
 }
 
+extension NetworkError {
+    init(_ error: URLError) {
+        switch error.code {
+        case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff:
+            self = .noInternetConnection
+        case .timedOut:
+            self = .timeout
+        default:
+            self = .connectionError(message: error.localizedDescription)
+        }
+    }
+}
+
 extension NetworkError: LocalizedError {
     var errorDescription: String? {
         switch self {

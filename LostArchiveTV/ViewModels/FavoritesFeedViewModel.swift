@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 import OSLog
@@ -8,16 +9,25 @@ class FavoritesFeedViewModel: BaseFeedViewModel<FavoritesFeedItem> {
     @Published var showPlayer = false
     @Published var selectedIndex: Int?
     
-    // References to the video player components
     let favoritesViewModel: FavoritesViewModel
+    private var changes: AnyCancellable?
     
     init(favoritesManager: FavoritesManager, favoritesViewModel: FavoritesViewModel) {
         self.favoritesManager = favoritesManager
         self.favoritesViewModel = favoritesViewModel
         super.init()
         
-        // Set up bidirectional reference for pagination support
-        favoritesViewModel.linkedFeedViewModel = self
+        changes = favoritesManager.$favorites
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.favoritesDidChange() }
+    }
+    
+    /// Hearts can change in every player. Shows as many entries as before, so that the list does not jump.
+    private func favoritesDidChange() {
+        guard currentPage > 0 else { return }
+        items = favoritesManager.favorites.prefix(currentPage * pageSize).map { FavoritesFeedItem(cachedVideo: $0) }
+        hasMoreItems = favoritesManager.hasMoreFavorites(currentCount: items.count)
     }
     
     override func loadMoreItems(reset: Bool = false) async {
@@ -49,25 +59,25 @@ class FavoritesFeedViewModel: BaseFeedViewModel<FavoritesFeedItem> {
         Logger.metadata.debug("Loaded page \(self.currentPage-1) of favorites with \(newItems.count) items. Has more: \(self.hasMoreItems)")
     }
     
+    override func itemAppeared(_ item: FavoritesFeedItem) {
+        favoritesViewModel.rows.rowAppeared(Self.identifier(item))
+    }
+    
+    override func itemDisappeared(_ item: FavoritesFeedItem) {
+        favoritesViewModel.rows.rowDisappeared(Self.identifier(item))
+    }
+    
+    private static func identifier(_ item: FavoritesFeedItem) -> ArchiveIdentifier {
+        ArchiveIdentifier(identifier: item.cachedVideo.identifier, collection: item.cachedVideo.collection)
+    }
+    
     override func selectItem(_ item: FavoritesFeedItem) {
         // Find the index of the selected item in the favorites list
         if let index = favoritesManager.favorites.firstIndex(where: { $0.id == item.id }) {
             selectedIndex = index
             
-            // Play the video using the existing favorites view model
-            favoritesViewModel.playVideoAt(index: index)
-            
-            // Ensure the transition manager is ready for preloading
-            // This is particularly important if the manager wasn't set by the SwipeablePlayerView yet
-            if favoritesViewModel.transitionManager == nil {
-                favoritesViewModel.transitionManager = VideoTransitionManager()
-            }
-            
-            // Show the player immediately for better user experience
-            self.showPlayer = true
-            
-            // Note: ensureVideosAreCached() will be called by the player
-            // after the video starts playing, avoiding race conditions
+            favoritesViewModel.play(at: index)
+            showPlayer = true
         }
     }
 }

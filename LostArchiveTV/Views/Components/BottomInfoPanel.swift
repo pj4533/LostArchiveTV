@@ -1,5 +1,4 @@
 import SwiftUI
-import OSLog
 
 struct BottomInfoPanel: View {
     let title: String?
@@ -7,129 +6,109 @@ struct BottomInfoPanel: View {
     let description: String?
     let identifier: String?
     let filename: String?
-    let currentTime: Double?
-    let duration: Double
+    let time: () -> VideoTime?
     let totalFiles: Int?
-    let currentBufferingMonitor: BufferingMonitor?
-    let nextBufferingMonitor: BufferingMonitor?
-    let nextVideoTitle: String?
-    
-    // Animation state
-    @State private var animationTriggered = false
-    @State private var showShimmerEffect = false
+    /// The feed's videos, for the buffer display.
+    let queue: PlaybackQueue
+    let accessibility: VideoAccessibility
+    let isTitleFocused: AccessibilityFocusState<Bool>.Binding
 
-    init(title: String?, collection: String?, description: String?, identifier: String?, filename: String? = nil, currentTime: Double?, duration: Double, totalFiles: Int? = nil, currentBufferingMonitor: BufferingMonitor? = nil, nextBufferingMonitor: BufferingMonitor? = nil, nextVideoTitle: String? = nil) {
-        self.title = title
-        self.collection = collection
-        self.description = description
-        self.identifier = identifier
-        self.filename = filename
-        self.currentTime = currentTime
-        self.totalFiles = totalFiles
-        self.currentBufferingMonitor = currentBufferingMonitor
-        self.nextBufferingMonitor = nextBufferingMonitor
-        self.nextVideoTitle = nextVideoTitle
-        // Ensure duration is valid (not NaN or infinity)
-        if duration.isNaN || duration.isInfinite {
-            self.duration = 0
-        } else {
-            self.duration = duration
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    
+    var body: some View {
+        if PlayerLayout.isWide(verticalSizeClass) { sidePanel } else { bottomPanel }
+    }
+    
+    private func metadata(isInPanel: Bool, details: VideoDetails = .all) -> some View {
+        // Video metadata (title, collection, description, filename)
+        VideoMetadataView(
+            title: title,
+            collection: collection,
+            description: description,
+            identifier: identifier,
+            filename: filename,
+            time: time,
+            totalFiles: totalFiles,
+            isInPanel: isInPanel,
+            details: details,
+            accessibility: accessibility,
+            isTitleFocused: isTitleFocused
+        )
+    }
+    
+    private var swipeHint: some View {
+        Text("Swipe up for next video")
+            .font(.caption)
+            .foregroundColor(.white.opacity(0.7))
+            .frame(maxWidth: .infinity)
+            .accessibilityRepresentation {
+                HStack {
+                    Button("Previous Video") { accessibility.previous?() }
+                        .disabled(accessibility.previous == nil)
+                    Button("Next Video") { accessibility.next?() }
+                        .disabled(accessibility.next == nil)
+                }
+            }
+    }
+    
+    /// On the right of the video, left of the buttons.
+    private var sidePanel: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            metadata(isInPanel: true)
+                .frame(maxHeight: .infinity, alignment: .top)
+            if PlaybackPreferences.shared.showBufferIndicators {
+                QueueBufferIndicator(queue: queue)
+            }
+            swipeHint
+        }
+        // Larger letters would leave a word or two of each line
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .padding(.leading, 12)
+        .padding(.vertical, 8)
+        .frame(width: PlayerLayout.panelWidth - PlayerLayout.buttonColumnWidth)
+        .padding(.trailing, PlayerLayout.buttonColumnWidth)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+    
+    private var bottomPanel: some View {
+        GeometryReader { page in
+            // As much as fits below the picture, starting with what matters least
+            ViewThatFits(in: .vertical) {
+                ForEach(VideoDetails.allCases.reversed(), id: \.self) { bottomPanel($0) }
+            }
+            .frame(maxHeight: PlayerLayout.detailsHeight(in: page.size), alignment: .bottom)
+            .frame(width: page.size.width, height: page.size.height, alignment: .bottom)
         }
     }
 
-    var body: some View {
-        VStack {
-            Spacer()
+    private func bottomPanel(_ details: VideoDetails) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            metadata(isInPanel: false, details: details)
 
-            // Bottom overlay with title and description
-            VStack(alignment: .leading, spacing: 8) {
-                // Video metadata (title, collection, description, filename)
-                VideoMetadataView(
-                    title: title,
-                    collection: collection,
-                    description: description,
-                    identifier: identifier,
-                    filename: filename,
-                    currentTime: currentTime,
-                    duration: duration,
-                    totalFiles: totalFiles
-                )
-                .id(duration) // Force view refresh when duration updates
-
-                // Buffering indicators with swipe hint below
-                VStack(spacing: 12) {
-                    // Buffering indicators with padding to avoid button overlap
-                    if PlaybackPreferences.showBufferIndicators,
-                       let currentMonitor = currentBufferingMonitor {
-                        BufferingIndicatorView(
-                            currentVideoMonitor: currentMonitor,
-                            nextVideoMonitor: nextBufferingMonitor,
-                            currentVideoTitle: title ?? "Current Video",
-                            nextVideoTitle: nextVideoTitle
-                        )
-                        .padding(.leading, 20) // 20px from left edge
+            // Buffering indicators with swipe hint below
+            VStack(spacing: 12) {
+                if PlaybackPreferences.shared.showBufferIndicators {
+                    QueueBufferIndicator(queue: queue)
+                        .padding(.leading, 20)
                         .padding(.trailing, 80) // Leave space for right-side buttons
-                    }
-                    
-                    // Swipe hint below indicators - always centered
-                    HStack {
-                        Spacer()
-                        Text("Swipe up for next video")
-                            .font(.caption)
-                            .foregroundColor(.white.opacity(0.7))
-                            .shimmerEffect(active: showShimmerEffect)
-                            .onAppear {
-                                // Log what we're about to display to the user
-                                let currentReady = currentBufferingMonitor?.bufferState.isReady ?? false
-                                let nextReady = nextBufferingMonitor?.bufferState.isReady ?? false
-                                
-                                Logger.caching.info("🖥️ UI DISPLAY: Buffering indicators - current ready: \(currentReady), next ready: \(nextReady)")
-                            }
-                        Spacer()
-                    }
                 }
-                .padding(.bottom, 8)
+
+                swipeHint
+                    // On one line between the edges and the buttons
+                    .lineLimit(1)
+                    .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 0.5 : 1)
+                    .padding(.horizontal, 60)
             }
-            .frame(maxWidth: .infinity)
-            .background(
-                LinearGradient(
-                    gradient: Gradient(colors: [.clear, .black.opacity(0.7)]),
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
+            .padding(.bottom, 8)
+        }
+        .frame(maxWidth: .infinity)
+        .background(
+            LinearGradient(
+                gradient: Gradient(colors: [.clear, .black.opacity(0.7)]),
+                startPoint: .top,
+                endPoint: .bottom
             )
-        }
-        // Direct binding to TransitionPreloadManager.nextVideoReady
-        .onAppear {
-            // Simple solution: Use a flag so animation only happens once per view appearance
-            animationTriggered = false
-            
-            // Get existing state on appear
-            if let sharedViewModel = SharedViewModelProvider.shared.videoPlayerViewModel,
-               let transitionManager = sharedViewModel.transitionManager,
-               transitionManager.nextVideoReady {
-                // If already ready when view appears, no animation
-                animationTriggered = true
-            }
-        }
-        // Watch for changes to buffering state
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("BufferStatusChanged"))) { _ in
-            // Direct simple check when notification is received
-            if !animationTriggered,  // Only if animation hasn't been triggered yet
-               let nextMonitor = nextBufferingMonitor,
-               nextMonitor.bufferState.isReady {  // Check if next video is ready
-                
-                Logger.ui.notice("🎉 Triggering one-time shimmer for next video")
-                animationTriggered = true  // Set flag so it only happens once
-                
-                // Show animation
-                showShimmerEffect = true
-                
-                // Remove after completion
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                    showShimmerEffect = false
-                }
-            }
-        }
+        )
     }
 }

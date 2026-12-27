@@ -1,3 +1,5 @@
+> **Historic.** This was a plan, and it is finished. See [pinecone_search.md](pinecone_search.md) for how search works now.
+
 # Pinecone Search Implementation Plan
 
 ## Overview

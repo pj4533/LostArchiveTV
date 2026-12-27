@@ -1,3 +1,5 @@
+> **Historic.** This describes code that has been removed. See [preloading_and_cacheing.md](preloading_and_cacheing.md) for how loading works now.
+
 # App Launch Video Loading Architecture
 
 ## Overview

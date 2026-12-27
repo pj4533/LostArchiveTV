@@ -1,3 +1,5 @@
+> **Historic.** This was a plan, and it is finished: presets are the only place where identifiers are kept. See [preferences_business_logic.md](preferences_business_logic.md).
+
 # Simplifying Identifier Management Architecture
 
 *Last Modified: May 14, 2025*

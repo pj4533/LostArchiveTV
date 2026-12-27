@@ -11,23 +11,34 @@ import OSLog
 /// Service responsible for selecting identifiers based on user preferences
 class IdentifierSelectionService {
     // Singleton instance
-    static let shared = IdentifierSelectionService()
+    static let shared = IdentifierSelectionService(
+        defaults: .app,
+        preferences: .shared,
+        database: .shared
+    )
 
     private let logger = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "IdentifierSelection")
-    private let dbService = DatabaseService.shared
+    private let dbService: DatabaseService
+    private let defaults: UserDefaults
+    private let preferences: HomeFeedPreferences
 
     // UserDefaults keys for persisting the selection state
     private let availablePoolKey = "IdentifierSelectionAvailablePool"
     private let usedPoolKey = "IdentifierSelectionUsedPool"
     private let lastPreferencesHashKey = "IdentifierSelectionLastPreferencesHash"
 
+    /// Videos are picked on background threads, by several feeds at a time. Guards the pools below.
+    private let lock = NSLock()
+
     // In-memory cache of the selection pools
     private var availableSelectionPool: [String] = []
     private var usedSelectionPool: [String] = []
     private var lastPreferencesHash: String = ""
 
-    // Private initializer for singleton
-    private init() {
+    init(defaults: UserDefaults, preferences: HomeFeedPreferences, database: DatabaseService) {
+        self.defaults = defaults
+        self.preferences = preferences
+        self.dbService = database
         loadSelectionState()
     }
 
@@ -35,47 +46,39 @@ class IdentifierSelectionService {
 
     /// Loads the selection state from persistent storage
     private func loadSelectionState() {
-        let userDefaults = UserDefaults.standard
-
-        if let availablePool = userDefaults.stringArray(forKey: availablePoolKey) {
+        if let availablePool = defaults.stringArray(forKey: availablePoolKey) {
             availableSelectionPool = availablePool
         }
 
-        if let usedPool = userDefaults.stringArray(forKey: usedPoolKey) {
+        if let usedPool = defaults.stringArray(forKey: usedPoolKey) {
             usedSelectionPool = usedPool
         }
 
-        lastPreferencesHash = userDefaults.string(forKey: lastPreferencesHashKey) ?? ""
+        lastPreferencesHash = defaults.string(forKey: lastPreferencesHashKey) ?? ""
 
         logger.debug("Loaded selection state: \(self.availableSelectionPool.count) available, \(self.usedSelectionPool.count) used")
     }
 
     /// Saves the current selection state to persistent storage
     private func saveSelectionState() {
-        let userDefaults = UserDefaults.standard
-
-        userDefaults.set(availableSelectionPool, forKey: availablePoolKey)
-        userDefaults.set(usedSelectionPool, forKey: usedPoolKey)
-        userDefaults.set(lastPreferencesHash, forKey: lastPreferencesHashKey)
+        defaults.set(availableSelectionPool, forKey: availablePoolKey)
+        defaults.set(usedSelectionPool, forKey: usedPoolKey)
+        defaults.set(lastPreferencesHash, forKey: lastPreferencesHashKey)
 
         logger.debug("Saved selection state: \(self.availableSelectionPool.count) available, \(self.usedSelectionPool.count) used")
     }
 
     /// Generates a hash of the current user preferences to detect changes
     private func generatePreferencesHash() -> String {
-        // Check if the key exists in UserDefaults
-        let userDefaults = UserDefaults.standard
-        let keyExists = userDefaults.object(forKey: "UseDefaultCollections") != nil
-        
-        // If key doesn't exist or is true, use default preset (handle fresh installs correctly)
-        let useDefault = !keyExists || userDefaults.bool(forKey: "UseDefaultCollections")
+        // True on a fresh install, where nothing is saved yet
+        let useDefault = preferences.shouldUseDefaultCollections()
         
         // Get the relevant preset
         let preset: FeedPreset?
         if useDefault {
             preset = DefaultPreset.getPreset()
         } else {
-            preset = HomeFeedPreferences.getSelectedPreset()
+            preset = preferences.getSelectedPreset()
         }
         
         guard let activePreset = preset else {
@@ -92,21 +95,14 @@ class IdentifierSelectionService {
 
     /// Initializes or resets the selection pools based on current user preferences
     private func initializeSelectionPools() {
-        // Check if the key exists in UserDefaults
-        let userDefaults = UserDefaults.standard
-        let keyExists = userDefaults.object(forKey: "UseDefaultCollections") != nil
-        
-        // If key doesn't exist or is true, use default preset (handle fresh installs correctly)
-        let useDefault = !keyExists || userDefaults.bool(forKey: "UseDefaultCollections")
+        // True on a fresh install, where nothing is saved yet
+        let useDefault = preferences.shouldUseDefaultCollections()
         
         // Determine which preset to use
         let preset: FeedPreset
         if useDefault {
             preset = DefaultPreset.getPreset()
-            if (!keyExists) {
-                logger.info("Fresh install detected, using default preset for pool initialization")
-            }
-        } else if let selectedPreset = HomeFeedPreferences.getSelectedPreset() {
+        } else if let selectedPreset = preferences.getSelectedPreset() {
             preset = selectedPreset
         } else {
             logger.warning("No preset selected, using empty pools")
@@ -154,36 +150,34 @@ class IdentifierSelectionService {
     /// The main method for selecting a random identifier based on current user preferences
     /// - Parameter allIdentifiers: The complete list of identifiers to select from if needed
     /// - Parameter collections: The available collections for selection
+    /// - Parameter excluding: Identifiers to avoid while the preset offers anything else
     /// - Returns: A randomly selected identifier based on user preferences
-    func selectRandomIdentifier(from allIdentifiers: [ArchiveIdentifier], collections: [ArchiveCollection]) -> ArchiveIdentifier? {
-        // Check if the key exists in UserDefaults
-        let userDefaults = UserDefaults.standard
-        let keyExists = userDefaults.object(forKey: "UseDefaultCollections") != nil
-        
-        // If key doesn't exist or is true, use default preset (handle fresh installs correctly)
-        let useDefault = !keyExists || userDefaults.bool(forKey: "UseDefaultCollections")
+    func selectRandomIdentifier(from allIdentifiers: [ArchiveIdentifier], collections: [ArchiveCollection],
+                                excluding: Set<String> = []) -> ArchiveIdentifier? {
+        lock.withLock { select(from: allIdentifiers, excluding: excluding) }
+    }
+
+    private func select(from allIdentifiers: [ArchiveIdentifier], excluding: Set<String>) -> ArchiveIdentifier? {
+        // True on a fresh install, where nothing is saved yet
+        let useDefault = preferences.shouldUseDefaultCollections()
         
         // Get the appropriate preset
         let preset: FeedPreset
         if !useDefault { // If "Use Default" is explicitly OFF - use user's preset
-            logger.info("UserDefaults 'UseDefaultCollections' is explicitly false, using user's selected preset")
-            if let selectedPreset = HomeFeedPreferences.getSelectedPreset() {
+            logger.info("Using user's selected preset")
+            if let selectedPreset = preferences.getSelectedPreset() {
                 preset = selectedPreset
             } else {
                 logger.warning("No user preset selected, falling back to random selection")
                 return allIdentifiers.randomElement()
             }
         } else { // If "Use Default" is ON or not set (fresh install) - use the default preset
-            if (!keyExists) {
-                logger.info("UserDefaults 'UseDefaultCollections' not set (fresh install), defaulting to default preset")
-            } else {
-                logger.info("UserDefaults 'UseDefaultCollections' is true, using default preset")
-            }
+            logger.info("Using default preset")
             preset = DefaultPreset.getPreset()
         }
         
         // Use the same selection logic for both default and custom presets
-        return selectWithPreset(preset: preset, allIdentifiers: allIdentifiers)
+        return selectWithPreset(preset: preset, allIdentifiers: allIdentifiers, excluding: excluding)
     }
 
     // MARK: - Preset-based Selection with Round-Robin
@@ -193,7 +187,8 @@ class IdentifierSelectionService {
     ///   - preset: The preset to use for selection
     ///   - allIdentifiers: The fallback identifiers if selection fails
     /// - Returns: A randomly selected identifier based on the provided preset
-    private func selectWithPreset(preset: FeedPreset, allIdentifiers: [ArchiveIdentifier]) -> ArchiveIdentifier? {
+    private func selectWithPreset(preset: FeedPreset, allIdentifiers: [ArchiveIdentifier],
+                                  excluding: Set<String>) -> ArchiveIdentifier? {
         logger.info("Using round-robin selection from preset: \(preset.name)")
 
         // Check if preferences have changed since last selection
@@ -217,8 +212,17 @@ class IdentifierSelectionService {
             saveSelectionState()
         }
 
+        // Avoid excluded identifiers, starting a new cycle early if only used items are left to choose from
+        let excludedEntries = Set(excluding.map { "identifier:\($0)" })
+        let isAllowed: (String) -> Bool = { !excludedEntries.contains($0) }
+        if !availableSelectionPool.contains(where: isAllowed), usedSelectionPool.contains(where: isAllowed) {
+            availableSelectionPool += usedSelectionPool
+            usedSelectionPool = []
+        }
+        let candidates = availableSelectionPool.filter(isAllowed)
+
         // Randomly select from the available pool
-        guard let selection = availableSelectionPool.randomElement(),
+        guard let selection = (candidates.isEmpty ? availableSelectionPool : candidates).randomElement(),
               let selectionIndex = availableSelectionPool.firstIndex(of: selection) else {
             logger.error("Failed to select from selection pool")
             return allIdentifiers.randomElement()
@@ -240,14 +244,11 @@ class IdentifierSelectionService {
             logger.debug("Selected collection: \(collectionName)")
 
             do {
-                let collectionIdentifiers = try dbService.loadIdentifiersForCollection(collectionName)
-                if collectionIdentifiers.isEmpty {
+                guard let identifier = try dbService.randomIdentifier(in: collectionName, excluding: excluding) else {
                     logger.warning("No identifiers found in selected collection \(collectionName), falling back to random selection")
                     return allIdentifiers.randomElement()
                 }
-
-                // Return a random identifier from the selected collection
-                return collectionIdentifiers.randomElement()
+                return identifier
             } catch {
                 logger.error("Failed to load identifiers for collection \(collectionName): \(error.localizedDescription)")
                 return allIdentifiers.randomElement()

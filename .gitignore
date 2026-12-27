@@ -80,3 +80,13 @@ APIKeys.swift
 # Exclude secrets configuration
 Secrets.xcconfig
 **/.claude/settings.local.json
+
+# Generated API keys (see SecretsTemplate.swift)
+LostArchiveTV/Secrets.swift
+*.p8
+
+# Python
+__pycache__/
+
+# Built by scripts/packager/build.sh
+LostArchiveTV/Packager.xcframework/

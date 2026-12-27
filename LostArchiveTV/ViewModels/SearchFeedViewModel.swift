@@ -7,13 +7,25 @@ class SearchFeedViewModel: BaseFeedViewModel<SearchFeedItem> {
     private let searchManager: SearchManager
     
     // References to the existing search components
-    @ObservedObject var searchViewModel: SearchViewModel
+    let searchViewModel: SearchViewModel
+    /// The text in the search field, which may not have been submitted yet
     @Published var searchQuery = ""
-    @Published var searchFilter = SearchFilter()
+    /// Changing the filter repeats the submitted search with it
+    @Published var searchFilter = SearchFilter() {
+        didSet { filterDidChange(from: oldValue) }
+    }
     @Published var showingPlayer = false
+    
+    /// The search that the results belong to. Paging continues this one, whatever has been typed since.
+    private var submittedSearch: SearchQueryContext?
+    /// Counts submitted searches. Whatever arrives for an older one is dropped.
+    private var generation = 0
     
     // Task management
     private var searchTask: Task<Void, Never>?
+    
+    /// The source video, if this is a similar search
+    private var similarIdentifier: String?
     
     init(searchManager: SearchManager, searchViewModel: SearchViewModel) {
         self.searchManager = searchManager
@@ -24,102 +36,55 @@ class SearchFeedViewModel: BaseFeedViewModel<SearchFeedItem> {
         searchViewModel.linkedFeedViewModel = self
     }
     
+    // Method to indicate this is a similar search
+    func setAsSimilarSearch(forIdentifier identifier: String) {
+        similarIdentifier = identifier
+        submittedSearch = SearchQueryContext(similarToIdentifier: identifier)
+        searchQuery = "Similar videos" // Just for UI display
+    }
+    
+    // MARK: - Searching
+    
+    /// Submits what is in the search field.
     func search() async {
-        guard !searchQuery.isEmpty else {
-            items = []
-            errorMessage = nil
-            hasMoreItems = false
+        if let similarIdentifier {
+            await submit(SearchQueryContext(similarToIdentifier: similarIdentifier))
             return
         }
         
-        // Cancel any pending search task
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        await submit(query.isEmpty ? nil : SearchQueryContext(query: query, filter: activeFilter(searchFilter)))
+    }
+    
+    /// Starts a search in place of the current one, or clears the results if there is nothing to search for.
+    private func submit(_ context: SearchQueryContext?) async {
         searchTask?.cancel()
+        generation += 1
+        let generation = generation
         
-        // Create a new search task
-        searchTask = Task {
-            isLoading = true
-            errorMessage = nil
-            
-            do {
-                guard !Task.isCancelled else { return }
-                
-                // Create context for the current search state
-                let context = searchQueryContext
-                
-                Logger.caching.info("Performing search with context: isSimilar=\(context.isSimilarSearch), query=\(context.query ?? "None")")
-                
-                // Reset pagination
-                currentPage = 0
-                
-                // Load first page using SearchQueryContext
-                let results = try await searchManager.search(
-                    queryContext: context,
-                    page: currentPage,
-                    pageSize: pageSize
-                )
-                
-                // Check if task was cancelled during network operation
-                guard !Task.isCancelled else { return }
-                
-                // Convert to feed items
-                let newItems = results.map { SearchFeedItem(searchResult: $0, searchViewModel: searchViewModel) }
-                
-                // Update items
-                items = newItems
-                
-                // Store the full results in the search view model for later use
-                searchViewModel.searchResults = results
-                
-                // Proactively fetch file counts for search results
-                Task.detached(priority: .background) {
-                    let prefetchCount = min(10, results.count)
-                    for i in 0..<prefetchCount {
-                        let _ = await self.searchViewModel.fetchFileCount(for: results[i].identifier.identifier)
-                        // Small delay to avoid overwhelming the server
-                        try? await Task.sleep(for: .milliseconds(100))
-                    }
-                }
-                
-                // Update pagination state
-                currentPage = 1  // We've loaded page 0, so next will be page 1
-                hasMoreItems = results.count == pageSize  // If we got a full page, there might be more
-                
-                isLoading = false
-                
-            } catch {
-                // Handle cancellation
-                if Task.isCancelled {
-                    Logger.network.info("Search task was cancelled")
-                    isLoading = false
-                    return
-                }
-                
-                // Handle error
-                errorMessage = "Search failed: \(error.localizedDescription)"
-                Logger.network.error("Search failed: \(error.localizedDescription)")
-                isLoading = false
-            }
+        // Keep the results on screen only while the same search is refreshed
+        if context != submittedSearch || context == nil {
+            show([], page: 0)
+            hasMoreItems = false
         }
+        submittedSearch = context
+        errorMessage = nil
+        isLoading = context != nil
+        
+        guard let context else { return }
+        let task = Task { await loadPage(0, of: context, generation: generation) }
+        searchTask = task
+        await task.value
     }
     
-    // Property to store similar video identifier, if this is a similar search
-    private var similarIdentifier: String?
-    
-    // Property to retrieve appropriate search context
-    private var searchQueryContext: SearchQueryContext {
-        if let identifier = similarIdentifier {
-            // For similar searches
-            return SearchQueryContext(similarToIdentifier: identifier)
-        } else {
-            // For regular text searches
-            return SearchQueryContext(query: searchQuery, filter: searchFilter)
-        }
+    private func filterDidChange(from oldFilter: SearchFilter) {
+        guard activeFilter(searchFilter) != activeFilter(oldFilter), let query = submittedSearch?.query else { return }
+        let context = SearchQueryContext(query: query, filter: activeFilter(searchFilter))
+        Task { await submit(context) }
     }
     
-    // Method to indicate this is a similar search
-    func setAsSimilarSearch(forIdentifier identifier: String) {
-        self.similarIdentifier = identifier
-        self.searchQuery = "Similar videos" // Just for UI display
+    private func activeFilter(_ filter: SearchFilter) -> SearchFilter? {
+        filter.isActive ? filter : nil
     }
     
     override func loadMoreItems(reset: Bool = false) async {
@@ -129,70 +94,71 @@ class SearchFeedViewModel: BaseFeedViewModel<SearchFeedItem> {
             return
         }
         
-        // If already loading or no more items, return
-        if isLoading || !hasMoreItems { return }
+        guard !isLoading, hasMoreItems, let submittedSearch else { return }
         
         isLoading = true
+        errorMessage = nil
+        await loadPage(currentPage, of: submittedSearch, generation: generation)
+    }
+    
+    /// Repeats the submitted search. Its results stay on screen until the new ones arrive.
+    override func refreshItems() async {
+        if let submittedSearch {
+            await submit(submittedSearch)
+        } else {
+            await search()
+        }
+    }
+    
+    /// Loads one page. The first one replaces the results, the others are added to them.
+    private func loadPage(_ page: Int, of context: SearchQueryContext, generation: Int) async {
+        Logger.caching.info("Loading page \(page): isSimilar=\(context.isSimilarSearch), query=\(context.query ?? "None")")
         
         do {
-            // Create context for the current search state
-            let context = searchQueryContext
+            let results = try await searchManager.search(queryContext: context, page: page, pageSize: pageSize)
+            guard generation == self.generation else { return }
             
-            Logger.caching.info("Loading more items with context: isSimilar=\(context.isSimilarSearch), query=\(context.query ?? "None")")
-            
-            // Load the next page using SearchQueryContext
-            let results = try await searchManager.search(
-                queryContext: context,
-                page: currentPage,
-                pageSize: pageSize
-            )
-            
-            // Convert to feed items
-            let newItems = results.map { SearchFeedItem(searchResult: $0, searchViewModel: searchViewModel) }
-            
-            // Add to existing items
-            items.append(contentsOf: newItems)
-            
-            // Add to the search view model's results too
-            searchViewModel.searchResults.append(contentsOf: results)
-            
-            // Proactively fetch file counts for new results
-            Task.detached(priority: .background) {
-                for result in results {
-                    let _ = await self.searchViewModel.fetchFileCount(for: result.identifier.identifier)
-                    // Small delay to avoid overwhelming the server
-                    try? await Task.sleep(for: .milliseconds(100))
-                }
-            }
-            
-            // Update pagination state
-            currentPage += 1
-            hasMoreItems = results.count == pageSize
-            
-            Logger.caching.info("Loaded page \(self.currentPage-1) with \(newItems.count) items. Has more: \(self.hasMoreItems)")
-            
+            show(results, page: page)
+            hasMoreItems = results.count == pageSize // If we got a full page, there might be more
         } catch {
-            errorMessage = "Failed to load more results: \(error.localizedDescription)"
-            Logger.caching.error("Failed to load more results: \(error.localizedDescription)")
+            guard generation == self.generation else { return }
+            
+            Logger.network.error("Loading page \(page) failed: \(error.localizedDescription)")
+            errorMessage = page == 0
+                ? "Search failed: \(error.localizedDescription)"
+                : "Failed to load more results: \(error.localizedDescription)"
         }
-        
         isLoading = false
     }
     
-    override func refreshItems() async {
-        await search()
+    /// Updates the list, and the results that the player swipes through
+    private func show(_ results: [SearchResult], page: Int) {
+        let newItems = results.map { SearchFeedItem(searchResult: $0) }
+        if page == 0 {
+            items = newItems
+            searchViewModel.searchResults = results
+        } else {
+            items.append(contentsOf: newItems)
+            searchViewModel.searchResults.append(contentsOf: results)
+        }
+        currentPage = page + 1
+    }
+    
+    // MARK: - Playing
+    
+    override func itemAppeared(_ item: SearchFeedItem) {
+        searchViewModel.rows.rowAppeared(item.searchResult.identifier)
+    }
+    
+    override func itemDisappeared(_ item: SearchFeedItem) {
+        searchViewModel.rows.rowDisappeared(item.searchResult.identifier)
     }
     
     override func selectItem(_ item: SearchFeedItem) {
         // Find the index of the selected item in the search results
         if let index = searchViewModel.searchResults.firstIndex(where: { $0.identifier.identifier == item.id }) {
-            // Ensure the transition manager is ready for preloading
-            if searchViewModel.transitionManager == nil {
-                searchViewModel.transitionManager = VideoTransitionManager()
-            }
-            
             // Play the video using the existing search view model
-            searchViewModel.playVideoAt(index: index)
+            searchViewModel.play(at: index)
             
             // Show the player
             self.showingPlayer = true

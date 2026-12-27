@@ -1,3 +1,5 @@
+> **Historic.** This was a plan. The classes named here have been removed, and tests now use real players with generated videos. See [preloading_and_cacheing.md](preloading_and_cacheing.md) for how loading works now.
+
 # Refactoring Plan for Testing Improvements
 
 ## Problem Statement

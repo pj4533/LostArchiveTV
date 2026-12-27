@@ -26,6 +26,10 @@ class BaseFeedViewModel<Item: FeedItem>: ObservableObject {
         await loadInitialItems()
     }
     
+    /// The row of an item came on screen, or left it.
+    func itemAppeared(_ item: Item) {}
+    func itemDisappeared(_ item: Item) {}
+    
     func selectItem(_ item: Item) {
         // To be overridden by subclasses
         fatalError("Subclasses must override selectItem")

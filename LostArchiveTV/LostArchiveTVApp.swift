@@ -15,6 +15,20 @@ struct LostArchiveTVApp: App {
     @Environment(\.scenePhase) private var scenePhase
     
     init() {
+        // The unit tests run inside this app: stay idle so they are not disturbed
+        guard !AppRuntime.isRunningTests else { return }
+        
+        #if DEBUG
+        MemoryMap.startLoggingIfAsked()
+        #if arch(arm64)
+        MainThreadSampler.startIfAsked()
+        #endif
+        #endif
+
+        Task.detached(priority: .utility) {
+            TrimmedVideoFile.removeLeftovers()
+        }
+        
         // Initialize environment service to load API keys
         let environmentService = EnvironmentService.shared
         
@@ -44,9 +58,14 @@ struct LostArchiveTVApp: App {
     
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            if AppRuntime.isRunningTests {
+                EmptyView()
+            } else {
+                ContentView()
+            }
         }
-        .onChange(of: scenePhase) { newPhase in
+        .onChange(of: scenePhase) { _, newPhase in
+            Self.tell(.shared, about: newPhase)
             switch newPhase {
             case .active:
                 Logger.network.info("App became active")
@@ -62,6 +81,17 @@ struct LostArchiveTVApp: App {
         }
     }
     
+    /// The system takes the ports from an app that it suspends, without telling it. So the films close theirs when the user leaves,
+    /// and open them again on return. Not while the app is only inactive: behind Control Centre the video plays on.
+    static func tell(_ films: FilmSessions, about phase: ScenePhase) {
+        switch phase {
+        case .active: Task { await films.resume() }
+        case .background: films.suspend()
+        case .inactive: break
+        @unknown default: break
+        }
+    }
+
     // Helper function to cancel all network tasks
     private func cancelAllNetworkTasks() {
         // Cancel all tasks in the shared session

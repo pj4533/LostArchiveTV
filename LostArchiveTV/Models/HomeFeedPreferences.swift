@@ -1,125 +1,76 @@
 import Foundation
 import OSLog
 
-// Simple utility class for managing home feed preferences
+// Stores the home feed settings and presets.
 // Separate from HomeFeedSettingsViewModel to avoid async/await compilation issues
-class HomeFeedPreferences {
-    private static let logger = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "HomeFeedPreferences")
-    private static let presetsKey = "FeedPresets"
-    private static let useDefaultKey = "UseDefaultCollections"
-    private static let enabledCollectionsKey = "EnabledCollections"
-    private static let hasAddedALFPresetKey = "HasAddedALFPreset"
+//
+// The settings screen changes the presets on the main thread, while the home feed picks videos from them in the background.
+// So everything that touches `presets` holds the lock.
+final class HomeFeedPreferences: @unchecked Sendable {
+    static let shared = HomeFeedPreferences(defaults: .app)
     
-    // In-memory cache of last settings to detect changes
-    private static var lastUseDefault: Bool = true
-    private static var lastEnabledCollections: [String] = []
-    private static var hasInitializedCache = false
-    private static var initializingCache = false
-    private static var presets: [FeedPreset] = []
+    private let logger = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "HomeFeedPreferences")
     
-    // Initialize the settings cache
-    private static func initializeCache() {
-        // Guard against recursive initialization
-        if hasInitializedCache || initializingCache {
-            return
-        }
-        
-        initializingCache = true
-        
-        // Get basic settings first
-        lastUseDefault = shouldUseDefaultCollections()
-        
-        // Load presets before getting collections to prevent recursion
+    // Storage keys. These and the stored formats are shared with released versions: do not change them.
+    static let presetsKey = "FeedPresets"
+    static let useDefaultKey = "UseDefaultCollections"
+    static let enabledCollectionsKey = "EnabledCollections"
+    static let legacyIdentifiersKey = "UserSelectedIdentifiers"
+    static let hasAddedALFPresetKey = "HasAddedALFPreset"
+    static let hasMigratedLegacyIdentifiersKey = "HasMigratedLegacyIdentifiers"
+    
+    private let defaults: UserDefaults
+    // Recursive, because saving tells observers right away, and they may read the presets
+    private let lock = NSRecursiveLock()
+    private var presets: [FeedPreset] = []
+    
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
         loadPresets()
-        
-        // Ensure migration happens during initialization
         migrateToPresetsIfNeeded()
-        
-        // Now get collections
-        lastEnabledCollections = getEnabledCollections() ?? []
-        
-        initializingCache = false
-        hasInitializedCache = true
-    }
-    
-    // Get the last saved settings from our cache
-    static func getLastSavedSettings() -> (useDefault: Bool, collections: [String]) {
-        if !hasInitializedCache {
-            initializeCache()
-        }
-        return (useDefault: lastUseDefault, collections: lastEnabledCollections)
-    }
-    
-    // Update the cached settings
-    static func updateLastSavedSettings(useDefault: Bool, collections: [String]) {
-        lastUseDefault = useDefault
-        lastEnabledCollections = collections
-        hasInitializedCache = true
     }
     
     // Check if user has custom collection settings
-    static func getEnabledCollections() -> [String]? {
-        let userDefaults = UserDefaults.standard
-        
-        // If the setting isn't saved yet
-        if userDefaults.object(forKey: useDefaultKey) == nil {
+    func getEnabledCollections() -> [String]? {
+        if shouldUseDefaultCollections() {
             return nil
         }
         
-        let useDefault = userDefaults.bool(forKey: useDefaultKey)
-        
-        // If using default collections
-        if useDefault {
-            return nil
-        }
-        
-        // If we have a selected preset and not initializing, use its collections
-        if !initializingCache, let selectedPreset = getSelectedPresetWithoutInitializing() {
-            return selectedPreset.enabledCollections
-        }
-        
-        // Otherwise fall back to legacy settings
-        return userDefaults.stringArray(forKey: enabledCollectionsKey)
+        // Use the selected preset, or fall back to the settings from before presets existed
+        return getSelectedPreset()?.enabledCollections ?? legacyEnabledCollections
     }
     
-    // Check if we should use default collections
-    static func shouldUseDefaultCollections() -> Bool {
-        let userDefaults = UserDefaults.standard
-        
-        // If the setting isn't saved yet, default to true
-        if userDefaults.object(forKey: useDefaultKey) == nil {
-            logger.debug("UseDefaultCollections not set, defaulting to true")
-            return true
-        }
-        
-        let value = userDefaults.bool(forKey: useDefaultKey)
-        logger.debug("Reading UseDefaultCollections from UserDefaults: \(value)")
-        return value
+    // Check if we should use default collections. Defaults to true if the setting isn't saved yet.
+    func shouldUseDefaultCollections() -> Bool {
+        return !hasSavedUseDefaultSetting || defaults.bool(forKey: Self.useDefaultKey)
+    }
+    
+    func setUseDefaultCollections(_ useDefault: Bool) {
+        defaults.set(useDefault, forKey: Self.useDefaultKey)
+    }
+    
+    var hasSavedUseDefaultSetting: Bool {
+        return defaults.object(forKey: Self.useDefaultKey) != nil
+    }
+    
+    // Collections chosen before presets existed, or while no preset is selected
+    var legacyEnabledCollections: [String]? {
+        get { defaults.stringArray(forKey: Self.enabledCollectionsKey) }
+        set { defaults.set(newValue, forKey: Self.enabledCollectionsKey) }
     }
     
     // MARK: - Presets Management
     
     // Load all presets from UserDefaults
-    static func loadPresets() {
-        let userDefaults = UserDefaults.standard
-        guard let data = userDefaults.data(forKey: presetsKey) else {
-            presets = []
-            return
-        }
+    private func loadPresets() {
+        presets = SavedList.load(FeedPreset.self, forKey: Self.presetsKey, from: defaults)
         
-        do {
-            presets = try JSONDecoder().decode([FeedPreset].self, from: data)
-            
-            // Ensure there's always at least one selected preset
-            ensurePresetSelected()
-        } catch {
-            logger.error("Failed to decode presets: \(error.localizedDescription)")
-            presets = []
-        }
+        // Ensure there's always at least one selected preset
+        ensurePresetSelected()
     }
     
     // Ensures that at least one preset is selected, defaulting to ALF or the first preset
-    private static func ensurePresetSelected() {
+    private func ensurePresetSelected() {
         // Skip if we have no presets yet
         if presets.isEmpty {
             return
@@ -137,7 +88,7 @@ class HomeFeedPreferences {
         } else if !presets.isEmpty {
             // Otherwise select the first preset
             presets[0].isSelected = true
-            logger.debug("Selected first preset by default: \(presets[0].name)")
+            logger.debug("Selected first preset by default: \(self.presets[0].name)")
         }
         
         // Save the updated selection
@@ -145,60 +96,43 @@ class HomeFeedPreferences {
     }
     
     // Save all presets to UserDefaults
-    static func savePresets() {
-        let userDefaults = UserDefaults.standard
+    private func savePresets() {
         do {
             let data = try JSONEncoder().encode(presets)
-            userDefaults.set(data, forKey: presetsKey)
+            defaults.set(data, forKey: Self.presetsKey)
         } catch {
             logger.error("Failed to encode presets: \(error.localizedDescription)")
         }
     }
     
     // Get all presets
-    static func getAllPresets() -> [FeedPreset] {
-        if !hasInitializedCache {
-            initializeCache()
-        }
+    func getAllPresets() -> [FeedPreset] {
+        lock.lock()
+        defer { lock.unlock() }
         return presets
     }
     
     // Get the currently selected preset
-    static func getSelectedPreset() -> FeedPreset? {
-        if !hasInitializedCache {
-            initializeCache()
-        }
-        return presets.first(where: { $0.isSelected })
-    }
-    
-    // Get selected preset without triggering initialization
-    private static func getSelectedPresetWithoutInitializing() -> FeedPreset? {
+    func getSelectedPreset() -> FeedPreset? {
+        lock.lock()
+        defer { lock.unlock() }
         return presets.first(where: { $0.isSelected })
     }
     
     // Select a preset
-    static func selectPreset(withId id: String) {
-        if !hasInitializedCache {
-            initializeCache()
-        }
-        
+    func selectPreset(withId id: String) {
+        lock.lock()
+        defer { lock.unlock() }
         for i in 0..<presets.count {
             presets[i].isSelected = presets[i].id == id
         }
         savePresets()
-        
-        // Also update the lastEnabledCollections cache
-        if let selectedPreset = getSelectedPresetWithoutInitializing() {
-            lastEnabledCollections = selectedPreset.enabledCollections
-        }
     }
     
     // Add a new preset
-    static func addPreset(_ preset: FeedPreset) {
-        if !hasInitializedCache {
-            initializeCache()
-        }
-        
+    func addPreset(_ preset: FeedPreset) {
+        lock.lock()
+        defer { lock.unlock() }
         // Deselect other presets if this one is selected
         if preset.isSelected {
             for i in 0..<presets.count {
@@ -214,11 +148,9 @@ class HomeFeedPreferences {
     }
     
     // Update an existing preset
-    static func updatePreset(_ preset: FeedPreset) {
-        if !hasInitializedCache {
-            initializeCache()
-        }
-        
+    func updatePreset(_ preset: FeedPreset) {
+        lock.lock()
+        defer { lock.unlock() }
         guard let index = presets.firstIndex(where: { $0.id == preset.id }) else {
             return
         }
@@ -234,96 +166,75 @@ class HomeFeedPreferences {
         
         presets[index] = preset
         savePresets()
-        
-        // Update cache if this is the selected preset
-        if preset.isSelected {
-            lastEnabledCollections = preset.enabledCollections
-        }
     }
     
     // Delete a preset
-    static func deletePreset(withId id: String) {
-        if !hasInitializedCache {
-            initializeCache()
-        }
-        
-        let wasSelected = presets.first(where: { $0.id == id })?.isSelected ?? false
+    func deletePreset(withId id: String) {
+        lock.lock()
+        defer { lock.unlock() }
         presets.removeAll(where: { $0.id == id })
         
-        // If we deleted the selected preset, select the first one if available
-        if wasSelected && !presets.isEmpty {
-            // Try to select ALF first if available
-            if let alfIndex = presets.firstIndex(where: { $0.name == "ALF" }) {
-                presets[alfIndex].isSelected = true
-                lastEnabledCollections = presets[alfIndex].enabledCollections
-            } else {
-                // Otherwise select the first preset
-                presets[0].isSelected = true
-                lastEnabledCollections = presets[0].enabledCollections
-            }
-        }
-        
-        // Ensure a preset is selected even if we didn't delete the selected one
+        // If the selected preset was deleted, select another one
         ensurePresetSelected()
         
         savePresets()
     }
     
-    // Create initial preset from legacy settings if needed - should only be called from initializeCache
-    private static func migrateToPresetsIfNeeded() {
-        // Skip if we already have presets
-        if !presets.isEmpty {
-            return
+    // Turn what was saved before presets existed into a preset
+    private func migrateToPresetsIfNeeded() {
+        let hasMigratedIdentifiers = defaults.bool(forKey: Self.hasMigratedLegacyIdentifiersKey)
+        // Set last, so that nothing is lost if the app is interrupted before the preset is saved
+        defer { defaults.set(true, forKey: Self.hasMigratedLegacyIdentifiersKey) }
+        
+        let identifiers = hasMigratedIdentifiers
+            ? []
+            : SavedList.load(UserSelectedIdentifier.self, forKey: Self.legacyIdentifiersKey, from: defaults)
+        
+        if presets.isEmpty && !shouldUseDefaultCollections() {
+            // The custom feed needs a preset, even an empty one
+            addPreset(FeedPreset(
+                name: Self.migratedPresetName,
+                enabledCollections: legacyEnabledCollections ?? [],
+                savedIdentifiers: identifiers,
+                isSelected: true
+            ))
+            logger.debug("Migrated legacy settings to a preset")
+        } else if !identifiers.isEmpty && !wereMigratedBefore(identifiers) {
+            // Versions up to 1.1 left these behind when the default feed was on. Not selected, so that
+            // the feed stays the same (without any other preset it does become the selected one).
+            addPreset(FeedPreset(
+                name: "Saved Videos",
+                enabledCollections: legacyEnabledCollections ?? [],
+                savedIdentifiers: identifiers
+            ))
+            logger.debug("Migrated \(identifiers.count) legacy identifiers to a preset")
         }
-        
-        // Skip if using default collections
-        if shouldUseDefaultCollections() {
-            return
-        }
-        
-        // Get legacy enabled collections
-        let legacyCollections = UserDefaults.standard.stringArray(forKey: enabledCollectionsKey) ?? []
-        
-        // Get saved identifiers from UserDefaults directly (don't use PresetManager yet since we're initializing it)
-        var savedIdentifiers: [UserSelectedIdentifier] = []
-        if let data = UserDefaults.standard.data(forKey: "UserSelectedIdentifiers") {
-            do {
-                savedIdentifiers = try JSONDecoder().decode([UserSelectedIdentifier].self, from: data)
-            } catch {
-                logger.error("Failed to decode legacy user-selected identifiers during migration: \(error.localizedDescription)")
-            }
-        }
-        
-        // Create a preset from legacy settings
-        let currentPreset = FeedPreset(
-            name: "Current",
-            enabledCollections: legacyCollections,
-            savedIdentifiers: savedIdentifiers,
-            isSelected: true
-        )
-        
-        presets = [currentPreset]
-        savePresets()
-        
-        logger.debug("Migrated legacy settings to 'Current' preset")
     }
     
-    // Public migration function - call this when app starts
-    static func migrateToPresets() {
-        if !hasInitializedCache {
-            initializeCache()
-        }
+    private static let migratedPresetName = "Current"
+    
+    // Versions up to 1.1 did not record that they had migrated. The preset they made was always the first one,
+    // because the ALF preset is only added later. It may have been renamed or changed since.
+    private func wereMigratedBefore(_ identifiers: [UserSelectedIdentifier]) -> Bool {
+        guard let first = presets.first else { return false }
+        if first.name == Self.migratedPresetName { return true }
         
+        let legacy = Set(identifiers.map(\.identifier))
+        return first.name != "ALF" && first.savedIdentifiers.contains { legacy.contains($0.identifier) }
+    }
+    
+    // Call this before showing the presets
+    func migrateToPresets() {
         // Add the ALF preset if it doesn't already exist
         addALFPresetIfNeeded()
     }
     
     // Adds ALF preset if it hasn't been added before
-    private static func addALFPresetIfNeeded() {
-        let userDefaults = UserDefaults.standard
-        
+    private func addALFPresetIfNeeded() {
+        lock.lock()
+        defer { lock.unlock() }
         // If we've already added the ALF preset, do nothing
-        if userDefaults.bool(forKey: hasAddedALFPresetKey) {
+        if defaults.bool(forKey: Self.hasAddedALFPresetKey) {
             return
         }
         
@@ -349,7 +260,7 @@ class HomeFeedPreferences {
         addPreset(alfPreset)
         
         // Mark that we've added the ALF preset
-        userDefaults.set(true, forKey: hasAddedALFPresetKey)
+        defaults.set(true, forKey: Self.hasAddedALFPresetKey)
         
         logger.debug("Added ALF preset to user's presets")
     }

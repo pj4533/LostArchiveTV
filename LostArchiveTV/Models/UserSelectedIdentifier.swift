@@ -7,7 +7,7 @@
 
 import Foundation
 
-struct UserSelectedIdentifier: Codable, Identifiable, Equatable {
+struct UserSelectedIdentifier: Codable, SalvageDecodable, Identifiable, Equatable {
     let id: String // Same as identifier
     let identifier: String
     let title: String

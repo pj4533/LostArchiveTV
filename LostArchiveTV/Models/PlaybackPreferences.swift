@@ -1,27 +1,27 @@
 import Foundation
 
 struct PlaybackPreferences {
-    // Key for storing the setting
+    static let shared = PlaybackPreferences(defaults: .app)
+
+    // Keys for storing the settings
     private static let startAtBeginningKey = "AlwaysStartVideosAtBeginning"
     private static let showBufferIndicatorsKey = "ShowBufferIndicators"
-    
-    // Check if we should always start videos at the beginning
-    static var alwaysStartAtBeginning: Bool {
-        get {
-            return UserDefaults.standard.bool(forKey: startAtBeginningKey)
-        }
-        set {
-            UserDefaults.standard.set(newValue, forKey: startAtBeginningKey)
-        }
+
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
     }
-    
+
+    // Check if we should always start videos at the beginning
+    var alwaysStartAtBeginning: Bool {
+        get { defaults.bool(forKey: Self.startAtBeginningKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.startAtBeginningKey) }
+    }
+
     // Check if we should show buffer indicators
-    static var showBufferIndicators: Bool {
-        get {
-            return UserDefaults.standard.bool(forKey: showBufferIndicatorsKey)
-        }
-        set {
-            UserDefaults.standard.set(newValue, forKey: showBufferIndicatorsKey)
-        }
+    var showBufferIndicators: Bool {
+        get { defaults.bool(forKey: Self.showBufferIndicatorsKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.showBufferIndicatorsKey) }
     }
 }

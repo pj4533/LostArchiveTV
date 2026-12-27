@@ -1,6 +1,6 @@
 import Foundation
 
-struct SearchQueryContext {
+struct SearchQueryContext: Equatable {
     let query: String?
     let filter: SearchFilter?
     let similarToIdentifier: String?
@@ -21,9 +21,5 @@ struct SearchQueryContext {
     
     var isSimilarSearch: Bool {
         return similarToIdentifier != nil
-    }
-    
-    var isTextSearch: Bool {
-        return query != nil
     }
 }

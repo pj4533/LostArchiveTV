@@ -2,10 +2,9 @@ import Foundation
 import OSLog
 
 class PineconeService {
-    // Making these internal so they can be accessed from extensions
-    let apiKey: String
-    let host: String
-    let session: URLSession
+    private let apiKey: String
+    private let host: String
+    private let session: URLSession
     
     init(
         apiKey: String? = nil,
@@ -14,90 +13,46 @@ class PineconeService {
         self.apiKey = apiKey ?? EnvironmentService.shared.pineconeKey
         self.host = host ?? EnvironmentService.shared.pineconeHost
         
-        // Create a non-persisted, ephemeral session configuration
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 30.0
-        config.timeoutIntervalForResource = 60.0
-        config.waitsForConnectivity = true
-        self.session = URLSession(configuration: config)
+        self.session = .forSearch()
         
         Logger.network.debug("PineconeService initialized with ephemeral URLSession")
     }
     
-    private var baseURL: URL {
-        // Constructs URL using the host
-        URL(string: "\(host)/query")!
+    /// What to compare the indexed videos with
+    enum Reference {
+        case vector([Float])
+        /// The stored vector of this video. If it is not in the index, there are no results.
+        case identifier(String)
     }
     
-    func query(vector: [Float], filter: [String: Any]? = nil, topK: Int = 20) async throws -> [SearchResult] {
-        var request = URLRequest(url: baseURL)
+    /// The closest videos in the index, best match first. With `.identifier`, these include that video itself.
+    func query(_ reference: Reference, filter: [String: Any]? = nil, topK: Int = 20) async throws -> [SearchResult] {
+        guard let url = URL(string: "\(host)/query") else { throw NetworkError.invalidURL }
+        var request = URLRequest(url: url)
         request.httpMethod = "POST"
         
         // Log the URL we're calling
-        Logger.network.debug("Pinecone Query URL: \(self.baseURL.absoluteString)")
+        Logger.network.debug("Pinecone Query URL: \(url.absoluteString)")
         
         // Set the Pinecone API key as the Authorization header
         request.addValue(apiKey, forHTTPHeaderField: "Api-Key")
         request.addValue("application/json", forHTTPHeaderField: "Content-Type")
         
-        // Log headers for debugging
-        let headers = request.allHTTPHeaderFields ?? [:]
-        Logger.network.debug("Pinecone Request Headers: \(headers)")
-        
         var requestBody: [String: Any] = [
-            "vector": vector,
             "topK": topK,
             "includeMetadata": true
         ]
+        requestBody["filter"] = filter
+        Logger.network.debug("Pinecone Request Body: \(requestBody)")
         
-        if let filter = filter {
-            requestBody["filter"] = filter
+        // Not logged: a vector is too large
+        switch reference {
+        case .vector(let vector): requestBody["vector"] = vector
+        case .identifier(let identifier): requestBody["id"] = identifier
         }
+        request.httpBody = try JSONSerialization.data(withJSONObject: requestBody)
         
-        // Create JSON data for request body
-        let requestBodyData = try JSONSerialization.data(withJSONObject: requestBody)
-        request.httpBody = requestBodyData
-        
-        // Log a condensed version of the request body (vector is too large to log in full)
-        var logRequestBody = requestBody
-        if vector.count > 10 {
-            // Just show the first few elements of the vector
-            logRequestBody["vector"] = "[Vector with \(vector.count) dimensions: \(vector.prefix(3))...]"
-        }
-        Logger.network.debug("Pinecone Request Body: \(logRequestBody)")
-        
-        Logger.network.debug("Sending request to Pinecone with vector of size \(vector.count)")
-        
-        // Perform the request using the dedicated session
-        let (data, response) = try await session.data(for: request)
-        
-        // Log response details
-        guard let httpResponse = response as? HTTPURLResponse else {
-            Logger.network.error("Invalid response type from Pinecone API")
-            throw NetworkError.invalidResponse
-        }
-        
-        // Always log the status code
-        Logger.network.info("Pinecone Response Status: \(httpResponse.statusCode)")
-        
-        // Handle error responses
-        guard httpResponse.statusCode == 200 else {
-            let errorString = String(data: data, encoding: .utf8) ?? "Unknown error"
-            
-            // Detailed error logging
-            Logger.network.error("""
-            PINECONE ERROR (\(httpResponse.statusCode)):
-            URL: \(self.baseURL.absoluteString)
-            Headers: \(httpResponse.allHeaderFields)
-            Body: \(errorString)
-            
-            Original Request:
-            Method: \(request.httpMethod ?? "")
-            Headers: \(headers)
-            """)
-            
-            throw NetworkError.serverError(statusCode: httpResponse.statusCode, message: errorString)
-        }
+        let data = try await session.searchData(for: request, service: "Pinecone")
         
         do {
             // Log a preview of the raw response data for debugging

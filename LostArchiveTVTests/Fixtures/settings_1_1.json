@@ -1,0 +1,9 @@
+{
+  "UseDefaultCollections": false,
+  "EnabledCollections": ["avgeeks", "prelinger"],
+  "HasAddedALFPreset": true,
+  "AlwaysStartVideosAtBeginning": true,
+  "IdentifierSelectionAvailablePool": ["identifier:prelinger_ad/1"],
+  "IdentifierSelectionUsedPool": ["collection:prelinger", "identifier:ALF-The-Complete-Series", "collection:avgeeks"],
+  "IdentifierSelectionLastPreferencesHash": "custom|C7A7FFDA-E610-41A8-B75C-ABB0773532E8|avgeeks,prelinger|ALF-The-Complete-Series,prelinger_ad/1"
+}

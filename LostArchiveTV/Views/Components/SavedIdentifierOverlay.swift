@@ -43,14 +43,22 @@ struct SavedIdentifierOverlay: View {
                         .foregroundColor(.white.opacity(0.7))
                         .padding(8)
                 }
+                .accessibilityLabel("Dismiss")
             }
             .padding(16)
             .background(Color.black.opacity(0.8))
             .cornerRadius(12)
             .shadow(radius: 5)
         }
+        // It would cover the whole video
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .padding(.horizontal)
         .onAppear {
+            // It is gone before VoiceOver would get to it
+            if UIAccessibility.isVoiceOverRunning {
+                let text = isDuplicate ? "Already in" : "Saved to"
+                AccessibilityNotification.Announcement("\(text) \(presetName ?? "Library")").post()
+            }
             // Auto-dismiss after 3 seconds
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                 withAnimation {

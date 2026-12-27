@@ -5,289 +5,175 @@
 //  Created by PJ Gray on 4/19/25.
 //
 
-import SwiftUI
-import AVKit
 import AVFoundation
-import OSLog
 import Combine
+import OSLog
+import SwiftUI
 
+/// The home feed: random videos from the active preset. `PlaybackQueue` loads, plays and repairs them.
 @MainActor
-class VideoPlayerViewModel: BaseVideoViewModel, VideoProvider, CacheableProvider {
-    // Services
-    let archiveService = ArchiveService()
-    let cacheManager = VideoCacheManager()
-    internal let cacheService = VideoCacheService() // Changed from preloadService to cacheService
-    internal lazy var videoLoadingService = VideoLoadingService(
-        archiveService: archiveService,
-        cacheManager: cacheManager
-    )
-    
-    // Favorites manager
-    let favoritesManager: FavoritesManager
-    
-    // App initialization tracking
+class VideoPlayerViewModel: QueueFeedViewModel {
+    /// True until the first video is on screen.
     @Published var isInitializing = true
-    
-    // Removed unnecessary cache monitoring
-    
-    // Archive.org video identifiers
-    internal var identifiers: [ArchiveIdentifier] = [] // Changed to internal for extension access
-    
-    // Current cached video reference for favorites
-    internal var _currentCachedVideo: CachedVideo? // Changed to internal for extension access
-    
-    // History tracking - uses the history manager
-    private let historyManager = VideoHistoryManager()
-    
-    // Transition manager for swiping and preloading - required by VideoProvider
-    var transitionManager: VideoTransitionManager? = VideoTransitionManager()
-    
-    // Combine subscriptions
-    private var presetCancellables = Set<AnyCancellable>()
-    
-    // MARK: - VideoControlProvider Protocol Overrides
-    
-    override var isFavorite: Bool {
-        if let currentVideo = _currentCachedVideo, currentVideo.identifier == currentIdentifier {
-            return favoritesManager.isFavorite(currentVideo)
-        } else if let identifier = currentIdentifier {
-            return favoritesManager.isFavoriteIdentifier(identifier)
+
+    private var pool: HomeFeedPool
+    private var launchWatch: Task<Void, Never>?
+
+    /// How long the loading screen stays alone before it says that something is wrong. Loading goes on.
+    private static let launchPatience = 20.0
+
+    /// - Parameter queue: the feed to play. Tests pass their own.
+    override init(favoritesManager: FavoritesManager, queue: PlaybackQueue? = nil) {
+        pool = .current()
+        super.init(favoritesManager: favoritesManager, queue: queue ?? Self.makeQueue())
+
+        PreloadingIndicatorManager.shared.registerHome(feedQueue)
+        followHealth()
+        followVerdicts()
+        observeSettings()
+        start()
+    }
+
+    private static func makeQueue() -> PlaybackQueue {
+        let archiveService = ArchiveService()
+        #if DEBUG
+        if let fixed = FixedFeed.active {
+            return makeQueue(fixed.source(), VideoResolver(archiveService: archiveService, startShare: { FixedFeed.startShare($0) }))
         }
-        return false
+        #endif
+        return makeQueue(RandomFeedSource(archiveService: archiveService), VideoResolver(archiveService: archiveService))
     }
-    
-    override func toggleFavorite() {
-        guard let currentVideo = _currentCachedVideo else { return }
-        
-        Logger.metadata.info("Toggling favorite status for video: \(currentVideo.identifier)")
-        favoritesManager.toggleFavorite(currentVideo)
-        objectWillChange.send()
+
+    private static func makeQueue(_ source: RandomFeedSource, _ resolver: VideoResolver) -> PlaybackQueue {
+        var configuration = PlaybackQueue.Configuration()
+        configuration.feedName = "VideoPlayerViewModel"
+        return PlaybackQueue(source: source, configuration: configuration,
+                             resolve: { try await resolver.resolve($0) })
     }
-    
-    // MARK: - Initialization and Cleanup
-    override init() {
-        // This empty init is needed to satisfy the compiler
-        // We'll use the designated init instead
-        fatalError("Use init(favoritesManager:) instead")
+
+    // MARK: - Feed
+
+    private func start() {
+        feedQueue.start()
+        watchLaunch()
     }
-    
-    init(favoritesManager: FavoritesManager) {
-        self.favoritesManager = favoritesManager
 
-        // Call base class init
-        super.init()
+    /// The button on the error screen.
+    func retry() {
+        feedQueue.revalidate(everything: true)
+        startOver()
+    }
 
-        // Register with shared provider for RetroEdgePreloadIndicator access
-        SharedViewModelProvider.shared.videoPlayerViewModel = self
-        
-        // Register with PreloadingIndicatorManager for dynamic provider support
-        PreloadingIndicatorManager.shared.registerActiveProvider(self)
-
-        // Set initial state
+    /// Back to the loading screen, unless a video is there already.
+    private func startOver() {
+        clearError()
+        guard feedQueue.current == nil else { return }
         isInitializing = true
-        
-        // Observe preset changes
-        setupPresetObserver()
-        
-        // CHANGED: Load identifiers and immediately start loading first video
-        Task {
-            // Load identifiers first - must complete before loading any video
-            await loadIdentifiers()
-            
-            // CRITICAL CHANGE: Directly load first video without waiting for cache
-            if !identifiers.isEmpty {
-                // Start loading first video immediately
-                Task {
-                    // Show the first video as soon as it's loaded
-                    await loadFirstVideoDirectly()
+        watchLaunch()
+    }
 
-                    // After first video is loaded and isFirstVideoReady is set to true,
-                    // explicitly start caching to fill the cache
-                    Logger.caching.info("First video loaded, now filling cache")
-                    await ensureVideosAreCached()
-                }
-
-                // Removed unnecessary cache monitoring
-            } else {
-                Logger.caching.error("Cannot load: identifiers not loaded properly")
-                isInitializing = false
+    private func watchLaunch() {
+        launchWatch?.cancel()
+        guard feedQueue.current == nil else { return }
+        launchWatch = Task { [weak self] in
+            for _ in 0..<Int(Self.launchPatience) {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard let self, self.feedQueue.current == nil, self.errorMessage == nil else { return }
+                if self.isPresetGone(self.feedQueue.unplayable) { return self.showPresetGone() }
             }
-        }
-        
-        // Configure logging
-        Logger.videoPlayback.info("TikTok-style video player initialized with swipe interface")
-    }
-    
-    // Removed unnecessary cache monitoring function
-    
-    // MARK: - VideoProvider Protocol - History Management
-    
-    // Add a video to history (at the end)
-    func addVideoToHistory(_ video: CachedVideo) {
-        historyManager.addVideo(video)
-    }
-    
-    // Get previous video from history - changes the current index
-    func getPreviousVideo() async -> CachedVideo? {
-        return historyManager.getPreviousVideo()
-    }
-    
-    // Get next video from history - changes the current index
-    func getNextVideo() async -> CachedVideo? {
-        return historyManager.getNextVideo()
-    }
-    
-    // Peek at previous video without changing the index - for preloading
-    func peekPreviousVideo() async -> CachedVideo? {
-        return historyManager.peekPreviousVideo()
-    }
-    
-    // Peek at next video without changing the index - for preloading
-    func peekNextVideo() async -> CachedVideo? {
-        return historyManager.peekNextVideo()
-    }
-    
-    // Check if we're at the end of history
-    func isAtEndOfHistory() -> Bool {
-        return historyManager.isAtEnd()
-    }
-    
-    // Default implementation for main video player
-    // Main feed doesn't need paging as it loads random videos
-    func loadMoreItemsIfNeeded() async -> Bool {
-        // Main player doesn't need to load more items as it plays random videos
-        return false
-    }
-    
-    // Update to next video - for VideoPlayerViewModel, historyManager already handles this
-    func updateToNextVideo() {
-        // For the main player, we don't need to do anything as the history manager maintains the state
-        Logger.caching.info("VideoPlayerViewModel.updateToNextVideo called - using history manager")
-        // Will use getNextVideo when needed
-    }
-    
-    // Update to previous video - for VideoPlayerViewModel, historyManager already handles this
-    func updateToPreviousVideo() {
-        // For the main player, we don't need to do anything as the history manager maintains the state
-        Logger.caching.info("VideoPlayerViewModel.updateToPreviousVideo called - using history manager")
-        // Will use getPreviousVideo when needed
-    }
-    
-    // MARK: - CacheableProvider Protocol
-    
-    /// Returns the list of identifiers for general caching
-    /// For the main player, this is all available identifiers
-    func getIdentifiersForGeneralCaching() -> [ArchiveIdentifier] {
-        return identifiers
-    }
-    
-    // MARK: - CacheableProvider Protocol
-    
-    // NOTE: We don't need to override ensureVideosAreCached() anymore
-    // The base implementation now uses TransitionPreloadManager.ensureAllCaching()
-    // which handles both general caching and transition caching in one call
-    
-    // MARK: - Video state management
-    
-    func createCachedVideoFromCurrentState() async -> CachedVideo? {
-        guard let identifier = currentIdentifier,
-              let collection = currentCollection,
-              let title = currentTitle,
-              let description = currentDescription,
-              let videoURL = playbackManager.currentVideoURL,
-              let playerItem = playbackManager.player?.currentItem,
-              let asset = playerItem.asset as? AVURLAsset else {
-            Logger.caching.error("Could not create cached video from current state: missing required properties")
-            return nil
-        }
-        
-        // Create a simplified metadata object with just title and description
-        let metadata = ArchiveMetadata(
-            files: [], 
-            metadata: ItemMetadata(
-                identifier: identifier,
-                title: title, 
-                description: description
-            )
-        )
-        
-        // Create a basic MP4 file representation
-        let mp4File = ArchiveFile(
-            name: identifier, 
-            format: "h.264", 
-            size: "", 
-            length: nil
-        )
-        
-        // Get the current position
-        let currentTime = playbackManager.player?.currentTime().seconds ?? 0
-        
-        // Create cached video with current totalFiles value
-        let cachedVideo = CachedVideo(
-            identifier: identifier,
-            collection: collection,
-            metadata: metadata,
-            mp4File: mp4File,
-            videoURL: videoURL,
-            asset: asset,
-            startPosition: currentTime,
-            addedToFavoritesAt: nil,
-            totalFiles: self.totalFiles
-        )
-        
-        return cachedVideo
-    }
-    
-    deinit {
-        Task {
-            await cacheService.cancelCaching()
-            await cacheManager.clearCache()
-
-            // Player cleanup is handled by parent class
-            // Must use MainActor since the cleanup() method is @MainActor
-            await MainActor.run {
-                self.playbackManager.cleanupPlayer()
-            }
+            self?.showLaunchError("The Internet Archive is not responding. Still trying to load a video.")
         }
     }
-    
-    // MARK: - Preset Observer Setup
-    
-    private func setupPresetObserver() {
-        // Observe identifiers changes from PresetManager
-        PresetManager.shared.$identifiers
-            .dropFirst() // Skip the initial value to avoid unnecessary reload on init
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                guard let self = self else { return }
-                Logger.metadata.info("Preset identifiers changed, reloading video player identifiers")
-                Task {
-                    await self.reloadIdentifiers()
-                }
-            }
-            .store(in: &presetCancellables)
-        
-        // Also observe preset events for more granular control
-        PresetManager.shared.presetEvents
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] event in
-                guard let self = self else { return }
-                switch event {
-                case .presetChanged:
-                    Logger.metadata.info("Preset changed event received, reloading identifiers")
-                    Task {
-                        await self.reloadIdentifiers()
-                    }
-                case .collectionsUpdated:
-                    Logger.metadata.info("Collections updated event received, reloading identifiers")
-                    Task {
-                        await self.reloadIdentifiers()
-                    }
-                default:
-                    // Individual identifier changes don't require full reload
-                    break
-                }
-            }
-            .store(in: &presetCancellables)
+
+    /// The preset has only single videos, and none of them can be played, so waiting will not help (issue #202).
+    private func isPresetGone(_ unplayable: [String: Verdict]) -> Bool {
+        pool.collections.isEmpty && !pool.identifiers.isEmpty && pool.identifiers.isSubset(of: BlockedItems.all.union(unplayable.keys))
     }
+
+    private func showPresetGone() {
+        showLaunchError("The videos in this preset are no longer available. Choose another preset in Settings.")
+    }
+
+    /// Some proofs take longer than `launchPatience`.
+    private func followVerdicts() {
+        feedQueue.$unplayable
+            .sink { [weak self] unplayable in
+                guard let self, self.feedQueue.current == nil, self.isPresetGone(unplayable) else { return }
+                self.showPresetGone()
+            }
+            .store(in: &feedSubscriptions)
+    }
+
+    private func showLaunchError(_ message: String) {
+        errorMessage = message
+        isInitializing = false
+    }
+
+    private func followHealth() {
+        feedQueue.$health
+            .removeDuplicates()
+            .sink { [weak self] health in self?.healthDidChange(health) }
+            .store(in: &feedSubscriptions)
+    }
+
+    override func show(_ slot: QueueSlot?) {
+        super.show(slot)
+        guard slot != nil else { return }
+        launchWatch?.cancel()
+        if isInitializing { isInitializing = false }
+    }
+
+    private func healthDidChange(_ health: PlaybackQueue.Health) {
+        guard feedQueue.current == nil else { return }
+        switch health {
+        case .offline:
+            showLaunchError(NetworkError.noInternetConnection.localizedDescription)
+        case .exhausted where isPresetGone(feedQueue.unplayable):
+            showPresetGone()
+        case .exhausted:
+            showLaunchError("No videos found for the home feed. Choose another preset in Settings.")
+        case .ok where errorMessage != nil && !isPresetGone(feedQueue.unplayable):
+            startOver()
+        case .ok, .recovering:
+            break
+        }
+    }
+
+    // MARK: - Settings
+
+    private func observeSettings() {
+        HomeFeedPool.settingsChanges()
+            // One action in the settings can save several times
+            .debounce(for: .milliseconds(300), scheduler: DispatchQueue.main)
+            .sink { [weak self] in self?.applySettings(.current()) }
+            .store(in: &feedSubscriptions)
+    }
+
+    /// Brings the videos coming up in line with changed settings. The current one and the ones seen stay.
+    func applySettings(_ new: HomeFeedPool) {
+        let change = new.change(from: pool)
+        pool = new
+        switch change {
+        case .none: return
+        case .removed(let identifiers): identifiers.forEach(feedQueue.evict)
+        case .replaced: feedQueue.reset(keepingCurrent: true)
+        }
+        // The error was about the old settings. Without a connection it still holds.
+        if feedQueue.current == nil, feedQueue.health != .offline { startOver() }
+        Logger.metadata.info("Home feed settings changed: \(String(describing: change))")
+    }
+
+    // MARK: - Visibility
+
+    /// The home feed is behind another tab or screen.
+    func setHidden(_ isHidden: Bool) { feedQueue.setPaused(isHidden, reason: .hidden) }
+
+    /// Another feed is about to play. Only the current video keeps its player meanwhile.
+    func makeRoom() {
+        setHidden(true)
+        feedQueue.rest()
+    }
+
+    /// The other feed is closed, but this one may still be behind a list.
+    func takeRoomBack() { feedQueue.prepareReturn() }
 }

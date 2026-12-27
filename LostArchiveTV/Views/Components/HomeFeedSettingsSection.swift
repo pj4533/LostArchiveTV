@@ -12,28 +12,23 @@ struct HomeFeedSettingsSection: View {
     
     init(viewModel: HomeFeedSettingsViewModel) {
         self.viewModel = viewModel
-        // Initialize from the source of truth in UserDefaults
-        self._useDefault = State(initialValue: UserDefaults.standard.bool(forKey: "UseDefaultCollections"))
+        // Initialize from the saved setting
+        self._useDefault = State(initialValue: viewModel.savedUseDefaultCollections)
     }
     
     var body: some View {
         // Default Collections Toggle Section
         Section {
             Toggle("Use Default", isOn: $useDefault)
-                .onChange(of: useDefault) { newValue in
+                .onChange(of: useDefault) { _, newValue in
                     // Track the toggle event
                     Mixpanel.mainInstance().track(event: "Toggle Feed Default", properties: [
                         "enabled": newValue
                     ])
                     
-                    // Directly save to UserDefaults first
-                    UserDefaults.standard.set(newValue, forKey: "UseDefaultCollections")
-                    UserDefaults.standard.synchronize() // Force immediate write
+                    viewModel.saveUseDefaultCollections(newValue)
                     
-                    // Update the viewModel
-                    viewModel.useDefaultCollections = newValue
-                    
-                    logger.debug("Use Default toggled to \(newValue), saved to UserDefaults")
+                    logger.debug("Use Default toggled to \(newValue) and saved")
                 }
         } header: {
             Text("Home Feed")
@@ -63,6 +58,8 @@ struct HomeFeedSettingsSection: View {
                             viewModel.selectPreset(withId: preset.id)
                         }
                     }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isButton)
                 } 
                 // Navigation link for selected preset - shows name, checkmark, and caret
                 else {
@@ -93,6 +90,8 @@ struct HomeFeedSettingsSection: View {
                     newPresetName = ""
                 }
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
             .disabled(useDefault)
         } header: {
             Text("Feed Presets")
@@ -104,8 +103,8 @@ struct HomeFeedSettingsSection: View {
         .disabled(useDefault)
         .opacity(useDefault ? 0.6 : 1.0)
         .onAppear {
-            // Read the value from UserDefaults to stay in sync
-            useDefault = UserDefaults.standard.bool(forKey: "UseDefaultCollections")
+            // Read the saved value to stay in sync
+            useDefault = viewModel.savedUseDefaultCollections
             // Ensure viewModel is in sync
             viewModel.useDefaultCollections = useDefault
             // Load presets

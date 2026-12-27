@@ -8,22 +8,19 @@
 import SwiftUI
 
 struct BufferingProgressBar: View {
+    /// Loaded seconds that fill the bar.
+    static let fullSeconds = 30.0
+
     let videoTitle: String
     let bufferProgress: Double
     let bufferSeconds: Double
     let bufferState: BufferState
     let isActivelyBuffering: Bool
     let bufferFillRate: Double
-    let showReadinessMarker: Bool
-    
-    // Animation states
-    @State private var pulseAnimation = false
-    @State private var dotOpacity: Double = 1.0
     
     // Constants
     private let barHeight: CGFloat = 4
     private let cornerRadius: CGFloat = 2
-    private let readinessThreshold: Double = 0.15
     private let textFontSize: CGFloat = 9
     private let iconFontSize: CGFloat = 8
     
@@ -43,15 +40,9 @@ struct BufferingProgressBar: View {
                         .frame(width: geometry.size.width * bufferProgress, height: barHeight)
                         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: bufferProgress)
                     
-                    // Readiness marker at 15%
-                    if showReadinessMarker {
-                        readinessMarkerView
-                            .position(x: geometry.size.width * readinessThreshold, y: barHeight / 2)
-                    }
-                    
                     // Pulsing dot at buffer position when downloading
                     if isActivelyBuffering && bufferProgress > 0 && bufferProgress < 1 {
-                        pulsingDotView
+                        PulsingDot()
                             .position(x: geometry.size.width * bufferProgress, y: barHeight / 2)
                     }
                 }
@@ -90,14 +81,11 @@ struct BufferingProgressBar: View {
                 }
             }
         }
-        .onAppear {
-            startPulsingAnimation()
-        }
     }
     
     // MARK: - Computed Properties
     
-    private var colorForState: Color {
+    var colorForState: Color {
         switch bufferState {
         case .unknown:
             return .gray
@@ -128,43 +116,20 @@ struct BufferingProgressBar: View {
             endPoint: .trailing
         )
     }
+}
+
+/// Pulses by itself. Only its size is animated, not its place in the bar, which can change at the same moment.
+private struct PulsingDot: View {
+    @State private var isLarge = false
     
-    // MARK: - Subviews
-    
-    private var readinessMarkerView: some View {
-        HStack(spacing: 1) {
-            // Triangle pointing right
-            Path { path in
-                path.move(to: CGPoint(x: 0, y: 3))
-                path.addLine(to: CGPoint(x: 5, y: 0))
-                path.addLine(to: CGPoint(x: 0, y: -3))
-                path.closeSubpath()
-            }
-            .fill(Color.white.opacity(0.6))
-            .frame(width: 5, height: 6)
-            
-            // Vertical line
-            Rectangle()
-                .fill(Color.white.opacity(0.6))
-                .frame(width: 1, height: 8)
-        }
-    }
-    
-    private var pulsingDotView: some View {
+    var body: some View {
         Circle()
             .fill(Color.white)
             .frame(width: 6, height: 6)
-            .opacity(dotOpacity)
-            .scaleEffect(pulseAnimation ? 1.2 : 0.8)
-            .animation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true), value: pulseAnimation)
-    }
-    
-    // MARK: - Methods
-    
-    private func startPulsingAnimation() {
-        withAnimation {
-            pulseAnimation = true
-        }
+            .animation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true)) { dot in
+                dot.scaleEffect(isLarge ? 1.2 : 0.8)
+            }
+            .onAppear { isLarge = true }
     }
 }
 
@@ -182,8 +147,7 @@ struct BufferingProgressBar: View {
                 bufferSeconds: 1.5,
                 bufferState: .critical,
                 isActivelyBuffering: true,
-                bufferFillRate: -0.5,
-                showReadinessMarker: true
+                bufferFillRate: -0.5
             )
             
             BufferingProgressBar(
@@ -192,8 +156,7 @@ struct BufferingProgressBar: View {
                 bufferSeconds: 7.5,
                 bufferState: .low,
                 isActivelyBuffering: true,
-                bufferFillRate: 1.2,
-                showReadinessMarker: true
+                bufferFillRate: 1.2
             )
             
             BufferingProgressBar(
@@ -202,8 +165,7 @@ struct BufferingProgressBar: View {
                 bufferSeconds: 18.0,
                 bufferState: .sufficient,
                 isActivelyBuffering: false,
-                bufferFillRate: 0,
-                showReadinessMarker: true
+                bufferFillRate: 0
             )
             
             BufferingProgressBar(
@@ -212,8 +174,7 @@ struct BufferingProgressBar: View {
                 bufferSeconds: 25.5,
                 bufferState: .good,
                 isActivelyBuffering: true,
-                bufferFillRate: 2.5,
-                showReadinessMarker: false
+                bufferFillRate: 2.5
             )
             
             BufferingProgressBar(
@@ -222,8 +183,7 @@ struct BufferingProgressBar: View {
                 bufferSeconds: 45.0,
                 bufferState: .excellent,
                 isActivelyBuffering: false,
-                bufferFillRate: 0,
-                showReadinessMarker: false
+                bufferFillRate: 0
             )
         }
         .padding()

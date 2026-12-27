@@ -1,10 +1,10 @@
 import Foundation
 import AVFoundation
 
-protocol VideoControlProvider: ObservableObject, VideoDownloadable {
+@MainActor
+protocol VideoControlProvider: ObservableObject {
     // Required video properties
     var player: AVPlayer? { get }
-    var downloadViewModel: VideoDownloadViewModel { get }
     var currentIdentifier: String? { get }
     var currentTitle: String? { get }
     var currentCollection: String? { get }

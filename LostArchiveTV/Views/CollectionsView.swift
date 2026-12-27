@@ -40,6 +40,7 @@ struct CollectionsView: View {
                             viewModel.searchText = ""
                         }) {
                             Image(systemName: "xmark.circle.fill")
+                                .accessibilityLabel("Clear search")
                                 .foregroundColor(.gray)
                                 .padding(.trailing, 10)
                         }
@@ -79,6 +80,12 @@ struct CollectionsView: View {
                                         Text("Preferred")
                                             .font(.caption)
                                             .foregroundColor(.green)
+                                    }
+                                    
+                                    if collection.isExcluded {
+                                        Text("Not included in Select All")
+                                            .font(.caption)
+                                            .foregroundColor(.secondary)
                                     }
                                 }
                                 

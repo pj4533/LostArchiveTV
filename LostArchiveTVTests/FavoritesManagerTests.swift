@@ -6,83 +6,40 @@
 //
 
 import Testing
-import AVKit
 @testable import LATV
 
 struct FavoritesManagerTests {
+    private let storage: TestDefaults
     
-    // Helper function to create a test video
-    func createTestVideo(identifier: String, collection: String = "test") -> CachedVideo {
-        let url = URL(string: "https://example.com/test/\(identifier).mp4")!
-        let asset = AVURLAsset(url: url)
-        
-        let metadata = ArchiveMetadata(
-            files: [],
-            metadata: ItemMetadata(
-                identifier: identifier,
-                title: "Test Title \(identifier)",
-                description: "Test Description \(identifier)"
-            )
-        )
-        
-        let mp4File = ArchiveFile(
-            name: "\(identifier).mp4",
-            format: "MPEG4",
-            size: "1000",
-            length: "120"
-        )
-        
-        return CachedVideo(
-            identifier: identifier,
-            collection: collection,
-            metadata: metadata,
-            mp4File: mp4File,
-            videoURL: url,
-            asset: asset,
-            startPosition: 0.0,
-            addedToFavoritesAt: nil,
-            totalFiles: 1
-        )
+    init() throws {
+        storage = try TestDefaults()
     }
     
     @Test
     func addFavorite_storesVideoWithTimestamp() {
         // Arrange
-        // Clear any existing favorites BEFORE creating the manager
-        UserDefaults.standard.removeObject(forKey: "com.lostarchivetv.favorites")
-        UserDefaults.standard.synchronize()
-        
-        let favoritesManager = FavoritesManager()
-        let initialCount = favoritesManager.totalFavorites
-        
-        let video = createTestVideo(identifier: "test123")
+        let favoritesManager = FavoritesManager(defaults: storage.defaults)
+        let video = CachedVideo.test("test123")
         
         // Act
         favoritesManager.addFavorite(video)
         
         // Assert
-        #expect(favoritesManager.totalFavorites == initialCount + 1)
+        #expect(favoritesManager.totalFavorites == 1)
         #expect(favoritesManager.isFavorite(video))
         #expect(favoritesManager.isFavoriteIdentifier("test123"))
         
-        let retrievedFavorites = favoritesManager.getFavorites()
-        #expect(retrievedFavorites.count >= 1)
-        // Find our added video in the list (might not be at index 0 due to persisted data)
-        let addedVideo = retrievedFavorites.first { $0.identifier == "test123" }
-        #expect(addedVideo != nil)
+        let addedVideo = favoritesManager.getFavorites().first
+        #expect(addedVideo?.identifier == "test123")
         #expect(addedVideo?.addedToFavoritesAt != nil)
     }
     
     @Test
     func removeFavorite_removesVideoFromFavorites() {
         // Arrange
-        // Clear any existing favorites BEFORE creating the manager
-        UserDefaults.standard.removeObject(forKey: "com.lostarchivetv.favorites")
-        UserDefaults.standard.synchronize()
+        let favoritesManager = FavoritesManager(defaults: storage.defaults)
         
-        let favoritesManager = FavoritesManager()
-        
-        let video = createTestVideo(identifier: "test123")
+        let video = CachedVideo.test("test123")
         favoritesManager.addFavorite(video)
         
         // Initial state verification
@@ -103,13 +60,9 @@ struct FavoritesManagerTests {
     @Test
     func toggleFavorite_addsWhenNotPresent() {
         // Arrange
-        // Clear any existing favorites BEFORE creating the manager
-        UserDefaults.standard.removeObject(forKey: "com.lostarchivetv.favorites")
-        UserDefaults.standard.synchronize()
+        let favoritesManager = FavoritesManager(defaults: storage.defaults)
         
-        let favoritesManager = FavoritesManager()
-        
-        let video = createTestVideo(identifier: "test123")
+        let video = CachedVideo.test("test123")
         
         // Initial state verification
         #expect(!favoritesManager.isFavorite(video))
@@ -124,13 +77,9 @@ struct FavoritesManagerTests {
     @Test
     func toggleFavorite_removesWhenPresent() {
         // Arrange
-        // Clear any existing favorites BEFORE creating the manager
-        UserDefaults.standard.removeObject(forKey: "com.lostarchivetv.favorites")
-        UserDefaults.standard.synchronize()
+        let favoritesManager = FavoritesManager(defaults: storage.defaults)
         
-        let favoritesManager = FavoritesManager()
-        
-        let video = createTestVideo(identifier: "test123")
+        let video = CachedVideo.test("test123")
         favoritesManager.addFavorite(video)
         
         // Initial state verification
@@ -146,15 +95,11 @@ struct FavoritesManagerTests {
     @Test
     func getFavorites_withPagination_returnsCorrectResults() {
         // Arrange
-        // Clear any existing favorites BEFORE creating the manager
-        UserDefaults.standard.removeObject(forKey: "com.lostarchivetv.favorites")
-        UserDefaults.standard.synchronize()
-        
-        let favoritesManager = FavoritesManager()
+        let favoritesManager = FavoritesManager(defaults: storage.defaults)
         
         // Add 25 videos
         for i in 1...25 {
-            let video = createTestVideo(identifier: "test\(i)")
+            let video = CachedVideo.test("test\(i)")
             favoritesManager.addFavorite(video)
         }
         
@@ -182,15 +127,11 @@ struct FavoritesManagerTests {
     @Test
     func hasMoreFavorites_returnsCorrectResult() {
         // Arrange
-        // Clear any existing favorites BEFORE creating the manager
-        UserDefaults.standard.removeObject(forKey: "com.lostarchivetv.favorites")
-        UserDefaults.standard.synchronize()
-        
-        let favoritesManager = FavoritesManager()
+        let favoritesManager = FavoritesManager(defaults: storage.defaults)
         
         // Add 15 videos
         for i in 1...15 {
-            let video = createTestVideo(identifier: "test\(i)")
+            let video = CachedVideo.test("test\(i)")
             favoritesManager.addFavorite(video)
         }
         
