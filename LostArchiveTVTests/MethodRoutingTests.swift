@@ -106,7 +106,8 @@ struct MethodRoutingTests {
             "GasolineAge.m4v dn7.ca.archive.org", "GasolineAge.m4v dn800302.us.archive.org", "GasolineAge.m4v archive.org", "GasolineAge.m4v indexed",
         ])
         let stored = try #require(video.sources.first { $0.isStored })
-        #expect(stored.mirrors.map(\.host) == ["dn800302.us.archive.org", "dn7.ca.archive.org", "archive.org"])
+        // The faster server first here too. The store asked the slow one, and films of 10 Mbit/s began seconds later than direct ones
+        #expect(stored.mirrors.map(\.host) == ["dn7.ca.archive.org", "dn800302.us.archive.org", "archive.org"])
         #expect(stored.directURL == nil && !stored.isDirect && !stored.needsPieces && stored.downloadURL == stored.mirrors.last)
     }
 
