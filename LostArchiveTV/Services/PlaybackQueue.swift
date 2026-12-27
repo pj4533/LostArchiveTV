@@ -81,6 +81,8 @@ final class PlaybackQueue: ObservableObject {
         /// A paused player goes on downloading, whatever its forward buffer is set to. With this much, a video that is not
         /// next or previous gives its player up.
         var fullBytes: Int64 = 16_000_000
+        /// Where data costs money: with this much waiting in the direction of travel, only the nearest few are primed.
+        var meteredBytes: Int64 = 40_000_000
         /// Where data costs money, the next and previous videos do so after this many seconds without a swipe, until a
         /// finger touches the video.
         var dwellAfter = 2.0

@@ -228,7 +228,8 @@ final class PlayerItemObserver {
     private static func pass(on buffer: CVPixelBuffer, of item: AVPlayerItem, to handler: @escaping @MainActor (Data) -> Void) {
         // Only read from here on
         nonisolated(unsafe) let buffer = buffer
-        DispatchQueue.global(qos: .utility).async {
+        // Not later: without a player this picture is all there is to see when the user swipes back
+        DispatchQueue.global(qos: .userInitiated).async {
             guard let data = VideoPicture.data(from: buffer, shownAs: item.presentationSize) else { return }
             DispatchQueue.main.async { MainActor.assumeIsolated { handler(data) } }
         }

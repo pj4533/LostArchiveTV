@@ -256,11 +256,22 @@ extension PlaybackQueue {
     /// How far to prime, counted from the current video.
     private var primeDepth: (travel: Int, other: Int) {
         guard memory == .normal else { return (0, 0) }
-        let travel = network.primed(maximum: configuration.primeDepth)
+        var travel = network.primed(maximum: configuration.primeDepth), other = network.primed(maximum: configuration.primeOther)
+        if network.isExpensive {
+            // A player that has a fast connection takes much more than the first seconds, up to 33 MB of one video. So what counts is what
+            // is there already, and not only how many.
+            let waiting = (direction == .forward ? ahead : behind).reduce(0) { $0 + heldBytes(of: $1) }
+            if waiting > configuration.meteredBytes { travel = min(travel, Self.fewPrimed) }
+            other = min(other, Self.fewPrimed)
+        }
         // More only where the data costs nothing
-        let extra = travel == 0 ? 0 : (isFlicking ? configuration.flickExtra : 0) + (network.isGenerous && isRoomy ? configuration.roomyExtra : 0)
-        return (travel + extra, network.primed(maximum: configuration.primeOther))
+        let isSaving = network.isExpensive && travel <= Self.fewPrimed
+        let extra = travel == 0 || isSaving ? 0 : (isFlicking ? configuration.flickExtra : 0) + (network.isGenerous && isRoomy ? configuration.roomyExtra : 0)
+        return (travel + extra, other)
     }
+
+    /// Where data costs money: how many are always worth it.
+    private static let fewPrimed = 4
 
     /// Decides which videos without a player keep their data, or may load it. Memory is limited, so the nearest go first.
     /// - Parameters:

@@ -91,7 +91,7 @@ need special care.
 | --- | --- | --- | --- |
 | Loaded in the direction of travel | 3 | 2 | 1 |
 | Loaded on the other side | 2 | 2 | 2 |
-| Primed up to this place, direction of travel / other side | 12 (4 more while flicking, and 4 more with memory to spare) / 8 | 8 (4 more while flicking) / 8 | none |
+| Primed up to this place, direction of travel / other side | 12 (4 more while flicking, and 4 more with memory to spare) / 8 | 8 (4 more while flicking), but 4 once 40 MB are waiting there / 4 | none |
 | Loads at a time | 5 | 4 | 1 |
 | Next and previous give their players up | with little memory: 10 seconds after the last swipe or touch, when they hold more than 16 MB. With memory to spare: never | 2 seconds after the last swipe or touch | once they are ready |
 | List rows primed | 8, 6 at a time | none | none |

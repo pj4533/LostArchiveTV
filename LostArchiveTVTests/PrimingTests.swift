@@ -115,7 +115,10 @@ struct PrimingTests {
         let size = try Data(contentsOf: clip).count
         let server = try await TestVideoServer.start(serving: clip)
         defer { server.stop() }
-        let queue = makeQueue(list(), try await library(server, "paced-400000"), patient)
+        // Without the look at the start of the file, which finds out its format and may come later than the first seconds
+        var configuration = patient
+        configuration.methods = [.direct]
+        let queue = makeQueue(list(), try await library(server, "paced-400000"), configuration)
         queue.start()
         await eventually("primed", within: 30) { queue.ahead.count > 5 && queue.ahead[4].isPrimed && queue.ahead[4].player == nil }
         let path = "/paced-400000/\(queue.ahead[4].identifier).mp4"

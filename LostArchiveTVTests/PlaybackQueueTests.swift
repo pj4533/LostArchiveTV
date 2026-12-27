@@ -362,6 +362,26 @@ struct PlaybackQueueControlTests {
         }
     }
 
+    /// On a fast connection a player takes much more than the first seconds of a video, and on cellular somebody pays for it.
+    @Test
+    func cellular_primesFewer_onceMuchIsWaiting() async throws {
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.meteredBytes = 1
+        let conditions = NetworkConditions(isExpensive: true)
+        let good = try await QueueTestClips.shared.clip(seconds: 30), server = try await TestVideoServer.start(serving: good)
+        defer { server.stop() }
+        var entries: [String: Library.Entry] = [:]
+        for index in 0..<20 { entries["v\(index)"] = .plays([try server.url("v\(index)")]) }
+        let queue = makeQueue(ListFeedSource(items: { identifiers((0..<20).map { "v\($0)" }) }), Library(good: good, entries), configuration,
+                              connectivity: AsyncStream { $0.yield(conditions) })
+        defer { queue.endSession() }
+        queue.networkDidChange(conditions)
+        queue.start()
+        await eventually("ready") { queue.current != nil && queue.ahead.prefix(4).allSatisfy(\.isSwipeReady) }
+        // As many as may load at a time can have begun before anything was there
+        await always("no more", for: 1.5) { queue.ahead.filter(\.isSwipeReady).count < 8 }
+    }
+
     /// The clock could tick between a video being ready and being shown. Then the first one gave its player up, as neighbours
     /// do on cellular, and the loading screen stayed.
     @Test
