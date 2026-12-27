@@ -437,7 +437,10 @@ struct PlaybackQueueFaultWaitTests {
         defer { server.stop() }
         let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30),
                               ["black": .direct(try server.url("ok"), fallback: try server.url("other"))])
-        let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "black"] + (0..<20).map { "b\($0)" }) }), library)
+        // With other ways switched on, the metadata is asked for once more, because it may know a film for one of them
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.methods = [.direct]
+        let queue = makeQueue(ListFeedSource(items: { identifiers(["a", "black"] + (0..<20).map { "b\($0)" }) }), library, configuration)
         queue.start()
         await eventually("noticed") { queue.next?.isUnavailable == true }
         #expect(queue.next?.isSetAside == true)

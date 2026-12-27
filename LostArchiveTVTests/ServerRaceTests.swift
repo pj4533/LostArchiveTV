@@ -112,7 +112,8 @@ struct ServerRaceTests {
         let library = Library(good: try QueueTestClips.file("ordinary"), [
             "odd": .mirrored([try server.url("paced-9000"), try server.url("ok")], fallback: try server.url("permanent")),
         ])
-        let queue = queue(library, configuration())
+        // The look at the start of the file, for its format, would go on at the slow server for half a minute
+        let queue = queue(library, configuration { $0.methods = [.direct] })
         queue.start()
         await eventually("ready from the other server", within: 5) { queue.next?.isReady == true }
         let odd = try #require(queue.next), expected = try server.url("ok")
