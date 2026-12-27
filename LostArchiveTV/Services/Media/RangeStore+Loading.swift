@@ -38,6 +38,8 @@ extension RangeStore {
         var refused: [URL: (status: Int, at: Double)] = [:]
         /// Addresses with a file of another size.
         var others: [URL: Int64] = [:]
+        /// Addresses that were left because they sent too little. Each is left only once, so two slow ones do not take turns.
+        var slow: Set<URL> = []
 
         init(_ blocks: Range<Int>, priority: StorePriority) {
             block = blocks.lowerBound
@@ -57,6 +59,8 @@ extension RangeStore {
         case refused(Int)
         case moved(URL)
         case otherSize(Int64)
+        /// It sends, but far less than usual, and there is another address.
+        case slow
     }
 
     /// Less than this between two failures is no progress, or a server that sends a few bytes and hangs up is asked for ever.
@@ -132,6 +136,11 @@ extension RangeStore {
                     await replace(film, size: size)
                 }
             case .failed(let hadProgress): await waitAfterFailure(of: mirror, load, film, hadProgress: hadProgress)
+            case .slow:
+                // Nothing has failed and nothing is lost: the next address goes on where this one was
+                load.slow.insert(mirror)
+                slow[Self.host(address(mirror))] = now + configuration.slowFor
+                Logger.network.info("A server sends too little, asking another one")
             }
         }
         film.loads.removeAll { $0 === load }
@@ -179,18 +188,21 @@ extension RangeStore {
             load.refused = load.refused.filter { now - $0.value.at < configuration.refusal }
         }
         return await best(of: mirrors.filter { load.refused[$0] == nil }, priority: load.priority, others: load.others,
-                          tries: load.tries)?.mirror
+                          tries: load.tries, left: load.slow)?.mirror
     }
 
     /// - Returns: `isReady` is false when even the best address is in trouble or has to be left alone for now.
+    /// - Parameter left: addresses that the caller has left because they sent too little.
     func best(of mirrors: [URL], priority: StorePriority, others: [URL: Int64] = [:],
-              tries: [URL: Int] = [:]) async -> (mirror: URL, isReady: Bool)? {
+              tries: [URL: Int] = [:], left: Set<URL> = []) async -> (mirror: URL, isReady: Bool)? {
         var best: (mirror: URL, isReady: Bool, key: [Double])?
         for (index, mirror) in mirrors.enumerated() {
             let host = Self.host(address(mirror))
             let outlook = await throttle.outlook(host: host, priority: priority)
             let isReady = troubled[host] ?? 0 <= now && outlook.pause <= 0
-            let key = [others[mirror] == nil ? 0 : 1, isReady ? 0 : 1, outlook.pause, Double(tries[mirror] ?? 0),
+            // A slow server still brings the film, so it comes before one that is in trouble
+            let isSlow = left.contains(mirror) || slow[host] ?? 0 > now
+            let key = [others[mirror] == nil ? 0 : 1, isReady ? 0 : 1, outlook.pause, isSlow ? 1 : 0, Double(tries[mirror] ?? 0),
                        outlook.isFull ? 1 : 0, Double(index)]
             if best.map({ key.lexicographicallyPrecedes($0.key) }) ?? true { best = (mirror, isReady, key) }
         }
@@ -253,7 +265,11 @@ extension RangeStore {
                         troubled[Self.host(url)] = nil
                     }
                     if load.isStopped { return .interrupted }
-                    if load.block >= load.end { return .done }
+                    if load.block >= load.end {
+                        noteSpeed(load.position - first, since: began)
+                        return .done
+                    }
+                    if isLate(mirror, load, film, received: load.position - first, since: began) { return .slow }
                 }
             }
         } catch {
@@ -274,6 +290,24 @@ extension RangeStore {
             return .done
         }
         return load.block >= load.end ? .done : .failed(hadProgress: load.position - first >= Self.progress)
+    }
+
+    /// Only requests that brought enough to say something: the answer to a small one is mostly waiting.
+    private func noteSpeed(_ received: Int64, since began: Double) {
+        guard received >= Self.progress, now > began else { return }
+        usual.note(speed: Double(received) / (now - began))
+    }
+
+    /// Whether this request brings so much less than requests usually do that another address should go on with it. Measured against
+    /// the other requests and not against a number, because on a slow line every server is slow, and changing would help nobody.
+    private func isLate(_ mirror: URL, _ load: Load, _ film: Film, received: Int64, since began: Double) -> Bool {
+        let elapsed = now - began
+        guard elapsed >= configuration.lateAfter, usual.knowsSpeed, !load.slow.contains(mirror),
+              Double(received) / elapsed * configuration.lateShare < usual.speed else { return false }
+        return film.file.mirrors.contains {
+            $0 != mirror && load.refused[$0] == nil && load.others[$0] == nil && !load.slow.contains($0)
+                && slow[Self.host(address($0))] ?? 0 <= now && troubled[Self.host(address($0))] ?? 0 <= now
+        }
     }
 
     /// - Returns: nil when the bytes that follow are the ones that were asked for.

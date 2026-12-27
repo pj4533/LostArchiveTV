@@ -131,6 +131,98 @@ struct RangeStoreTests {
         #expect(good.requests.map(\.range) == [100_000..<content.count])
     }
 
+    /// What the store usually gets, from three files on a server.
+    private static func learnTheUsual(_ store: RangeStore, from server: RangeServer, bytes: Int) async throws {
+        for number in 0..<3 {
+            let file = StoreFile(identifier: "usual\(number)", name: "film.mp4", mirrors: [try server.url("download/usual\(number)/film.mp4")],
+                                 size: Int64(bytes))
+            _ = try await store.bytes(0..<Int64(bytes), of: file)
+        }
+    }
+
+    /// Some servers of the Archive send a twentieth of what the others do and never fall silent. A few films on one of them kept
+    /// most connections busy for minutes, and everything else waited behind them.
+    @Test func serverThatSendsFarLessThanUsual_isLeftForTheOther_withWhatItSent() async throws {
+        let content = RangeServer.content(4 * Self.block)
+        let slow = try await RangeServer(content, pace: 30_000)
+        let good = try await RangeServer(content)
+        var configuration = Self.quick
+        configuration.lateAfter = 1
+        let store = Self.store(configuration)
+        try await Self.learnTheUsual(store, from: good, bytes: content.count)
+        let before = good.requests.count
+
+        let file = Self.file([try slow.url(), try good.url()], size: content.count)
+        let began = ProcessInfo.processInfo.systemUptime
+        #expect(try await store.bytes(0..<Int64(content.count), of: file) == content)
+        #expect(ProcessInfo.processInfo.systemUptime - began < 8, "The slow server alone takes more than half a minute")
+        #expect(slow.requests.count == 1)
+        let rest = good.requests.dropFirst(before)
+        #expect(rest.count == 1)
+        // Nothing of what the slow one sent is asked for again
+        #expect((rest.first?.range.lowerBound ?? 0) > 20_000)
+
+        // And the next film begins with the other server
+        let next = StoreFile(identifier: "next", name: "film.mp4", mirrors: [try slow.url("download/next/film.mp4"), try good.url("download/next/film.mp4")],
+                             size: Int64(content.count))
+        #expect(try await store.bytes(0..<Int64(content.count), of: next) == content)
+        #expect(slow.requests.count == 1)
+    }
+
+    /// On a slow line every server is slow. Changing would bring nothing and cost a new connection each time.
+    @Test func serverThatIsAsSlowAsTheOthers_isKept() async throws {
+        let content = RangeServer.content(Self.block)
+        let first = try await RangeServer(content, pace: 150_000)
+        let second = try await RangeServer(content, pace: 150_000)
+        var configuration = Self.quick
+        configuration.lateAfter = 0.5
+        let store = Self.store(configuration)
+        try await Self.learnTheUsual(store, from: second, bytes: content.count)
+        let before = second.requests.count
+
+        let file = Self.file([try first.url(), try second.url()], size: content.count)
+        #expect(try await store.bytes(0..<Int64(content.count), of: file) == content)
+        #expect(first.requests.count == 1)
+        #expect(second.requests.count == before)
+    }
+
+    /// With one address there is nowhere to go, however slow it is.
+    @Test func onlyServer_isKept_howeverSlow() async throws {
+        let content = RangeServer.content(Self.block)
+        let good = try await RangeServer(content)
+        let slow = try await RangeServer(content, pace: 60_000)
+        var configuration = Self.quick
+        configuration.lateAfter = 0.5
+        let store = Self.store(configuration)
+        try await Self.learnTheUsual(store, from: good, bytes: content.count)
+
+        let file = Self.file([try slow.url()], size: content.count)
+        #expect(try await store.bytes(0..<Int64(content.count), of: file) == content)
+        #expect(slow.requests.count == 1)
+    }
+
+    /// The index of a film is read in a dozen small pieces, one after the other. A server that takes seconds for each answer is
+    /// found once, and the others answer the rest.
+    @Test func smallReads_leaveAServerThatAnswersLate() async throws {
+        let content = RangeServer.content(3_000_000)
+        let late = try await RangeServer(content, delay: 1.5)
+        let good = try await RangeServer(content)
+        let store = Self.store()
+        let usual = Self.file([try good.url("download/usual/film.mp4")], item: "usual", size: content.count)
+        for start in [0, 400_000, 800_000, 1_200_000] {
+            _ = try await store.exactBytes(Int64(start)..<Int64(start + 700), of: usual, priority: .stock)
+        }
+        let before = good.requests.count
+
+        let file = Self.file([try late.url(), try good.url()], size: content.count)
+        for start in stride(from: 0, to: 2_800_000, by: 400_000) {
+            let range = Int64(start)..<Int64(start + 700)
+            #expect(try await store.exactBytes(range, of: file, priority: .stock) == content.subdata(in: start..<start + 700))
+        }
+        #expect(late.requests.count == 1)
+        #expect(good.requests.count == before + 6)
+    }
+
     @Test func serverThatSaysNothingForAWhile_neverFailsTheReader() async throws {
         let content = RangeServer.content(1000)
         let server = try await RangeServer(content) { $0.number < 2 ? .silence : .content }

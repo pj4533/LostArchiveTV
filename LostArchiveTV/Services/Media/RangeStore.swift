@@ -36,6 +36,13 @@ actor RangeStore {
         var trouble = 30.0
         /// Asks refused addresses again after this, while another one is only in trouble.
         var refusal = 60.0
+        /// A request that has run for this many seconds and has brought less than one part in `lateShare` of what requests usually
+        /// bring is left for another address, when there is one. Some servers of the Archive send a twentieth of what the others do
+        /// without ever falling silent, and a few films on one of them kept most connections busy for minutes.
+        var lateAfter = 3.0
+        var lateShare = 4.0
+        /// How long a server that was left for this is asked after the others.
+        var slowFor = 60.0
     }
 
     static let blockBytes: Int64 = 256 * 1024
@@ -53,6 +60,33 @@ actor RangeStore {
     /// Where a permanent address led to lately.
     var redirects: [URL: URL] = [:]
     var troubled: [String: Double] = [:]
+    /// Servers that sent far less than the others, and until when. Progress does not clear it, as it does for `troubled`: such a server
+    /// makes progress all the time.
+    var slow: [String: Double] = [:]
+    /// What requests usually bring, to tell a slow server from a slow line.
+    var usual = Usual()
+
+    /// Running means over the requests that ended well. Nothing is said before there are a few.
+    struct Usual {
+        /// Bytes a second of a request for blocks, with the wait for its answer.
+        private(set) var speed = 0.0
+        /// Seconds that a small exact read takes.
+        private(set) var answer = 0.0
+        private var speeds = 0, answers = 0
+
+        var knowsSpeed: Bool { speeds >= 3 }
+        var knowsAnswer: Bool { answers >= 3 }
+
+        mutating func note(speed sample: Double) {
+            speed = speeds == 0 ? sample : speed * 0.8 + sample * 0.2
+            speeds += 1
+        }
+
+        mutating func note(answer sample: Double) {
+            answer = answers == 0 ? sample : answer * 0.8 + sample * 0.2
+            answers += 1
+        }
+    }
     /// The requests of `exactBytes`. One that is not here any more was interrupted by the app.
     var exact: [UUID: RangeTransfer] = [:]
     private var conditions: NetworkConditions?
@@ -140,6 +174,8 @@ actor RangeStore {
         // Connections of the old network are dead, and the new one deserves a try at once
         await throttle.forgetTrouble()
         troubled = [:]
+        slow = [:]
+        usual = Usual()
         redirects = [:]
         interruptLoads()
     }

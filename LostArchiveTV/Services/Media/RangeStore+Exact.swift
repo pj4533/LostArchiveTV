@@ -45,11 +45,14 @@ extension RangeStore {
                 await throttle.leave(host: host)
                 return nil
             }
+            let began = ProcessInfo.processInfo.systemUptime
             let id = UUID(), reply = await ask(id, url, of: mirror, host: host, range, of: file, size: size)
             await throttle.leave(host: host)
             defer { exact[id] = nil }
             switch reply {
-            case .data(let data): return data
+            case .data(let data):
+                noteAnswer(ProcessInfo.processInfo.systemUptime - began, host: host)
+                return data
             case .moved(let target): redirects[mirror] = target
             case .refused: return nil
             case .useless:
@@ -60,6 +63,13 @@ extension RangeStore {
             }
         }
         return nil
+    }
+
+    /// A small read is mostly the wait for its answer. A server that takes several times as long as the others is asked after them
+    /// for a while: the index of a film is read in a dozen or more of these, one after the other.
+    private func noteAnswer(_ seconds: Double, host: String) {
+        guard usual.knowsAnswer, seconds > max(1, usual.answer * configuration.lateShare) else { return usual.note(answer: seconds) }
+        slow[host] = ProcessInfo.processInfo.systemUptime + configuration.slowFor
     }
 
     private enum Reply {
