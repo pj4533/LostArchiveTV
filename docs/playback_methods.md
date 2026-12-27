@@ -60,7 +60,8 @@ What a stored slot does differently is in `PlaybackQueue+Films`.
   until `FilmSession.asset()` returns. Errors of that time go to `filmFailed`.
 - **Ready by what the store holds.** AVPlayer expects to keep up after one piece, which says nothing. A film is ready with 3
   seconds and two pieces without a gap, or everything to the end, and a decoded picture.
-- **Little ahead in the player.** `preferredForwardBufferDuration` is 3 s. The store loads further ahead.
+- **Little ahead in the player.** `preferredForwardBufferDuration` is 3 s. The store loads further ahead, for the film on screen up to
+  three fragments at the same time (`IndexedSession.mostJobs`). One after the other, a film of 10 Mbit/s came no faster than it played.
 - **Starved is not failed.** While a piece is missing that somebody asked for, the video is late: no deadline runs, no nudge, no
   attempt is counted, and an item that ends then gets a new one at the same place (`EVT slot_starved`). In Home it is slow like
   any other, so ready videos can go ahead of it.
@@ -129,6 +130,8 @@ those that need to know more than the metadata say, then packaged copies, conver
 1. Its clip test in a queue fails with the switch off and passes with it on.
 2. With `-Methods direct` the new build is no slower than the old one (gate F), and swipes to prepared stored videos land in time.
 3. On real examples the new method is better, picture and sound, in four of five pairs, or plays all five where direct plays none.
+   Count the pictures, not only the time: when an interleaved file comes too slowly, AVPlayer goes on with the sound and leaves the
+   picture standing, and its clock runs on.
 4. Trimming works for it, and it survives the background.
 5. With a real Apple TV: a video that plays when AirPlay starts, and the next ones, show their picture on the television. No simulator can
    show that.
