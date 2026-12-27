@@ -10,7 +10,7 @@ AVPlayer is in `docs/media_server.md`.
 | `FragmentPlan` | Where to cut: at keyframes, 0.5 to 2 s apart where the film has them |
 | `SampleEntry` | The description of picture or sound as AVPlayer takes it |
 | `FragmentWriter` | The header and the fragments |
-| `IndexedFilm` | An open film. Makes any fragment, and the first picture without a player |
+| `IndexedFilm` | An open film. Makes any fragment, and the first picture without a player, at the time when its keyframe is shown: in HEVC that can be after the start of its fragment |
 | `IndexedSession` | Loads, keeps and shares fragments, and answers `MediaServer` |
 | `StoredIndex` | Reads the index in pages of 16 kB, not in the blocks of the store |
 

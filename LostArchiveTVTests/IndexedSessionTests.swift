@@ -284,6 +284,37 @@ extension QueueSuites {
             withExtendedLifetime(web) {}
         }
 
+        /// The keyframe at 8 s of this film is shown after a picture that follows it in the file and needs the pictures before
+        /// it. The piece begins with that picture, at 7.9 s. The first picture is the keyframe, and it says so: a player that
+        /// starts there shows it from this piece alone, and has no reason to ask for the one before.
+        @Test func firstPicture_ofAnOpenGroup_isWhereItsKeyframeIsShown() async throws {
+            let (session, web) = try await IndexedSession.serving("hevc-hev1.mp4")
+            let film = try await session.film(), piece = film.plan.piece(at: 9)
+            #expect(abs(film.plan.pieces[piece].start - 7.9) < 0.002, "The clip has changed: \(film.plan.pieces[piece].start)")
+            let first = try await session.firstPicture(at: 9)
+            #expect(abs(first.seconds - 8) < 0.002, "\(first.seconds)")
+            try await session.build(from: first.seconds)
+
+            let playback = StoredFilmPlayback(session, server: MediaServer())
+            defer { playback.end() }
+            let item = AVPlayerItem(asset: try await playback.asset()), player = AVPlayer(playerItem: item)
+            let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+            item.add(output)
+            // As the queue does for a film that was prepared without a player
+            _ = await item.seek(to: PlayerItemObserver.exact(first.seconds), toleranceBefore: .zero, toleranceAfter: .zero)
+            var shown: CVPixelBuffer?, time = CMTime.invalid
+            await eventually("a picture") {
+                shown = output.copyPixelBuffer(forItemTime: item.currentTime(), itemTimeForDisplay: &time)
+                return shown != nil
+            }
+            #expect(abs(time.seconds - first.seconds) < 0.002, "\(time.seconds)")
+            #expect(Self.distance(first.image, try #require(shown)) < 6)
+            let before = session.ledger.stretch(from: 5)
+            #expect(before.pieces == 0 && !before.isAwaited, "The player asked for the piece before: \(before)")
+            player.replaceCurrentItem(with: nil)
+            withExtendedLifetime(web) {}
+        }
+
         /// How different two pictures are on average, of 255.
         private static func distance(_ image: CGImage, _ buffer: CVPixelBuffer) -> Double {
             let (width, height) = (image.width, image.height)
