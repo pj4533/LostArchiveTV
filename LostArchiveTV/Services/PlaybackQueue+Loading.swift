@@ -47,6 +47,8 @@ extension PlaybackQueue {
         slot.releasePlayer()
         if let buffered, buffered > 0 { slot.bufferedAhead = buffered }
         if slot.state != .waiting, !slot.isUnavailable { slot.state = .idle }
+        // The user left before the film with the sound could take over. The next visit has it from the start.
+        if slot.state == .idle, let film = filmWithSound(for: slot), setSource(slot, film) { slot.forgetData() }
     }
 
     func markPrimed(_ slot: QueueSlot, at time: Double) {

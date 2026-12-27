@@ -120,17 +120,27 @@ extension PlaybackQueue {
               first.file.name == slot.video?.mp4File.name else { return }
         if isUntouched { return change(slot, to: first) }
         // It has shown its picture, and nobody would ever hear it: no failure comes from a player that leaves the sound out
-        guard first.isStored, !first.isSilent, slot.failures[first.id] == nil, sources.contains(where: { $0.id == slot.source?.id && $0.isSilent }) else { return }
-        if slot.isReady { giveSound(slot, first) } else { change(slot, to: first) }
+        guard let film = filmWithSound(for: slot) else { return }
+        // The one on screen is never taken away for it
+        if slot.isReady, giveSound(slot, film) || slot === current { return }
+        change(slot, to: film)
+    }
+
+    /// The film to play instead, when the player leaves out the sound of what the slot has now.
+    func filmWithSound(for slot: QueueSlot) -> PlaybackSource? {
+        guard let first = slot.sources.first, first.isStored, !first.isSilent, slot.failures[first.id] == nil,
+              slot.sources.contains(where: { $0.id == slot.source?.id && $0.isSilent }) else { return nil }
+        return first
     }
 
     /// Nothing has failed, and another way is better now.
     func change(_ slot: QueueSlot, to source: PlaybackSource) {
         Logger.videoPlayback.notice("\(slot.identifier) is played as \(source.method.rawValue) from now on")
         SwipeMetrics.event("slot_rerouted", ["feed": configuration.feedName, "id": slot.identifier, "method": source.method.rawValue])
+        let old = slot.video?.asset
         park(slot)
         // Its requests would go on for a minute, also without a player
-        if let old = slot.video?.asset, !allSlots.contains(where: { $0 !== slot && $0.video?.asset === old }) { old.cancelLoading() }
+        if let old, !allSlots.contains(where: { $0 !== slot && $0.video?.asset === old }) { old.cancelLoading() }
         if setSource(slot, source) {
             slot.forgetData()
             slot.state = .idle

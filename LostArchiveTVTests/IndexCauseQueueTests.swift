@@ -213,6 +213,25 @@ struct IndexCauseQueueTests {
         #expect(odd.attempts == 0 && odd.failures.isEmpty && odd.rival == nil && odd.session?.owners == 1)
     }
 
+    /// The user leaves while the film with the sound still loads. Coming back must not bring the silent player again.
+    @Test func silentSound_comesOnTheNextVisit() async throws {
+        guard #available(iOS 27.0, *) else { return }
+        let films = try await FilmScene("mp3-in-mp4.mp4")
+        let scene = try await scene(films, [.silentSound])
+        defer { scene.end() }
+        scene.queue.start()
+        await eventually("moving, as the file") { scene.queue.current?.isReady == true && Self.time(of: scene.queue.current) > 0.1 }
+        let odd = try #require(scene.queue.current)
+        await eventually("the film loads beside it") { odd.rival != nil }
+        scene.queue.advance()
+        scene.queue.park(odd)
+        #expect(odd.source?.method == .indexed && odd.rival == nil && !odd.isPrimed)
+        scene.queue.goBack()
+        await eventually("moving") { scene.queue.current === odd && odd.isReady && odd.player?.rate == 1 }
+        try await expectHeard(odd)
+        #expect(odd.attempts == 0 && odd.failures.isEmpty)
+    }
+
     /// The next one waits with its first picture. It is heard from its first moment.
     @Test func silentSound_comesToAVideoThatWaits() async throws {
         guard #available(iOS 27.0, *) else { return }
