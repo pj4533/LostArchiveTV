@@ -28,7 +28,11 @@ final class FilmSessions {
         let version: String?
     }
 
-    private struct Entry { weak var session: FilmSession? }
+    private struct Entry {
+        weak var session: FilmSession?
+        /// As the last lookup named them.
+        var mirrors: [URL]
+    }
 
     private let store: RangeStore
     private let server: MediaServer
@@ -70,10 +74,20 @@ final class FilmSessions {
     func session(for source: FilmSource, identifier: String, start: Double = 0, statedSeconds: Double? = nil) -> FilmSession? {
         let file = source.stored(identifier: identifier)
         let key = Key(film: file.key, method: source.method, size: file.size, version: file.version)
-        if let session = entries[key]?.session, !session.isEnded { return session }
+        if let session = entries[key]?.session, !session.isEnded {
+            // After trouble the video is looked up again, and the item may be on another server by now
+            if entries[key]?.mirrors != file.mirrors, !file.mirrors.isEmpty {
+                entries[key]?.mirrors = file.mirrors
+                Task { [store] in
+                    guard !session.isEnded else { return }
+                    await store.use(file.mirrors, for: file)
+                }
+            }
+            return session
+        }
         guard let film = film(file, source.method, start: start, statedSeconds: statedSeconds) else { return nil }
         let session = FilmSession(source: source, file: file, film: film, server: server) { [weak self] in self?.ended($0, key) }
-        entries[key] = Entry(session: session)
+        entries[key] = Entry(session: session, mirrors: file.mirrors)
         session.use(.stock)
         look()
         return session
@@ -135,7 +149,10 @@ final class FilmSessions {
     /// - Returns: false when there is nothing to look after any more.
     private func measure() async -> Bool {
         entries = entries.filter { $0.value.session != nil }
-        for session in sessions { await session.measure() }
+        for session in sessions {
+            await session.measure()
+            session.note(received: await store.received(of: session.file))
+        }
         storeBytes = Int64(await store.memoryBytes)
         guard entries.isEmpty, storeBytes == 0, !Task.isCancelled else { return !Task.isCancelled }
         care = nil

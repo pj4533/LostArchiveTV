@@ -43,6 +43,11 @@ struct StoreFile: Hashable, Sendable {
         StoreFile(identifier: identifier, name: name, mirrors: mirrors, size: size, version: version)
     }
 
+    /// The same file at other addresses, each of them once.
+    func at(_ mirrors: [URL]) -> StoreFile {
+        StoreFile(identifier: identifier, name: name, mirrors: mirrors, size: size, version: version)
+    }
+
     /// Names the file in memory and on disk. Independent of the addresses, because items move between servers.
     var key: String {
         SHA256.hash(data: Data("\(identifier)\n\(name)".utf8)).map { String(format: "%02x", $0) }.joined()

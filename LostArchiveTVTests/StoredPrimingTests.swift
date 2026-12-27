@@ -168,6 +168,11 @@ struct StoredPrimingTests {
         }
         #expect(wrong.isEmpty, "\(wrong)")
         #expect(odd.state == .buffering && odd.session === session && place > 1)
+        // The picture it stood still at stays
+        let standing = try #require(odd.picture.flatMap(Self.image), "nothing to show while it waits")
+        let clip = AVURLAsset(url: try QueueTestClips.file("ordinary", type: "mp4"))
+        let near = Self.distance(standing, try await Self.picture(of: clip, at: place)), far = Self.distance(standing, try await Self.picture(of: clip, at: place - 1.5))
+        #expect(near < 6 && near * 2 < far, "\(near) from the picture at \(place), \(far) from an earlier one")
         await always("waits for the bytes", for: 3) { odd.state == .buffering && odd.player == nil && odd.attempts == 0 }
 
         _ = await server.resume()
@@ -176,6 +181,31 @@ struct StoredPrimingTests {
         #expect(odd.startTime > place - 1.01 && odd.startTime <= place + 0.5, "from \(odd.startTime) after \(place)")
         #expect(odd.attempts == 0 && odd.waits == 0 && odd.failures.isEmpty && odd.tried.isEmpty && odd.source?.method == .indexed)
         #expect(odd.session === session && session.owners == 1 && scene.films.count == 1)
+    }
+
+    /// The first seconds are there, and no server gives out the rest. Nothing will ever come for the next piece, so the film must not count
+    /// as one that waits for bytes: its player asks again and again for up to two minutes, with a picture that stands still.
+    @Test func pieceThatCannotBeMade_goesOnInTheNextWay() async throws {
+        let limit = 30_000
+        let films = try await FilmScene("ordinary.mp4") { request in
+            request.range.lowerBound < limit ? .stop(limit - request.range.lowerBound) : .status(404)
+        }
+        let scene = try await scene(films, names: ["odd"] + Self.good)
+        defer { scene.end() }
+        scene.queue.start()
+        await eventually("plays") { scene.queue.current?.isReady == true && Self.time(of: scene.queue.current) > 1 }
+        let odd = try #require(scene.queue.current)
+        #expect(odd.isStored && odd.attempts == 0)
+        var place = 0.0, moved = ProcessInfo.processInfo.systemUptime, longest = 0.0
+        await eventually("goes on from the file", within: 60) {
+            let time = Self.time(of: odd), now = ProcessInfo.processInfo.systemUptime
+            if odd.isStored { place = max(place, time) }
+            if odd.player?.timeControlStatus == .playing { moved = now } else { longest = max(longest, now - moved) }
+            return !odd.isStored && odd.isReady && time > place + 0.5
+        }
+        #expect(odd.startTime > place - 1.01 && odd.startTime < place + 0.5, "from \(odd.startTime) after \(place)")
+        #expect(longest < 12, "It stood still for \(longest) s")
+        #expect(scene.queue.current === odd && scene.films.count == 0)
     }
 
     /// An item that could not reach the server in this app gets a successor. One that failed with everything in hand does not.
@@ -301,6 +331,125 @@ struct StoredPrimingTests {
             return most <= configuration.mostPreparing
         }
         #expect(most >= configuration.parallelLoads, "\(most) at a time")
+    }
+
+    /// The places above are for films that arrive. The first ones here come from a server that says nothing, and stay. The ones after
+    /// them are prepared all the same, and there is an end to the silent ones too.
+    @Test func silentFilms_leaveThePlacesToOthers() async throws {
+        let web = try await RangeServer(Data(count: 10)) { _ in .silence }, films = try await FilmScene("ordinary.mp4")
+        let good = try await QueueTestClips.shared.clip(seconds: 30), silent = try web.url(), answering = try films.web.url()
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.films = films.films
+        configuration.probe = FilmProbe(kinds: Self.kinds(), store: films.store)
+        configuration.methods = [.direct, .indexed]
+        configuration.makesRoomAfter = 0.1
+        configuration.slowAfter = 0.3
+        configuration.silentAfter = 1
+        configuration.mostPreparing = 4
+        configuration.mostSilent = 6
+        let library = Library(good: good)
+        // Those next to the first one have a player, and are not prepared. Of the silent ones more come than there are places.
+        let names = (1...4).map { "good\($0)" } + (1...5).map { "silent\($0)" } + (1...4).map { "film\($0)" } + (6...40).map { "silent\($0)" }
+        let queue = PlaybackQueue(source: ListFeedSource(items: { identifiers(names) }), configuration: configuration,
+                                  connectivity: AsyncStream { $0.yield(NetworkConditions()) }) { descriptor in
+            let name = descriptor.identifier.identifier
+            guard !name.hasPrefix("good") else { return try await library.resolve(descriptor) }
+            let url = name.hasPrefix("silent") ? silent : answering
+            let file = ArchiveFile(name: "\(name).mp4", format: "h.264", size: nil, length: nil)
+            let source = PlaybackSource.stored(file: file, method: .indexed, mirrors: [url], download: url)
+            return ResolvedVideo(video: Self.video(file, url, [source], start: 0), sources: [source])
+        }
+        defer { queue.endSession() }
+        queue.start()
+        var most = 0
+        await eventually("the others are prepared", within: 15) {
+            most = max(most, queue.allSlots.filter(\.isPreparing).count)
+            return queue.allSlots.filter { $0.identifier.hasPrefix("film") && $0.isPrimed }.count == 4
+        }
+        await always("not without end", for: 3) {
+            most = max(most, queue.allSlots.filter(\.isPreparing).count)
+            return most <= 10
+        }
+        #expect(queue.allSlots.filter { $0.identifier.hasPrefix("silent") }.allSatisfy { $0.attempts == 0 && !$0.isUnavailable })
+    }
+
+    /// In Home, films that wait for a silent server make room like any other video with trouble. They never fail, so nothing else ends that.
+    @Test func manySilentFilms_goBackToTheFeed() async throws {
+        let web = try await RangeServer(Data(count: 10)) { _ in .silence }, films = try await FilmScene("ordinary.mp4"), url = try web.url()
+        let good = try await QueueTestClips.shared.clip(seconds: 30), stuck = (0..<9).map { "stuck\($0)" }
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.films = films.films
+        configuration.probe = FilmProbe(kinds: Self.kinds(), store: films.store)
+        configuration.methods = [.direct, .indexed]
+        configuration.putsBackAfter = 0.5
+        configuration.slowAfter = 0.3
+        let library = Library(good: good), counter = Counter(["v0"] + stuck)
+        let source = RandomFeedSource(retryDelay: 0.05, returnDelays: (60, 60)) { count, _, _ in await counter.take(count) }
+        let queue = PlaybackQueue(source: source, configuration: configuration, connectivity: AsyncStream { $0.yield(NetworkConditions()) }) { descriptor in
+            let name = descriptor.identifier.identifier
+            guard name.hasPrefix("stuck") else { return try await library.resolve(descriptor) }
+            let file = ArchiveFile(name: "\(name).mp4", format: "h.264", size: nil, length: nil)
+            let source = PlaybackSource.stored(file: file, method: .indexed, mirrors: [url], download: url)
+            return ResolvedVideo(video: Self.video(file, url, [source], start: 0), sources: [source])
+        }
+        defer { queue.endSession() }
+        queue.start()
+        func waiting() -> Int { queue.ahead.filter { $0.identifier.hasPrefix("stuck") }.count }
+        await eventually("all wait") { waiting() > 6 && queue.allSlots.filter { $0.identifier.hasPrefix("stuck") && $0.state == .buffering }.count > 6 }
+        for _ in 0..<100 where waiting() > 6 {
+            if queue.next?.isReady == true { queue.advance() }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(waiting() <= 6 && waiting() > 0 && queue.unplayable.isEmpty)
+        #expect(films.films.count <= waiting(), "The films of the others are let go")
+    }
+
+    // MARK: - AirPlay
+
+    /// A television cannot reach the server in this app. So the films that were looked up before it was connected change to the file, the
+    /// one on screen where it is, and those in the stock although they are loaded.
+    @Test func filmsFollowTheRoute() async throws {
+        let films = try await FilmScene("ordinary.mp4"), url = try films.web.url()
+        let outputs = OSAllocatedUnfairLock<[AVAudioSession.Port]>(initialState: [.builtInSpeaker]), center = NotificationCenter()
+        let route = ExternalRoute(outputs: { outputs.withLock { $0 } }, center: center)
+        func connect(_ port: AVAudioSession.Port) {
+            outputs.withLock { $0 = [port] }
+            center.post(name: AVAudioSession.routeChangeNotification, object: nil)
+        }
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.films = films.films
+        configuration.probe = FilmProbe(kinds: Self.kinds(), store: films.store)
+        configuration.methods = [.direct, .indexed]
+        configuration.route = route
+        let names = (1...40).map { "film\($0)" }
+        let queue = PlaybackQueue(source: ListFeedSource(items: { identifiers(names) }), configuration: configuration,
+                                  connectivity: AsyncStream { $0.yield(NetworkConditions()) }) { descriptor in
+            let file = ArchiveFile(name: "\(descriptor.identifier.identifier).mp4", format: "h.264", size: nil, length: nil)
+            let stored = PlaybackSource.stored(file: file, method: .indexed, mirrors: [url], download: url)
+            let direct = PlaybackSource.direct(file: file, url: url, download: url)
+            // As `MethodRouter` does for a film whose sound is far from its picture. The third has no direct way.
+            let sources = descriptor.identifier.identifier == "film3" ? [stored] : route.hasExternalRoute ? [direct, stored] : [stored, direct]
+            return ResolvedVideo(video: Self.video(file, url, sources, start: 0), sources: sources)
+        }
+        defer { queue.endSession() }
+        queue.start()
+        func stock() -> [QueueSlot] { queue.ahead.filter { !queue.liveIDs.contains($0.id) && $0.isPrimed } }
+        await eventually("plays, with a stock", within: 40) { Self.time(of: queue.current) > 1.5 && stock().count >= 4 }
+        #expect(queue.allSlots.allSatisfy { $0.source?.isStored ?? true })
+        let current = try #require(queue.current), prepared = stock(), place = Self.time(of: current)
+
+        connect(.airPlay)
+        await eventually("goes on from the file") { current.source?.method == .direct && current.isReady && Self.time(of: current) > place + 0.5 }
+        #expect(queue.current === current && current.player?.allowsExternalPlayback == true && current.attempts == 0)
+        #expect(current.startTime > place - 1.01 && current.startTime < place + 1.5, "from \(current.startTime) after \(place)")
+        await eventually("the others follow") { queue.allSlots.allSatisfy { $0.source?.isStored != true || $0.identifier == "film3" } }
+        #expect(queue.allSlots.first { $0.identifier == "film3" }?.source?.isStored == true, "It has no other way")
+        await eventually("and are prepared again", within: 40) { prepared.prefix(3).allSatisfy(\.isSwipeReady) }
+
+        // Back on the phone, what is loaded stays as it is, and the rest is played as before
+        connect(.builtInSpeaker)
+        await eventually("the last ones change back") { queue.allSlots.last { $0.source != nil }?.source?.isStored == true }
+        #expect(current.source?.method == .direct && current.isReady && prepared[0].source?.method == .direct)
     }
 
     // MARK: - A look into the file

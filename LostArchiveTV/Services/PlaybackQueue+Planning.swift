@@ -468,7 +468,9 @@ extension PlaybackQueue {
         // One that takes long goes on, and others load next to it. But not without end, when every server is slow.
         var active = loading.filter { now - $0.loadStarted < configuration.makesRoomAfter }.count, total = loading.count
         let most = limit < configuration.parallelLoads ? limit + configuration.slowPlayers : .max
-        var players = playerCount, preparing = allSlots.filter(\.isPreparing).count
+        // The places are for films that arrive. Otherwise a few silent servers would keep all others from being prepared
+        let waiting = allSlots.filter(isSilent).count
+        var players = playerCount, preparing = allSlots.filter(\.isPreparing).count - min(waiting, configuration.mostSilent)
         var lookups = allSlots.filter { $0.state == .resolving }.count
         var nearer = (current.map { [$0] } ?? []) + neighbours
         for slot in stock where !slot.isPrimed {
@@ -489,6 +491,14 @@ extension PlaybackQueue {
                 lookups += slot.state == .resolving ? 1 : 0
             }
         }
+    }
+
+    private func isSilent(_ slot: QueueSlot) -> Bool { silence(of: slot) >= configuration.silentAfter }
+
+    /// Seconds since a film that is being prepared last got something.
+    func silence(of slot: QueueSlot) -> Double {
+        guard slot.isPreparing, let session = slot.session else { return 0 }
+        return now - max(session.arrivedAt, slot.loadStarted)
     }
 
     /// While the user flicks and servers are slow, every place counts. The videos beyond next and previous have loaded what they

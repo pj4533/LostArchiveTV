@@ -21,8 +21,11 @@ enum PlayableFileSelector {
     /// Formats of copies that old uploads brought along, with all pictures first and all sound after them. The
     /// player shows nothing of such a file until it has both, so any other copy of the video is better.
     static let soundApartFormats: Set<String> = ["64Kb MPEG4", "256Kb MPEG4", "HiRes MPEG4"]
-    /// The name endings of those copies. Unlike `.ia` and `_512kb`, uploaders use them for other things too.
+    /// The name endings of those copies. Unlike `.ia` and `_512kb`, uploaders use them for other things too, so the name alone
+    /// says nothing, see `isUploadedCopy(_:of:)`.
     private static let uploadMarkers = ["_64kb", "_256kb", "_edit"]
+    /// Two encodings of one video differ by less than this share of its length.
+    static let copyLengthDifference = 0.02
 
     /// One file per distinct video, in a stable, natural name order (`Part 2` before `Part 10`).
     static func selectFiles(from files: [ArchiveFile]) -> [ArchiveFile] {
@@ -36,19 +39,23 @@ enum PlayableFileSelector {
     }
 
     /// The copies of a video whose file is no longer there. The Archive replaces and renames the copies it makes.
-    static func copies(ofMissing name: String, in files: [ArchiveFile]) -> [ArchiveFile] {
-        let names = baseNames(in: files)
-        let key = videoKey(for: name, among: names)
-        return videos(in: files).first { $0.contains { videoKey(for: $0.name, among: names) == key } } ?? []
+    /// - Parameter file: what was known about it. Without format and length, a file like `X_edit` is a video of its own.
+    static func copies(ofMissing file: ArchiveFile, in files: [ArchiveFile]) -> [ArchiveFile] {
+        let bases = byBaseName(files)
+        let key = videoKey(for: file, among: bases)
+        return videos(in: files).first { $0.contains { videoKey(for: $0, among: bases) == key } } ?? []
     }
 
     /// The distinct videos of an item in name order, each with its copies, best first.
     static func videos(in files: [ArchiveFile]) -> [[ArchiveFile]] {
         let byName = Dictionary(files.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
-        let names = baseNames(in: files)
+        let bases = byBaseName(files)
         var groups: [String: [ArchiveFile]] = [:]
         for file in files where isPlayable(file) {
-            groups[videoKey(for: rootOriginal(of: file, in: byName), among: names), default: []].append(file)
+            let root = rootOriginal(of: file, in: byName)
+            // An upload that is not in the list has only a name. Its copy has the same length.
+            let known = byName[root] ?? ArchiveFile(name: root, format: file.format, size: nil, length: file.length)
+            groups[videoKey(for: known, among: bases), default: []].append(file)
         }
         return groups
             .sorted { orderedBefore($0.key, $1.key) }
@@ -114,19 +121,27 @@ enum PlayableFileSelector {
         return key
     }
 
-    /// As `videoKey(for:)`, and without the ending of an uploaded copy when the item holds a file of the name without
-    /// it. `names` are the base names of all files of the item, playable or not.
-    static func videoKey(for name: String, among names: Set<String>) -> String {
-        let key = videoKey(for: name)
+    /// As `videoKey(for:)`, and without the ending of an uploaded copy when the item holds the video of the name without it.
+    /// - Parameter bases: all files of the item by their base name, playable or not.
+    private static func videoKey(for file: ArchiveFile, among bases: [String: [ArchiveFile]]) -> String {
+        let key = videoKey(for: file.name)
         for marker in uploadMarkers where key.lowercased().hasSuffix(marker) {
             let base = String(key.dropLast(marker.count))
-            if names.contains(base) { return base }
+            if let videos = bases[base], isUploadedCopy(file, of: videos) { return base }
         }
         return key
     }
 
-    private static func baseNames(in files: [ArchiveFile]) -> Set<String> {
-        Set(files.map { videoKey(for: $0.name) })
+    /// `Interview_edit.mp4` can be a copy of `Interview.mp4`, and as well a shorter cut of it, which nobody would ever see if it
+    /// counted as a copy. The formats are given only to copies. For any other file the length has to tell.
+    private static func isUploadedCopy(_ file: ArchiveFile, of videos: [ArchiveFile]) -> Bool {
+        if soundApartFormats.contains(file.format ?? "") { return true }
+        guard let length = file.duration else { return false }
+        return videos.contains { $0.duration.map { abs($0 - length) <= $0 * copyLengthDifference } ?? false }
+    }
+
+    private static func byBaseName(_ files: [ArchiveFile]) -> [String: [ArchiveFile]] {
+        Dictionary(grouping: files) { videoKey(for: $0.name) }
     }
 
     private static func orderedBefore(_ lhs: String, _ rhs: String) -> Bool {

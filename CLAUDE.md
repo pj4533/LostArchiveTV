@@ -83,6 +83,7 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 ### Important Files
 - `LostArchiveTVApp.swift` - App entry point
 - `identifiers.sqlite` - SQLite database with the collections and their video identifiers
+- `NOTICE.md` - Licences of FFmpeg and dav1d. Settings > About shows it, and no release may go out without it
 - `SecretsTemplate.swift` - Placeholders for the API values. Never put real values in it
 - `LostArchiveTV.xcodeproj` - Uses folder references, so new files need no change in it. It may be changed when that is the better way, for example to add a library. Record each change with its reason in issue #205
 

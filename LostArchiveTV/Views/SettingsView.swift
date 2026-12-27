@@ -78,6 +78,25 @@ struct SettingsView: View {
                         Spacer()
                     }
                     .padding(.vertical, 4)
+
+                    // The licences of FFmpeg and dav1d ask for it wherever these are part of the app
+                    if PackagerLibrary.isIncluded {
+                        NavigationLink {
+                            AcknowledgementsView()
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "doc.text")
+                                    .foregroundColor(.blue)
+                                    .frame(width: 28, height: 28)
+                                    .background(Color.blue.opacity(0.1))
+                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+
+                                Text("Acknowledgements")
+                                    .font(.system(size: 16))
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
                 }
             }
             .listStyle(InsetGroupedListStyle())

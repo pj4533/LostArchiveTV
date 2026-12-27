@@ -171,7 +171,7 @@ struct VideoResolver: Sendable {
 
         if metadata.files.isEmpty, isRetry { throw PlaybackFailure.itemMissing }
         let count = PlayableFileSelector.selectFiles(from: metadata.files).count
-        guard let file = Self.file(ofFavorite: name, in: metadata.files) else {
+        guard let file = Self.file(ofFavorite: name, known: favorite.mp4File, in: metadata.files) else {
             var stored = try await stored(favorite, name: name, start: start, totalFiles: max(count, 1))
             // The list is complete, and says that the file is gone
             stored.isListed = !metadata.files.isEmpty
@@ -191,11 +191,13 @@ struct VideoResolver: Sendable {
 
     /// The stored file, or a copy of the same video when it is gone. If neither exists, an item with one video leaves
     /// no doubt. With several, any choice could be the wrong video.
-    static func file(ofFavorite name: String?, in files: [ArchiveFile]) -> ArchiveFile? {
+    /// - Parameter known: the file as it was when it became a favorite.
+    static func file(ofFavorite name: String?, known: ArchiveFile? = nil, in files: [ArchiveFile]) -> ArchiveFile? {
         if let name {
             let same = files.first { $0.name == name }
             if let same, !same.isPrivate { return same }
-            if let copy = PlayableFileSelector.copies(ofMissing: name, in: files).first ?? same { return copy }
+            let missing = ArchiveFile(name: name, format: known?.format, size: nil, length: known?.length)
+            if let copy = PlayableFileSelector.copies(ofMissing: missing, in: files).first ?? same { return copy }
         }
         let videos = PlayableFileSelector.selectFiles(from: files)
         return videos.count == 1 ? videos.first : nil

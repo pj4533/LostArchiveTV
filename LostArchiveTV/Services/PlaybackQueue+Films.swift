@@ -270,7 +270,50 @@ extension PlaybackQueue {
         return !isStarved(slot) && session.stretch(from: filmPlace(slot)).isEnough
     }
 
+    /// From `checkDeadlines` and `checkPlayback`: a piece that the player needs next could not be made, and no bytes will change that.
+    /// Its player only asks again and again, for up to two minutes, with a picture that stands still. The slot goes on at the same place
+    /// in another way.
+    ///
+    /// - Returns: whether the film has failed.
+    func leavesBrokenFilm(_ slot: QueueSlot) -> Bool {
+        // `build` reports by itself
+        guard slot.isStored, let player = slot.player, slot.opening == nil, let session = slot.session else { return false }
+        let stretch = session.stretch(from: filmPlace(slot))
+        guard let failure = stretch.failure, !stretch.isEnough || slot.state == .ready else { return false }
+        if slot.state == .ready {
+            // What is there is played first
+            let isWaiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate && stretch.pieces < PieceLedger.Stretch.neededPieces
+            guard stretch.seconds < 0.5 || isWaiting else { return false }
+        }
+        if slot === current { noticeUserPause() }
+        rememberPosition(slot)
+        filmFailed(slot, failure)
+        showStandingPicture(slot)
+        publish()
+        scheduleUpdate()
+        return true
+    }
+
     // MARK: - Going on
+
+    /// The film on screen has run out and stands still. When its item dies of that, the next one takes a while to show anything, so
+    /// the picture is taken while there is one.
+    func keepStandingPicture(_ slot: QueueSlot, _ reading: SlotReadiness.Snapshot, _ player: AVPlayer) {
+        guard slot === current, slot.isPositioned, player.timeControlStatus != .playing, let observer = slot.observer,
+              slot.standing.map({ abs($0.time - reading.time) > 0.05 }) ?? true else { return }
+        slot.standing = (reading.time, nil)
+        observer.onPicture = { [weak slot] picture in
+            guard let slot, slot.standing?.time == reading.time else { return }
+            slot.standing?.picture = picture
+        }
+        observer.takePicture()
+    }
+
+    private func showStandingPicture(_ slot: QueueSlot) {
+        guard slot === current, let standing = slot.standing, let picture = standing.picture,
+              let place = slot.resumeTime, abs(standing.time - place) < 0.2 else { return }
+        slot.picture = picture
+    }
 
     /// How long after a film has waited for bytes its item may stand still before it counts as dead. Such an item says nothing.
     private var deadAfterStarving: Double { configuration.stallDeadline * 4 + 2 }
@@ -294,6 +337,7 @@ extension PlaybackQueue {
         // Or a paused film would start again by itself
         if slot === current { noticeUserPause() }
         rememberPosition(slot)
+        showStandingPicture(slot)
         let place = startPlace(of: slot)
         let isMissing = isStarving || session.isStarved(at: place)
         let since = now

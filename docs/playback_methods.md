@@ -64,6 +64,8 @@ What a stored slot does differently is in `PlaybackQueue+Films`.
 - **Starved is not failed.** While a piece is missing that somebody asked for, the video is late: no deadline runs, no nudge, no
   attempt is counted, and an item that ends then gets a new one at the same place (`EVT slot_starved`). In Home it is slow like
   any other, so ready videos can go ahead of it.
+- **A piece that cannot be made is not awaited.** The film has failed then, as soon as its player needs that piece, and the slot goes on at
+  the same place in the next way (`leavesBrokenFilm`).
 - **Stuck with everything there** is a failure of the method: nothing comes for a piece with nonsense in it.
 - No server rival and no small copy: the store changes servers for each range, and holds the data itself.
 - **Primed without a player.** An indexed film further away gets its first pieces and its first picture from `FilmSession.prepare`. It
@@ -78,9 +80,12 @@ What a stored slot does differently is in `PlaybackQueue+Films`.
 - **List rows** open and prepare the film and hand their place among its owners to the slot. Rows of files hand over their players.
 - **The background.** `LostArchiveTVApp` suspends and resumes `FilmSessions`. After every absence each film gets a new player at the same
   place, because nobody can tell which player had asked a closed port. The last picture stays until the new one shows something.
+- **A film that stands still keeps its picture.** When its item dies while it waits, the last picture stays until the next one has one.
+- **New addresses.** The store goes on with those of the latest lookup, also for a film that is running (`RangeStore.use`).
 - **Another network and a media services reset** leave the film alone. The store starts over piece by piece.
 - **Memory.** A session counts once, however many slots show it. The store is a holder of its own at `MemoryLedger`, with at most a
-  quarter of the budget and 48 MB. A film of 4 Mbit/s and more counts as 16 seconds of its bit rate (at most 24 MB) until its first pieces are known, so that the memory limits how many of them are prepared, and not a count. After a memory warning films without a
+  quarter of the budget and 48 MB. A film of 4 Mbit/s and more that has not loaded yet counts as 16 seconds at its bit rate, at most
+  24 MB, so the memory decides how many heavy ones wait in the stock, and not a count. After a memory warning films without a
   player give up their pieces and load again, mostly from disk.
 - **Double speed** loads 16 s ahead instead of 8, and 6 s in the player instead of 3.
 
@@ -102,7 +107,9 @@ No error of a film, the store or the server in the app is proof against a video.
   its times starting at 0 (`ClipFile`). Its timeline then covers that part only. Every other video is downloaded whole, as before.
 - **AirPlay.** An Apple TV cannot reach a server inside the app, so a stored film keeps its picture on the phone
   (`allowsExternalPlayback = false`) and sends the sound to the route. While AirPlay is in use, the router puts direct first where
-  it can (`ExternalRoute`), for videos looked up from then on.
+  it can (`ExternalRoute`). When AirPlay starts, the videos that are looked up already follow, the one on screen at the same place
+  (`PlaybackQueue+Route`). When it ends, only those that have not loaded change back. A loudspeaker with AirPlay looks like a television to
+  the app, so there too direct goes first. A film with no direct way stays on the phone.
 - **Now Playing** is the same: every item gets the video's title as `externalMetadata` (`setTitle`). Without it the system had none for
   most files and for no list of pieces. Read from the log of `mediaremoted` in the simulator, not checked on a phone.
 - **VoiceOver** says the same for both: Loading, Playing, Paused, Not available. `PlayerAccessibilityTests` compares them.
@@ -122,11 +129,31 @@ those that need to know more than the metadata say, then packaged copies, conver
 2. With `-Methods direct` the new build is no slower than the old one (gate F), and swipes to prepared stored videos land in time.
 3. On real examples the new method is better, picture and sound, in four of five pairs, or plays all five where direct plays none.
 4. Trimming works for it, and it survives the background.
+5. With a real Apple TV: a video that plays when AirPlay starts, and the next ones, show their picture on the television. No simulator can
+   show that.
+
+## Before a release
+
+A release contains FFmpeg and dav1d (`Packager.xcframework`), whether a method that uses them is on or not. Two things block it:
+
+1. **The licences are in the app.** `LostArchiveTV/NOTICE.md` goes into the bundle, and Settings > About > Acknowledgements shows it when the
+   library is there. `PackagerLibraryTests` checks the text, and `scripts/testflight.sh` stops when the archived app has not the same file.
+2. **The source is published.** The LGPL wants the exact source of the FFmpeg in the app to be available from us, not only from its authors:
+   attach the two archives that `ThirdParty/sources.lock` names to the release on GitHub, next to the tag that the build was made
+   from. The tag has the build script and the replaced files. Nobody has done this yet, and no script checks it. A TestFlight build for
+   people outside the team counts as a release too.
+
+## Which file of an item
+
+The switches do not change which videos an item has, but this version does, also with only `direct`. Release 1.2 took `X_64kb`, `X_256kb` and
+`X_edit` beside `X` for videos of their own. They are now the last copies of `X` when the metadata give them a format that only such
+copies have (`PlayableFileSelector.soundApartFormats`), or a length within 2 % of that of `X`. Any other upload with such a name stays a video
+of its own, because it can be a shorter cut. `MethodRoutingTests` compares the choice with a list written down from release 1.2.
 
 ## A feed of stored films only
 
 When every video of a feed is a stored film, nothing is ready as cheaply as a direct video, and the stock has to be kept by the
-films themselves. Three rules do that. Measured with `swipetest.py run --fixed --kinds soundApart,largeIndex,heavy,relabelled
+films themselves. Four rules do that. Measured with `swipetest.py run --fixed --kinds soundApart,largeIndex,heavy,relabelled
 --methods direct,indexed --indexed soundApart,largeIndex,heavy,relabelled` in the simulator, 24 of 156 swipes landed on a film
 that was not prepared before them, and none after.
 
@@ -135,6 +162,8 @@ that was not prepared before them, and none after.
   is within the widest stock. Otherwise what had arrived for it was thrown away and asked for again at the next flick.
 - `RangeStore` leaves a server that sends less than a quarter of what requests usually bring, when the film has another address
   (`lateAfter`, `lateShare`, `slowFor`). A few films on such a server held most connections and most of the `mostPreparing` places.
+- A film whose servers have been silent for 8 seconds leaves its place among the `mostPreparing` to another one (`silentAfter`), and in
+  Home it goes back to the feed after a while.
 
 ## Not connected yet
 

@@ -141,7 +141,7 @@ actor IndexedSession: StoredFilm {
         while !ledger.stretch(from: seconds).isEnough {
             guard let first = ledger.piece(at: seconds) else { return }
             let piece = first + ledger.stretch(from: seconds).pieces
-            ledger.ask(piece)
+            ledger.ask(piece, again: true)
             _ = try await fragment(piece)
         }
     }
@@ -242,6 +242,7 @@ actor IndexedSession: StoredFilm {
     private func failed(_ piece: Int, _ error: Error) {
         guard !Task.isCancelled else { return }
         jobs[piece] = nil
+        ledger.failed(piece, error)
         Logger.network.error("Fragment \(piece) cannot be made: \(String(describing: error), privacy: .public)")
     }
 

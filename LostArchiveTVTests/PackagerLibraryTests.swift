@@ -32,6 +32,20 @@ struct PackagerLibraryTests {
         }
     }
 
+    /// Without these texts the app must not contain the library.
+    @Test
+    func app_carriesTheLicences() throws {
+        let text = try #require(Acknowledgements.text(in: .main))
+
+        #expect(text.contains("FFmpeg") && text.contains("dav1d"))
+        #expect(text.contains("GNU LESSER GENERAL PUBLIC LICENSE\n                       Version 2.1, February 1999"))
+        #expect(text.contains("END OF TERMS AND CONDITIONS"))
+        #expect(text.contains("Copyright © 2018-2025, VideoLAN and dav1d authors"))
+        // Where the source is, for a reader who has only the app
+        #expect(text.contains("(https://github.com/pj4533/LostArchiveTV/blob/main/ThirdParty/sources.lock)"))
+        #expect(!text.contains("](.."))
+    }
+
     @Test
     func library_readsEveryKindOfFilm() throws {
         let readers = try names("readers")

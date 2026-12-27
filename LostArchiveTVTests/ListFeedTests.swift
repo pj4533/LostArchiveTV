@@ -394,8 +394,8 @@ struct ListVideoTests {
     func renamedCopy_isFound_andAnotherVideoIsNot() {
         let files = [archiveFile("Film.mpeg", "MPEG2", original: nil), archiveFile("Film.mp4", "h.264", original: "Film.mpeg"),
                      archiveFile("Other.mp4", "h.264", original: nil)]
-        #expect(PlayableFileSelector.copies(ofMissing: "Film_512kb.mp4", in: files).map(\.name) == ["Film.mp4"])
-        #expect(PlayableFileSelector.copies(ofMissing: "none.mp4", in: files).isEmpty)
+        #expect(PlayableFileSelector.copies(ofMissing: ArchiveFile(name: "Film_512kb.mp4", format: "512Kb MPEG4", size: nil, length: nil), in: files).map(\.name) == ["Film.mp4"])
+        #expect(PlayableFileSelector.copies(ofMissing: ArchiveFile(name: "none.mp4", format: "MPEG4", size: nil, length: nil), in: files).isEmpty)
     }
 
     @Test
