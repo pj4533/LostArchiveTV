@@ -83,12 +83,14 @@ struct SwitchedKindsTests {
     /// Whether the film has played for as long as it should, in the time that it has for that.
     private func plays(_ kind: Kind, _ scene: Scene) async throws -> Bool {
         let deadline = Date().addingTimeInterval(kind.within)
-        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        var output = AVPlayerItemVideoOutput()
         var shown = 0, watched: AVPlayerItem?
         while Date() < deadline {
             if let item = scene.queue.current?.player?.currentItem {
                 if item !== watched {
                     watched?.remove(output)
+                    // One that was on another item leaves the picture of this one standing
+                    output = AVPlayerItemVideoOutput(pixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
                     item.add(output)
                     watched = item
                 }
@@ -105,6 +107,18 @@ struct SwitchedKindsTests {
         defer { scene.queue.endSession() }
         scene.queue.start()
         #expect(try await !plays(kind, scene), "The film is no proof for its switch")
+    }
+
+    /// The method alone, without a kind that goes first: the file begins, nothing of it plays, and the film from the index starts beside
+    /// it and wins.
+    @Test func methodWithoutAKind_helpsAFileThatDoesNotBegin() async throws {
+        let kind = Kind.all[0], scene = try await scene(kind, .init(methods: [.direct, .indexed]))
+        defer { scene.queue.endSession() }
+        scene.queue.start()
+        #expect(scene.queue.current?.source?.method != .indexed)
+        #expect(try await plays(kind, scene), "at \(scene.time) after \(kind.within) s")
+        let slot = try #require(scene.queue.current)
+        #expect(slot.source?.method == .indexed && slot.hadRival && slot.failures.isEmpty)
     }
 
     /// With its switch on it plays with its sound, goes on after the app was away, and the trim screen gets a file with both.
