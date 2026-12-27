@@ -62,6 +62,13 @@ Measured on macOS 27.2 and in the simulator. Each of these cost a wrong picture 
 | `search` | Transport and program streams, Flash, Matroska without an index | Go to a byte, look at the time there, correct |
 | `share` | The times in the film cannot be trusted, for example two recordings in one file | The share of the bytes is the share of the time |
 
+## The first picture without a player
+
+A film in the stock needs its first picture, and should not take a player's place for it. `PackagedPicture` reads it from the header
+and the first piece, which are MP4 fragments, and `FirstPicture` decodes it. That works where the piece begins with the picture that
+is shown first. A piece between two keyframes has the pictures from the keyframe on in its last moment before the beginning, one unit
+of the clock apart: then the film says that only a player can show it, and the queue primes it through one.
+
 ## Ahead of the player
 
 Once a player has asked for a piece, the film makes what follows for 8 seconds (`keep(ahead:)`, more at double speed), and then
@@ -107,7 +114,8 @@ packets -> decoder (FFmpeg, dav1d) -> whole pictures (bwdif) -> size, shape, tur
 `ConverterTurn` lets one film at a time convert, one piece at a time. The film on screen comes first and interrupts others;
 among equals, one that takes longer than 4 seconds lets the others go first. A film that loses its turn lets go of decoder and
 encoder, and so does a film beside the screen once it can start (`rest`). `PackagedFilm.converterBytes` says how much memory
-converting takes now. While the app is not on screen nobody converts, because the system takes encoders away. An encoder that
+converting takes now, and `converterRoom` how much it can come to take: 16 MB and about 38 pictures, at most 160 MB. `FilmSessions`
+reserves the difference at `MemoryLedger`, see [playback_methods.md](playback_methods.md). While the app is not on screen nobody converts, because the system takes encoders away. An encoder that
 is lost all the same is replaced, and the piece is made again. So is one that says nothing for ten seconds, and one whose
 pictures would not fit the header that the player has. When memory was missing, the encoder goes too, because it may have
 lost a picture. That piece fails, AVPlayer asks for it again a second later, and it is made with a new one. What an interrupted piece left in the encoder is thrown away.

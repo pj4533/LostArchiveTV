@@ -37,6 +37,7 @@ final class FilmSessions {
     private let store: RangeStore
     private let server: MediaServer
     private let conditions: @Sendable () -> AsyncStream<NetworkConditions>
+    private let turns: ConverterTurn
     private var entries: [Key: Entry] = [:]
     private var care: Task<Void, Never>?
     private var network: Task<Void, Never>?
@@ -51,16 +52,27 @@ final class FilmSessions {
     /// Bytes of films that the store has in memory. At most a second old.
     private(set) var storeBytes: Int64 = 0
 
+    /// Where memory for converting pictures is announced: the ledger that counts these films.
+    weak var ledger: MemoryLedger? { didSet { reserveForConverting() } }
+    /// What converting may still take. The queues make room for it before it is taken.
+    private var converterRoom: MemoryLedger.Reservation?
+    /// Announced in steps, so that the queues do not plan anew for every picture more or less.
+    private static let converterStep: Int64 = 8_000_000
+
+    /// - Parameter turns: lets one film at a time convert its pictures.
     init(store: RangeStore = .shared, server: MediaServer = .shared,
-         conditions: @escaping @Sendable () -> AsyncStream<NetworkConditions> = { ConnectivityMonitor.conditions() }) {
+         conditions: @escaping @Sendable () -> AsyncStream<NetworkConditions> = { ConnectivityMonitor.conditions() },
+         turns: ConverterTurn = .shared) {
         self.store = store
         self.server = server
         self.conditions = conditions
+        self.turns = turns
     }
 
     deinit {
         care?.cancel()
         network?.cancel()
+        if let converterRoom { Task { @MainActor in converterRoom.release() } }
     }
 
     // MARK: - Sessions
@@ -89,6 +101,11 @@ final class FilmSessions {
         let session = FilmSession(source: source, file: file, film: film, server: server) { [weak self] in self?.ended($0, key) }
         entries[key] = Entry(session: session, mirrors: file.mirrors)
         session.use(.stock)
+        // Before the film is open and takes anything
+        if source.method == .packagedConvert {
+            session.expectConverter(Int64(Self.usualConverterBytes))
+            reserveForConverting()
+        }
         look()
         return session
     }
@@ -98,11 +115,17 @@ final class FilmSessions {
         case .indexed: return IndexedSession(file, store: store)
         case .packagedCopy:
             #if canImport(Packager)
-            return PackagedFilm(file, start: start, statedSeconds: statedSeconds, store: store)
+            return PackagedFilm(file, start: start, statedSeconds: statedSeconds, store: store, turns: turns)
             #else
             return nil
             #endif
-        case .direct, .transport, .packagedConvert: return nil
+        case .packagedConvert:
+            #if canImport(Packager)
+            return PackagedFilm(file, start: start, statedSeconds: statedSeconds, store: store, converts: true, turns: turns)
+            #else
+            return nil
+            #endif
+        case .direct, .transport: return nil
         }
     }
 
@@ -117,6 +140,7 @@ final class FilmSessions {
 
     private func ended(_ session: FilmSession, _ key: Key) {
         if entries[key]?.session === session { entries[key] = nil }
+        reserveForConverting()
         let film = session.film, file = session.file
         Task {
             await film.finish()
@@ -154,12 +178,38 @@ final class FilmSessions {
             session.note(received: await store.received(of: session.file))
         }
         storeBytes = Int64(await store.memoryBytes)
+        reserveForConverting()
         guard entries.isEmpty, storeBytes == 0, !Task.isCancelled else { return !Task.isCancelled }
         care = nil
         return false
     }
 
     // MARK: - Memory
+
+    /// Before a film is open, nobody knows the size of its pictures.
+    private static var usualConverterBytes: Int {
+        #if canImport(Packager)
+        PackagedFilm.usualConverterBytes
+        #else
+        0
+        #endif
+    }
+
+    /// What converting may take, less what it has taken: that part is in the memory of the app already, where the ledger sees it.
+    /// One film converts at a time, so the largest one counts, whichever has the turn.
+    var converterNeeds: Int64 { converterRoom?.bytes ?? 0 }
+
+    private func reserveForConverting() {
+        let live = sessions
+        let left = max(0, (live.map(\.converter.room).max() ?? 0) - live.reduce(0) { $0 + $1.converter.held })
+        let bytes = (left + Self.converterStep - 1) / Self.converterStep * Self.converterStep
+        guard bytes > 0, let ledger else {
+            converterRoom?.release()
+            converterRoom = nil
+            return
+        }
+        if let converterRoom { converterRoom.bytes = bytes } else { converterRoom = ledger.reserve(bytes, for: "converter") }
+    }
 
     /// - Parameter bytes: what all videos together may hold.
     func setBudget(_ bytes: Int64) {

@@ -170,6 +170,25 @@ actor PackagedFilm: StoredFilm {
     /// Bytes that converting takes now, so that the queue can make room. 0 for a film that is copied, or rests.
     var converterBytes: Int { session?.converterBytes ?? 0 }
 
+    /// Bytes that converting this film can come to take, so that room is made before they are taken. From the size of its
+    /// pictures once it is open, and what a usual film takes before. 0 for a film that is copied.
+    var converterRoom: Int {
+        guard converts else { return 0 }
+        guard let description else { return Self.usualConverterBytes }
+        return description.convertsPicture ? Self.converterRoom(width: description.width, height: description.height) : 0
+    }
+
+    /// What the films of docs/packaged_films.md took, about: decoder and encoder each hold some dozen pictures, and what comes
+    /// out is never larger than 1920 by 1080.
+    static func converterRoom(width: Int, height: Int) -> Int {
+        let picture = max(1, width) * max(1, height) * 3 / 2, made = min(picture, 1920 * 1080 * 3 / 2)
+        return min(16_000_000 + 34 * made + 4 * picture, mostConverterBytes)
+    }
+
+    /// 640 by 480, which most old films are.
+    static let usualConverterBytes = 32_000_000
+    static let mostConverterBytes = 160_000_000
+
     /// Lets go of what converting needs, for a film that nobody watches for now. Pieces that are made stay.
     func rest() async { await session?.rest() }
 

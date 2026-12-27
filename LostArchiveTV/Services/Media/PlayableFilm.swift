@@ -28,6 +28,14 @@ protocol PlayableFilm: StoredFilm, ClipPieces {
 
     /// Ends all loading. The film is not used again.
     func finish() async
+
+    /// Memory for converting pictures, beside the made pieces: what it holds now, and what it can come to hold.
+    func converterMemory() async -> (held: Int, room: Int)
+}
+
+extension PlayableFilm {
+    /// Most films are not converted.
+    func converterMemory() async -> (held: Int, room: Int) { (0, 0) }
 }
 
 extension IndexedSession: PlayableFilm {
@@ -52,5 +60,6 @@ extension PackagedFilm: PlayableFilm {
         }
     }
     func finish() { close() }
+    func converterMemory() -> (held: Int, room: Int) { (converterBytes, converterRoom) }
 }
 #endif
