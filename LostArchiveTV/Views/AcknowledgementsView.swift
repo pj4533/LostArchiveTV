@@ -35,13 +35,16 @@ private struct AcknowledgementSectionView: View {
     let section: Acknowledgements.Section
 
     var body: some View {
-        ScrollView {
-            // A licence has lines of up to 80 characters, which would break in odd places on an iPhone
-            LazyVStack(alignment: .leading, spacing: 12) {
+        // A licence has lines of up to 80 characters, which would break in odd places on an iPhone. So the page moves sideways too, and all
+        // of its paragraphs together.
+        let isWide = section.blocks.contains(where: \.isVerbatim)
+        ScrollView(isWide ? [.vertical, .horizontal] : .vertical) {
+            VStack(alignment: .leading, spacing: 12) {
                 ForEach(section.blocks) { AcknowledgementText(block: $0) }
             }
             .padding()
         }
+        .defaultScrollAnchor(.topLeading)
         .navigationTitle(section.title)
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -52,12 +55,9 @@ private struct AcknowledgementText: View {
 
     var body: some View {
         if block.isVerbatim {
-            ScrollView(.horizontal) {
-                Text(verbatim: block.text)
-                    .font(.system(.caption, design: .monospaced))
-                    .fixedSize()
-            }
-            .scrollIndicators(.never)
+            Text(verbatim: block.text)
+                .font(.system(.caption, design: .monospaced))
+                .fixedSize()
         } else {
             Text((try? AttributedString(markdown: block.text)) ?? AttributedString(block.text))
                 .font(.subheadline)
