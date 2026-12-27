@@ -3,6 +3,7 @@
 //  LostArchiveTVTests
 //
 
+import AVFoundation
 import SwiftUI
 import Testing
 import UIKit
@@ -10,24 +11,74 @@ import UIKit
 
 /// Issue #167: on its side, a phone showed the video 116 points high.
 struct PlayerLayoutTests {
-    /// Pages of an iPhone SE, 18 Pro and 18 Pro Max on their sides, without the safe areas.
-    @Test(arguments: [CGSize(width: 667, height: 326), CGSize(width: 750, height: 338), CGSize(width: 832, height: 376)], [false, true])
-    func sideways_theVideoGetsTheRoom(page: CGSize, hasBackButton: Bool) {
-        let frame = PlayerLayout.videoFrame(in: page, isWide: true, hasBackButton: hasBackButton)
-        let film = min(frame.height, frame.width * 3 / 4)
-        #expect(film > page.height * 0.8)
-        #expect(frame.maxX <= page.width - PlayerLayout.panelWidth, "clear of the details")
-        #expect(frame.minX >= (hasBackButton ? PlayerLayout.backButtonWidth : 0))
-        #expect(page.height >= 7 * 44, "all buttons fit")
+    /// An iPhone on its side: the window, the inset on both sides, and what the system takes at the bottom with and without a tab bar.
+    struct Phone: Sendable {
+        let size: CGSize
+        let side: CGFloat
+        let bottoms: [CGFloat]
+        static let all = [Phone(size: CGSize(width: 667, height: 375), side: 0, bottoms: [49, 0]),
+                          Phone(size: CGSize(width: 874, height: 402), side: 62, bottoms: [64, 20]),
+                          Phone(size: CGSize(width: 956, height: 440), side: 62, bottoms: [64, 20])]
+    }
+
+    /// Issue #212.
+    @Test(arguments: Phone.all, [4.0 / 3, 16.0 / 9, 2.39])
+    func sideways_theVideoIsAsLargeAsTheScreen(phone: Phone, shape: Double) {
+        for bottom in phone.bottoms {
+            // The camera can be on either side, and a phone can tell only one of them
+            for insets in [PlayerInsets(leading: phone.side, trailing: 0, bottom: bottom), PlayerInsets(leading: 0, trailing: phone.side, bottom: bottom)] {
+                let frame = PlayerLayout.videoFrame(in: phone.size, isWide: true, sideMargin: insets.sideMargin)
+                let film = AVMakeRect(aspectRatio: CGSize(width: shape, height: 1), insideRect: frame)
+
+                #expect(film.midX == phone.size.width / 2 && film.midY == phone.size.height / 2)
+                #expect(film.minX >= phone.side - 0.01 && film.maxX <= phone.size.width - phone.side + 0.01, "nothing covers a part of it")
+                let isWhole = abs(film.height - phone.size.height) < 0.01 || abs(film.width - (phone.size.width - 2 * phone.side)) < 0.01
+                #expect(isWhole)
+                if shape < 1.7 { #expect(abs(film.height - phone.size.height) < 0.01, "as high as the screen") }
+            }
+        }
+    }
+
+    @Test(arguments: Phone.all, [false, true])
+    func sideways_noPartOfTheUICoversAnother(phone: Phone, hasBackButton: Bool) {
+        for bottom in phone.bottoms {
+            for isBesideStatus in [false, true] {
+                let insets = PlayerInsets(leading: phone.side, trailing: phone.side, bottom: bottom)
+                let place = PlayerLayout.wide(in: phone.size, insets: insets, hasBackButton: hasBackButton, isBesideStatus: isBesideStatus)
+                var parts = [place.details, place.buttons, place.controls]
+                if hasBackButton { parts.append(CGRect(x: phone.side, y: 0, width: PlayerLayout.backButtonWidth, height: 56)) }
+
+                let free = CGRect(x: phone.side, y: 0, width: phone.size.width - 2 * phone.side, height: phone.size.height - bottom)
+                for (index, part) in parts.enumerated() {
+                    #expect(free.contains(part))
+                    #expect(parts[(index + 1)...].allSatisfy { !$0.intersects(part) })
+                }
+                #expect(place.buttons.height >= 7 * 44, "all buttons fit")
+                #expect(place.controls.width >= 450 && place.controls.height == 44)
+                #expect(place.details.height >= 120)
+                if isBesideStatus { #expect(place.details.maxY < phone.size.height / 2 - 45) }
+            }
+        }
+    }
+
+    /// Of the panel on the picture. Larger letters leave something out instead.
+    @MainActor
+    @Test(arguments: [DynamicTypeSize.large, .xxxLarge, .accessibility5], Phone.all)
+    func sideways_theDetailsStayInTheirPlace(letters: DynamicTypeSize, phone: Phone) throws {
+        let insets = PlayerInsets(leading: phone.side, trailing: phone.side, bottom: phone.bottoms[0])
+        let drawn = try #require(try Self.drawnDetails(page: phone.size, letters: letters, insets: insets))
+        let place = PlayerLayout.wide(in: phone.size, insets: insets, hasBackButton: false).details
+        #expect(place.insetBy(dx: -2, dy: -2).contains(drawn), "\(drawn) in \(place)")
+        #expect(drawn.height > 100)
     }
 
     @Test
     func upright_theVideoStaysWhereItWas() {
-        let frame = PlayerLayout.videoFrame(in: CGSize(width: 402, height: 729), isWide: false, hasBackButton: true)
+        let frame = PlayerLayout.videoFrame(in: CGSize(width: 402, height: 729), isWide: false)
         #expect(frame == CGRect(x: 0, y: 93.5, width: 402, height: 402))
         // Too low for any video, but never less than nothing
-        #expect(PlayerLayout.videoFrame(in: CGSize(width: 100, height: 100), isWide: false, hasBackButton: false).height == 0)
-        #expect(PlayerLayout.videoFrame(in: CGSize(width: 100, height: 100), isWide: true, hasBackButton: true).width == 0)
+        #expect(PlayerLayout.videoFrame(in: CGSize(width: 100, height: 100), isWide: false).height == 0)
+        #expect(PlayerLayout.videoFrame(in: CGSize(width: 100, height: 100), isWide: true, sideMargin: 62).width == 0)
     }
 
     @Test
@@ -58,13 +109,19 @@ struct PlayerLayoutTests {
     /// The highest line in which the panel draws anything visible.
     @MainActor
     private static func topOfDetails(page: CGSize, letters: DynamicTypeSize) throws -> CGFloat? {
+        try drawnDetails(page: page, letters: letters)?.minY
+    }
+
+    /// Where the panel draws anything visible. With `insets`, on a phone on its side.
+    @MainActor
+    private static func drawnDetails(page: CGSize, letters: DynamicTypeSize, insets: PlayerInsets? = nil) throws -> CGRect? {
         let queue = PlaybackQueue(source: ListFeedSource(items: { [] }), resolve: { _ in throw CancellationError() })
         // In a window, because on iOS 26 `ImageRenderer` leaves out the title, which can have the focus of VoiceOver
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(origin: .zero, size: page)
-        let host = UIHostingController(rootView: Panel(queue: queue).environment(\.dynamicTypeSize, letters)
-            .environment(\.verticalSizeClass, .regular).ignoresSafeArea())
+        let host = UIHostingController(rootView: Panel(queue: queue, insets: insets ?? PlayerInsets()).environment(\.dynamicTypeSize, letters)
+            .environment(\.verticalSizeClass, insets == nil ? .regular : .compact).ignoresSafeArea())
         host.view.backgroundColor = .clear
         window.rootViewController = host
         window.isHidden = false
@@ -82,11 +139,17 @@ struct PlayerLayoutTests {
                                              bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue))
         context.draw(image, in: CGRect(origin: .zero, size: page))
         // The first pixel row is the top. The dark background fades in below this.
-        return alpha.firstIndex { $0 > 200 }.map { CGFloat($0 / image.width) }
+        // A phone on its side has none, and texts that let more of the picture through.
+        let least = insets == nil ? 200 : 120
+        let lit = alpha.indices.filter { alpha[$0] > least }
+        let rows = lit.map { $0 / image.width }, columns = lit.map { $0 % image.width }
+        guard let top = rows.min(), let bottom = rows.max(), let left = columns.min(), let right = columns.max() else { return nil }
+        return CGRect(x: left, y: top, width: right + 1 - left, height: bottom + 1 - top)
     }
 
     private struct Panel: View {
         let queue: PlaybackQueue
+        let insets: PlayerInsets
         @AccessibilityFocusState private var isTitleFocused: Bool
 
         var body: some View {
@@ -94,7 +157,7 @@ struct PlayerLayoutTests {
                             description: String(repeating: "Depicts the role of the NASA Manned Spacecraft Center. ", count: 5),
                             identifier: "id", filename: "manned_spacecraft_center.mp4", time: { VideoTime(current: 1470, duration: 1800) },
                             totalFiles: 1, queue: queue, accessibility: VideoAccessibility(state: "Playing"),
-                            isTitleFocused: $isTitleFocused)
+                            isTitleFocused: $isTitleFocused, insets: insets)
         }
     }
 }

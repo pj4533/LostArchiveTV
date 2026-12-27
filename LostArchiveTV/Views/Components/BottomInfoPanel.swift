@@ -12,12 +12,17 @@ struct BottomInfoPanel: View {
     let queue: PlaybackQueue
     let accessibility: VideoAccessibility
     let isTitleFocused: AccessibilityFocusState<Bool>.Binding
+    /// For a phone on its side.
+    var insets = PlayerInsets()
+    var hasBackButton = false
+    /// The middle of the picture has a text about the video, which the details must not cover.
+    var isBesideStatus = false
 
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     
     var body: some View {
-        if PlayerLayout.isWide(verticalSizeClass) { sidePanel } else { bottomPanel }
+        if PlayerLayout.isWide(verticalSizeClass) { widePanel } else { bottomPanel }
     }
     
     private func metadata(isInPanel: Bool, details: VideoDetails = .all) -> some View {
@@ -41,7 +46,7 @@ struct BottomInfoPanel: View {
         Text("Swipe up for next video")
             .font(.caption)
             .foregroundColor(.white.opacity(0.7))
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: PlayerLayout.isWide(verticalSizeClass) ? .leading : .center)
             .accessibilityRepresentation {
                 HStack {
                     Button("Previous Video") { accessibility.previous?() }
@@ -52,23 +57,31 @@ struct BottomInfoPanel: View {
             }
     }
     
-    /// On the right of the video, left of the buttons.
-    private var sidePanel: some View {
+    /// On the video, at the top left.
+    private var widePanel: some View {
+        GeometryReader { page in
+            let place = PlayerLayout.wide(in: page.size, insets: insets, hasBackButton: hasBackButton, isBesideStatus: isBesideStatus).details
+            // As much as fits above the player's controls
+            ViewThatFits(in: .vertical) {
+                ForEach(VideoDetails.allCases.reversed(), id: \.self) { widePanel($0) }
+            }
+            // Larger letters would leave a word or two of each line
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .frame(width: place.width, height: place.height, alignment: .topLeading)
+            .offset(x: place.minX, y: place.minY)
+            // A tap on a text counts as one on the video. VoiceOver does not need this for its actions.
+            .allowsHitTesting(false)
+        }
+    }
+    
+    private func widePanel(_ details: VideoDetails) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            metadata(isInPanel: true)
-                .frame(maxHeight: .infinity, alignment: .top)
+            metadata(isInPanel: true, details: details)
             if PlaybackPreferences.shared.showBufferIndicators {
                 QueueBufferIndicator(queue: queue)
             }
             swipeHint
         }
-        // Larger letters would leave a word or two of each line
-        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-        .padding(.leading, 12)
-        .padding(.vertical, 8)
-        .frame(width: PlayerLayout.panelWidth - PlayerLayout.buttonColumnWidth)
-        .padding(.trailing, PlayerLayout.buttonColumnWidth)
-        .frame(maxWidth: .infinity, alignment: .trailing)
     }
     
     private var bottomPanel: some View {

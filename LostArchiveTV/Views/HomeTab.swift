@@ -24,6 +24,7 @@ struct HomeTab: View {
                 LoadingView()
             }
         }
+        .hidesTabBarWithPlayerUI()
     }
 
     /// No video has been on screen yet.

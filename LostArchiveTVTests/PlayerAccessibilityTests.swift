@@ -3,6 +3,7 @@
 //  LostArchiveTVTests
 //
 
+import AVKit
 import SwiftUI
 import Testing
 import UIKit
@@ -91,6 +92,165 @@ struct PlayerAccessibilityTests {
             await model.pausePlayback()
             await eventually("says so") { title()?.accessibilityValue == "Paused" }
         }
+    }
+
+    // MARK: - A phone on its side
+
+    /// Turns the phone without turning the simulator.
+    @Observable @MainActor
+    fileprivate final class Turn {
+        var isWide = true
+        /// Not when the error screen has taken its place.
+        var hasPlayer = true
+    }
+
+    private struct Turned: View {
+        let model: VideoPlayerViewModel
+        let ui: PlayerUIState
+        let turn: Turn
+
+        var body: some View {
+            if turn.hasPlayer {
+                SwipeablePlayerView(viewModel: model)
+                    .environment(ui)
+                    .environment(\.verticalSizeClass, turn.isWide ? .compact : .regular)
+            }
+        }
+    }
+
+    /// Beside it, the system calls its picture "Video".
+    private static let tapLayer = "Show or Hide Controls"
+    private static let playerControls = ["Pause", "Skip Back 10 Seconds", "Skip Forward 10 Seconds", "Position", "Playback Speed", "AirPlay"]
+
+    /// Issue #212.
+    @Test
+    func sideways_oneTapHidesEverything_andAnotherBringsItBack() async throws {
+        try await withAccessibility {
+            // Arrange
+            let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30))
+            let model = VideoPlayerViewModel(favoritesManager: try .isolated(), queue: makeQueue(countingSource(), library))
+            let queue = model.feedQueue, ui = PlayerUIState(), turn = Turn()
+            ui.canHide = true
+            let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(x: 0, y: 0, width: 874, height: 402)
+            window.rootViewController = UIHostingController(rootView: Turned(model: model, ui: ui, turn: turn))
+            window.makeKeyAndVisible()
+            defer {
+                window.isHidden = true
+                window.rootViewController = nil
+                queue.endSession()
+            }
+            @MainActor func labels() -> [String] { elements(in: window).compactMap(\.accessibilityLabel) }
+            @MainActor func element(_ label: String) -> NSObject? { elements(in: window).first { $0.accessibilityLabel == label } }
+            @MainActor func surface() -> AVPlayerViewController? {
+                Self.players(in: window.rootViewController).first { $0.player != nil && $0.player === queue.current?.player }
+            }
+            await eventually("playing") { queue.isPlayingCurrent && queue.readyAhead(2) && surface() != nil }
+            let title = try #require(queue.current?.identifier)
+            await eventually("described, \(labels())") { labels().contains(title) && labels().contains("Pause") }
+            let before = labels(), controller = try #require(surface()), player = try #require(controller.player)
+            let place = controller.view.convert(controller.view.bounds, to: window)
+
+            // Assert - ours, each once, and none of the system's
+            for label in Self.playerControls + ["Settings", "Trim and Save Clip"] { #expect(before.filter { $0 == label }.count == 1, "\(label)") }
+            #expect(!controller.showsPlaybackControls && !controller.allowsVideoFrameAnalysis)
+            #expect(place.midX == 437 && place.minY == 0 && place.height == 402)
+
+            // Act - a tap
+            #expect(element(Self.tapLayer)?.accessibilityActivate() == true)
+
+            // Assert - nothing is left but the video, which is the same in the same place
+            #expect(ui.isHidden)
+            await eventually("nothing else, but \(labels())") { labels().sorted() == [Self.tapLayer, "Video"] }
+            #expect(surface() === controller && controller.player === player && queue.isPlayingCurrent)
+            #expect(controller.view.convert(controller.view.bounds, to: window) == place)
+
+            // Act and assert - the next video has no UI either
+            queue.advance()
+            await eventually("the next one plays") { queue.current?.player !== player && queue.isPlayingCurrent }
+            await always("still nothing", for: 0.7) { labels().allSatisfy([Self.tapLayer, "Video"].contains) }
+            queue.goBack()
+            await eventually("back") { surface() === controller && queue.isPlayingCurrent }
+
+            // Act and assert - another tap
+            await eventually("there") { element(Self.tapLayer) != nil }
+            #expect(element(Self.tapLayer)?.accessibilityActivate() == true)
+            await eventually("everything is back") { labels() == before }
+
+            // Act and assert - upright, with the controls of the system
+            turn.isWide = false
+            await eventually("upright") { controller.showsPlaybackControls }
+            #expect(surface() === controller && controller.player === player && queue.isPlayingCurrent)
+            #expect(element("Position") == nil && element("Settings") != nil)
+
+            // Act and assert - the error screen needs the tab bar
+            ui.toggle()
+            #expect(ui.isHidden)
+            turn.hasPlayer = false
+            await eventually("shown") { !ui.isHidden }
+        }
+    }
+
+    @Test
+    func systemControls_areOnlyThereUpright() {
+        let upright = PlayerSurface.settings(.active, isWide: false), wide = PlayerSurface.settings(.active, isWide: true)
+        #expect(upright.controls && upright.nowPlaying && upright.frameAnalysis)
+        #expect(!wide.controls && wide.nowPlaying && !wide.frameAnalysis)
+        let moving = PlayerSurface.settings(.moving, isWide: false), none = PlayerSurface.settings(.none, isWide: false)
+        #expect(moving.controls && !moving.nowPlaying && !none.controls)
+    }
+
+    private static func players(in controller: UIViewController?) -> [AVPlayerViewController] {
+        guard let controller else { return [] }
+        return (controller as? AVPlayerViewController).map { [$0] } ?? controller.children.flatMap { players(in: $0) }
+    }
+
+    @Test
+    func ownControls_doWhatTheSystemsDo() async throws {
+        // Arrange
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30))
+        let model = VideoPlayerViewModel(favoritesManager: try .isolated(), queue: makeQueue(countingSource(), library))
+        let queue = model.feedQueue
+        defer { queue.endSession() }
+        queue.start()
+        await eventually("playing") { queue.isPlayingCurrent && model.playbackManager.videoDuration > 0 }
+        let player = try #require(queue.current?.player), remote = PlayerRemote(model)
+        remote.follow(player)
+        await eventually("seen") { remote.isPlaying }
+
+        // A pause is the user's: it stays when the feed was hidden meanwhile
+        await remote.playOrPause()
+        await eventually("paused") { !remote.isPlaying && player.rate == 0 }
+        queue.setPaused(true, reason: .hidden)
+        queue.setPaused(false, reason: .hidden)
+        await always("paused", for: 0.5) { player.rate == 0 }
+
+        // Quick skips add up, and stop at the ends
+        remote.seek(to: 2)
+        remote.skip(10)
+        remote.skip(10)
+        #expect(remote.target == 22)
+        await eventually("there") { remote.target == nil }
+        #expect(abs(player.currentTime().seconds - 22) < 0.2 && player.rate == 0)
+        remote.skip(-60)
+        #expect(remote.target == 0)
+        await eventually("there") { remote.target == nil }
+
+        // A new speed does not start it. It lasts, and so does silence.
+        remote.setSpeed(1.5)
+        remote.toggleSound()
+        #expect(player.rate == 0 && player.isMuted)
+        await remote.playOrPause()
+        #expect(player.rate == 1.5 && player.isMuted)
+        await eventually("shown") { remote.isPlaying && remote.isMuted && remote.speed == 1.5 }
+        await remote.playOrPause()
+        await remote.playOrPause()
+        #expect(player.rate == 1.5 && player.isMuted)
+        remote.toggleSound()
+        await remote.playOrPause()
+        await remote.playOrPause()
+        #expect(!player.isMuted)
     }
 
     // MARK: - Videos from the byte store

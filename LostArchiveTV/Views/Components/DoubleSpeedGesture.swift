@@ -13,6 +13,7 @@ struct DoubleSpeedGesture: ViewModifier {
     let video: AnyHashable?
 
     @State private var isActive = false
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     func body(content: Content) -> some View {
         ZStack {
@@ -21,7 +22,7 @@ struct DoubleSpeedGesture: ViewModifier {
             if isActive {
                 VStack {
                     FastForwardIndicator()
-                        .padding(.top, 50) // Below the status bar
+                        .padding(.top, PlayerLayout.isWide(verticalSizeClass) ? 0 : 50) // Below the status bar
                     Spacer()
                 }
                 .frame(maxWidth: .infinity)
