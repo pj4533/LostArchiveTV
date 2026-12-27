@@ -80,7 +80,7 @@ What a stored slot does differently is in `PlaybackQueue+Films`.
   place, because nobody can tell which player had asked a closed port. The last picture stays until the new one shows something.
 - **Another network and a media services reset** leave the film alone. The store starts over piece by piece.
 - **Memory.** A session counts once, however many slots show it. The store is a holder of its own at `MemoryLedger`, with at most a
-  quarter of the budget and 48 MB. At most two films of 4 Mbit/s and more wait in the stock. After a memory warning films without a
+  quarter of the budget and 48 MB. A film of 4 Mbit/s and more counts as 16 seconds of its bit rate (at most 24 MB) until its first pieces are known, so that the memory limits how many of them are prepared, and not a count. After a memory warning films without a
   player give up their pieces and load again, mostly from disk.
 - **Double speed** loads 16 s ahead instead of 8, and 6 s in the player instead of 3.
 
@@ -123,6 +123,19 @@ those that need to know more than the metadata say, then packaged copies, conver
 3. On real examples the new method is better, picture and sound, in four of five pairs, or plays all five where direct plays none.
 4. Trimming works for it, and it survives the background.
 
+## A feed of stored films only
+
+When every video of a feed is a stored film, nothing is ready as cheaply as a direct video, and the stock has to be kept by the
+films themselves. Three rules do that. Measured with `swipetest.py run --fixed --kinds soundApart,largeIndex,heavy,relabelled
+--methods direct,indexed --indexed soundApart,largeIndex,heavy,relabelled` in the simulator, 24 of 156 swipes landed on a film
+that was not prepared before them, and none after.
+
+- Heavy films are limited by memory like all others (see Memory). With a count of two, the others waited with nothing loaded.
+- A film that is being prepared finishes when the stock becomes smaller again after a run of flicks (`stockWindow`), as long as it
+  is within the widest stock. Otherwise what had arrived for it was thrown away and asked for again at the next flick.
+- `RangeStore` leaves a server that sends less than a quarter of what requests usually bring, when the film has another address
+  (`lateAfter`, `lateShare`, `slowFor`). A few films on such a server held most connections and most of the `mostPreparing` places.
+
 ## Not connected yet
 
 As of 26 December 2026:
@@ -131,9 +144,8 @@ As of 26 December 2026:
 - `PackagedFilm` gives no first picture, so packaged films are primed through a player.
 - `transport` is not built.
 - Nothing of this has run on a phone.
-- A feed in which every video is a stored film, a quarter of them with a very high bit rate, runs dry after about three minutes of flicking: in
-  the simulator, 27 to 31 of 156 swipes landed on a film that was not ready (`swipetest.py run --fixed --kinds soundApart,largeIndex,heavy,relabelled`).
-  At most 8 films are prepared at a time (`mostPreparing`), which helped but was not all. With ordinary videos between them it does not happen.
+- Films with HEVC pictures (`relabelled` in the fixed feed) are tried as `direct` first, fail there for want of a picture and only then
+  become `indexed`. In the simulator some of them, although prepared, did not begin to play within the half second of a flick.
 
 ## Tests
 
