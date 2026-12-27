@@ -52,6 +52,8 @@ actor RangeStore {
     var sleepers: [CheckedContinuation<Void, Never>] = []
     /// Where a permanent address led to lately.
     var redirects: [URL: URL] = [:]
+    /// Addresses from a later lookup than the one that a film was opened with, by its key.
+    private(set) var latest: [String: [URL]] = [:]
     var troubled: [String: Double] = [:]
     /// The requests of `exactBytes`. One that is not here any more was interrupted by the app.
     var exact: [UUID: RangeTransfer] = [:]
@@ -105,6 +107,22 @@ actor RangeStore {
         return size
     }
 
+    /// A new lookup named these addresses. Whoever reads the file already goes on with them, although it was given the old ones:
+    /// items move from server to server. The old ones stay behind them, because nothing says that they are wrong.
+    func use(_ mirrors: [URL], for file: StoreFile) {
+        latest[file.key] = mirrors
+        guard let film = films[file.key] else { return }
+        film.file = current(film.file)
+        // What waits before it asks the old addresses again tries the new ones at once
+        for load in film.loads { load.pause?.cancel() }
+    }
+
+    /// The file with every address that is known.
+    func current(_ file: StoreFile) -> StoreFile {
+        guard let mirrors = latest[file.key] else { return file }
+        return file.at(mirrors + file.mirrors)
+    }
+
     func counts(of file: StoreFile) async -> StoreCounts {
         let stored = await disk?.bytes(of: file.key) ?? 0
         guard let film = films[file.key] else { return StoreCounts(stored: Int64(stored)) }
@@ -152,7 +170,9 @@ actor RangeStore {
 
     /// Nobody needs the film for now. Its blocks on disk stay. Does nothing while somebody reads.
     func close(_ file: StoreFile) {
-        guard let film = films[file.key], film.isIdle else { return }
+        guard let film = films[file.key] else { return latest[file.key] = nil }
+        guard film.isIdle else { return }
+        latest[file.key] = nil
         memory.removeAll(of: film.key)
         films[film.key] = nil
     }
@@ -227,13 +247,15 @@ actor RangeStore {
 
     /// The caller is one of its `users` afterwards, and has to take itself off again.
     private func film(for file: StoreFile) async throws -> Film {
+        let file = current(file)
         uses += 1
         if let film = films[file.key] {
             film.lastUse = uses
             film.users += 1
             await film.opening?.value
             let isOtherVersion = film.file.version.map { $0 != file.version ?? $0 } ?? false
-            film.file = file
+            // Newer addresses may have come during the wait
+            film.file = current(file)
             if isOtherVersion {
                 await replace(film, size: file.size)
             } else if let size = file.size, let known = film.size, size != known {

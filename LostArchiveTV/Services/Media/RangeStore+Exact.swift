@@ -35,7 +35,7 @@ extension RangeStore {
     }
 
     private func quickly(_ range: Range<Int64>, of file: StoreFile, size: Int64, priority: StorePriority) async -> Data? {
-        let mirrors = file.mirrors.filter { !Self.refusals.contains(films[file.key]?.lastStatus[$0] ?? 0) }
+        let mirrors = current(file).mirrors.filter { !Self.refusals.contains(films[file.key]?.lastStatus[$0] ?? 0) }
         guard let (mirror, isReady) = await best(of: mirrors, priority: priority), isReady else { return nil }
         for _ in 0..<5 {
             let url = address(mirror), host = Self.host(url)

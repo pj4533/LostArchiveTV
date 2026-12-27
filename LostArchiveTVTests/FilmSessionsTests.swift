@@ -87,6 +87,30 @@ extension QueueSuites {
             #expect(await FilmScene.isServed(asset.url))
         }
 
+        /// The item has moved. The film was given the old address, where nobody answers, and it is running, so whoever asks for it after
+        /// a new lookup gets the same one.
+        @Test func newAddresses_reachAFilmThatIsRunning() async throws {
+            let scene = try await FilmScene(), old = try await RangeServer(Data(count: 10)) { _ in .status(503) }
+            let file = ArchiveFile(name: "film.mp4", format: nil, size: nil, length: nil)
+            func session(_ mirrors: [URL]) throws -> FilmSession {
+                try #require(scene.films.session(for: FilmSource(file: file, method: .indexed, mirrors: mirrors), identifier: "item"))
+            }
+            let film = try session([old.url()])
+            film.retain()
+            let opened = Task { try await film.asset() }
+            await FilmScene.eventually("asks the old server") { !old.requests.isEmpty }
+
+            #expect(try session([scene.web.url()]) === film)
+            let isOpen = OSAllocatedUnfairLock(initialState: false)
+            Task { if (try? await opened.value) != nil { isOpen.withLock { $0 = true } } }
+            await FilmScene.eventually("opens from the new one") { isOpen.withLock { $0 } }
+            #expect(!scene.web.requests.isEmpty)
+
+            film.release()
+            opened.cancel()
+            await FilmScene.eventually("nothing is left of it") { await scene.store.latest.isEmpty }
+        }
+
         @Test func whoeverWaitsForTheReturn_canGiveUp() async throws {
             let scene = try await FilmScene()
             scene.films.suspend()
