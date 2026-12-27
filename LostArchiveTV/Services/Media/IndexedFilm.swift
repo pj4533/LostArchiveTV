@@ -20,6 +20,8 @@ struct IndexedFilm: Sendable {
     private let tracks: [FragmentWriter.Track]
     /// What stands where the sound is missing. Nil when that is nowhere, or for less than a fragment.
     private let silence: SilentPackets?
+    /// How much later than decoded the plan takes every keyframe to be shown, see `FragmentPlan.Track.offset`.
+    private let keyframeDelay: Int64
 
     /// Ranges with less than this between them are read as one.
     private static let smallGap: Int64 = 65_536
@@ -82,6 +84,7 @@ struct IndexedFilm: Sendable {
         }
         self.index = index
         self.plan = plan
+        keyframeDelay = cut.offset
         self.picture = picture
         self.content = content
         self.tracks = tracks
@@ -258,7 +261,21 @@ struct IndexedFilm: Sendable {
             throw MP4Error.damaged("no picture at \(piece.start)")
         }
         let sample = try await content.exactly(try Self.range(of: place, index, "the picture at \(piece.start)"))
-        return try await FirstPicture.decode(sample, entry: track.entry.box, header: track.header, seconds: piece.start)
+        let late = piece.pictures.isEmpty ? 0 : try await shownAfterStart(shown, in: piece, timescale: track.timescale)
+        return try await FirstPicture.decode(sample, entry: track.entry.box, header: track.header, seconds: piece.start + late)
+    }
+
+    /// How long after the start of its piece a keyframe is shown. Mostly it is the first picture of the piece, and this is 0.
+    ///
+    /// Where groups of pictures are open, as most encoders of HEVC leave them, a few pictures that come after the keyframe in the
+    /// file are shown before it, and they need the group before to be decoded. The piece begins with them, because that is when
+    /// the one before ends. A player that starts there asks for the piece before, which nobody has loaded for it: the first player of
+    /// such a film took 0.7 to 2 seconds to open where others take 0.06, and the picture it then showed was not the one that was
+    /// decoded here.
+    private func shownAfterStart(_ keyframe: Int, in piece: FragmentPlan.Piece, timescale: Int64) async throws -> Double {
+        guard timescale > 0, let delay = try await picture.samples(keyframe..<keyframe + 1).first?.offset else { return 0 }
+        // Never outside the piece, whatever a damaged index says
+        return min(max(0, Double(delay - keyframeDelay) / Double(timescale)), max(0, piece.length - 0.001))
     }
 }
 

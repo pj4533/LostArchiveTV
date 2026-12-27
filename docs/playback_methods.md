@@ -78,6 +78,9 @@ What a stored slot does differently is in `PlaybackQueue+Films`.
   nothing loaded, as with sound far from the picture, the indexed film starts beside it. The first that can play is used.
 - **A look into the file** (`FilmProbe`, `PlaybackQueue+Probe`): about 64 kB, one file at a time, only while everything near the screen has
   what it needs, and only with a stored method switched on. A video that has shown nothing yet changes to the best way at once.
+- **What the player read itself** (`leaveMislabelledFile`): a file with the mark `hev1` or `avc3` opens and then shows nothing. Its
+  player knows the mark when it has opened the file, mostly before a look had its turn. The video then goes on in its next stored
+  way, without the wait for a picture and without a failed attempt.
 - **List rows** open and prepare the film and hand their place among its owners to the slot. Rows of files hand over their players.
 - **The background.** `LostArchiveTVApp` suspends and resumes `FilmSessions`. After every absence each film gets a new player at the same
   place, because nobody can tell which player had asked a closed port. The last picture stays until the new one shows something.
@@ -187,8 +190,6 @@ As of 26 December 2026:
 - `PackagedFilm` gives no first picture, so packaged films are primed through a player.
 - `transport` is not built.
 - Nothing of this has run on a phone.
-- Films with HEVC pictures (`relabelled` in the fixed feed) are tried as `direct` first, fail there for want of a picture and only then
-  become `indexed`. In the simulator some of them, although prepared, did not begin to play within the half second of a flick.
 
 ## Tests
 

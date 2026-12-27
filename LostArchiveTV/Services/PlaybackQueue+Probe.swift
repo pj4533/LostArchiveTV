@@ -11,6 +11,7 @@
 //  that never ran costs nothing: the file is tried directly, and falls back to the other ways when that fails.
 //
 
+import AVFoundation
 import Foundation
 import OSLog
 
@@ -139,6 +140,52 @@ extension PlaybackQueue {
         guard let first = slot.sources.first, first.isStored, !first.isSilent, slot.failures[first.id] == nil,
               slot.sources.contains(where: { $0.id == slot.source?.id && $0.isSilent }) else { return nil }
         return first
+    }
+
+    // MARK: - What the player has read itself
+
+    /// From the player of a file, as soon as it has opened it. Under the marks `hev1` and `avc3` AVPlayer never shows a picture,
+    /// although it knows the codec: the file opens, its clock runs, and the screen stays black. The player has read the mark
+    /// by then, so the video leaves this way at once and goes on in its next one, with nothing counted against it.
+    ///
+    /// Before, it waited the two seconds after which a black video counts as one without a picture, and that was a failed
+    /// attempt. The look into the file could not prevent it: looks take their turn one after the other, each takes 2 to 8
+    /// seconds beside a stock that is loading, and the file itself needs 3 to fail. In a feed of films from the byte store, 18 of
+    /// 25 such films had failed before their look was done. The look still comes, and tells the next lookup.
+    func leaveMislabelledFile(_ slot: QueueSlot, _ item: AVPlayerItem) {
+        guard configuration.methods != [.direct], let source = slot.source, source.method == .direct,
+              nextWay(of: slot, after: source) != nil else { return }
+        let asset = item.asset
+        Task { [weak self, weak slot] in
+            guard await Self.hasRelabelledPicture(asset), let self, let slot, slot.source == source, slot.player?.currentItem === item,
+                  !slot.hadPicture, let next = self.nextWay(of: slot, after: source) else { return }
+            self.change(slot, to: next)
+        }
+    }
+
+    /// Another way to play the same file that has not failed.
+    private func nextWay(of slot: QueueSlot, after source: PlaybackSource) -> PlaybackSource? {
+        let name = source.file.name
+        guard slot.unfit[name] == nil else { return nil }
+        return slot.sources.first {
+            $0.file.name == name && $0.isStored && slot.failures[$0.id] == nil && slot.tried[name]?.contains($0.method) != true
+        }
+    }
+
+    /// Whether every picture track of an opened file bears a mark that AVPlayer does not show, see `MediaKind.Picture.isRelabelled`.
+    /// The tracks of an item that is ready are loaded, so this does not wait for the network.
+    static func hasRelabelledPicture(_ asset: AVAsset) async -> Bool {
+        guard let tracks = try? await asset.loadTracks(withMediaType: .video), !tracks.isEmpty else { return false }
+        for track in tracks {
+            guard let descriptions = try? await track.load(.formatDescriptions), !descriptions.isEmpty,
+                  descriptions.allSatisfy({ MediaKind.Picture("", tag: tag($0.mediaSubType.rawValue)).isRelabelled }) else { return false }
+        }
+        return true
+    }
+
+    /// The four letters of a kind of media, as they stand in the file.
+    private static func tag(_ code: FourCharCode) -> String {
+        String(decoding: [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: code >> $0) }, as: UTF8.self)
     }
 
     /// Nothing has failed, and another way is better now.

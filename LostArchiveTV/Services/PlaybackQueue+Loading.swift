@@ -395,6 +395,7 @@ extension PlaybackQueue {
                 slot.isOpened = true
                 slot.openedBytes = snapshot.bytes
                 slot.lastProgress = now
+                leaveMislabelledFile(slot, item)
             }
             slot.totalLoaded = snapshot.totalLoaded
             // What a film holds is in its session. Its player only counts the pieces that were passed on to it.
