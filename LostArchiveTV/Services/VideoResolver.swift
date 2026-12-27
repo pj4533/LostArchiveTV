@@ -279,7 +279,10 @@ struct VideoResolver: Sendable {
                     }
                 }
                 guard let (all, download) = places(route.file) else { return [] }
-                return [.stored(file: route.file, method: route.method, mirrors: all, download: download,
+                // The servers in the order in which the player would try them: the one that is faster at the moment comes first here too
+                let known = direct.filter { $0.file.name == route.file.name }.compactMap(\.directURL)
+                let mirrors = known + all.filter { !known.contains($0) }
+                return [.stored(file: route.file, method: route.method, mirrors: mirrors, download: download,
                                 needsPieces: route.method != .indexed || !MethodRouter.isReadWhole(kinds[route.file.name]))]
             }
         case .setAside(let need): throw PlaybackFailure.needs(need)
