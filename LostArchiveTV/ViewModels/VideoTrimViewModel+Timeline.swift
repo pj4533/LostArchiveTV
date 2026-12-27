@@ -13,6 +13,7 @@ extension VideoTrimViewModel {
     func setStripWidth(_ width: CGFloat) { change { $0.setWidth(width); return [] } }
     
     func touchBegan(x: CGFloat) {
+        guard !isSaving else { return }
         haptics.prepare()
         change { $0.touchBegan(x: x, at: CACurrentMediaTime(), isPlaying: isPlaying); return [] }
     }
@@ -26,7 +27,12 @@ extension VideoTrimViewModel {
     
     func touchCancelled() { change { $0.touchCancelled() } }
     
-    var canBeginTwoFingers: Bool { timeline.canBeginTwoFingers(at: CACurrentMediaTime()) }
+    /// Before saving. The clock would go on moving things while a finger is down, and the strip goes away under it.
+    func letGo() { change { $0.letGo(at: CACurrentMediaTime()) } }
+    
+    func secondFinger(isDown: Bool) { change { $0.secondFinger(isDown: isDown, at: CACurrentMediaTime()); return [] } }
+    
+    var canBeginTwoFingers: Bool { !isSaving && timeline.canBeginTwoFingers }
     
     func twoFingersBegan(centre: CGFloat) { change { $0.twoFingersBegan(centre: centre) } }
     
@@ -56,19 +62,23 @@ extension VideoTrimViewModel {
     func change(_ change: (inout TrimTimeline) -> [TrimTimeline.Effect]) {
         var next = timeline
         let effects = change(&next)
-        let showsOtherPart = next.viewport != timeline.viewport
+        // A wider strip shows closer pictures of the same part
+        let needsPictures = next.viewport != timeline.viewport || next.width != timeline.width
         if next != timeline { show(next, animated: effects) }
         for effect in effects {
             switch effect {
             case .pause: pause()
-            case .resume: startPlaying()
+            case .resume:
+                // Not only `show`: until the player is back, its time must not count
+                seek(to: timeline.playhead)
+                startPlaying()
             case .show(let time, let moving): seeker.show(time, moving: moving, secondsPerPoint: timeline.secondsPerPoint)
             case .tick: haptics.tick()
             case .bump: haptics.bump()
             case .animate: break
             }
         }
-        if showsOtherPart { loadPictures() }
+        if needsPictures { loadPictures() }
         runClock(timeline.touch != nil)
     }
     

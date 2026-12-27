@@ -56,7 +56,7 @@ extension VideoTrimViewModel {
     }
     
     /// To the place where playing begins
-    private func seek(to time: Double) {
+    func seek(to time: Double) {
         seeker.stop()
         seeks += 1
         let seek = seeks

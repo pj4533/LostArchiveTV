@@ -105,9 +105,32 @@ struct TrimTimelineTests {
         finger = Finger(on: endHandle(timeline), &timeline)
         finger.move(to: finger.x + 11, for: 0.02, &timeline)
         #expect(timeline.end == 3660 && timeline.dragged == .end && finger.effects.first == .pause)
-        let grabbed = finger.x
-        finger.move(to: grabbed + 20, &timeline)
-        #expect(abs(timeline.end - 3660 - 20 * timeline.secondsPerPoint) < 0.1 && timeline.playhead == timeline.end && timeline.start == 3600)
+        finger.move(to: finger.x + 20, &timeline)
+        #expect(abs(timeline.end - 3660 - 31 * timeline.secondsPerPoint) < 0.1 && timeline.playhead == timeline.end && timeline.start == 3600)
+    }
+
+    /// The first ten points were lost, and more of a quick drag. In the whole view of three hours that was over five minutes.
+    @Test(arguments: [0.05, 0.1, 0.8])
+    func handle_staysUnderTheFinger(seconds: Double) {
+        var timeline = long()
+        let x = timeline.layout.end
+        var finger = Finger(on: x + 9, &timeline)
+        finger.move(to: x + 9 + 60, for: seconds, &timeline)
+        if seconds > 0.5 { #expect(abs(timeline.layout.end - x - 60) < 0.3) }
+        finger.lift(&timeline)
+        #expect(abs(timeline.layout.end - x - 60) < 0.3)
+
+        // It comes to the finger, but not in one jump
+        timeline = long()
+        finger = Finger(on: x + 9, &timeline)
+        finger.move(to: x + 9 + 15, for: 0.02, &timeline)
+        var places = [timeline.layout.end]
+        for _ in 0..<8 {
+            finger.rest(1.0 / 60, &timeline)
+            places.append(timeline.layout.end)
+        }
+        #expect(abs(places[0] - x) < 0.3 && abs((places.last ?? 0) - x - 15) < 0.3)
+        #expect(zip(places, places.dropFirst()).allSatisfy { $1 - $0 > -0.3 && $1 - $0 < 4 })
     }
 
     @Test
@@ -282,13 +305,23 @@ struct TrimTimelineTests {
     func handleComesToTheFinger_besideTheStrip() {
         var timeline = TrimTimeline(duration: 600, selection: 300...360)
         _ = timeline.toggleZoom()
+        let before = timeline
         var finger = Finger(on: timeline.layout.start - 33, &timeline)
         finger.move(to: -17, &timeline)
         finger.rest(0.4, &timeline)
         #expect(timeline.start > 20, "still on the strip, where it can be looked at closely")
-        finger.move(to: -30, &timeline)
+        finger.move(to: -24, &timeline)
         finger.rest(0.4, &timeline)
         #expect(timeline.start == 0 && timeline.isWhole)
+
+        // One that was taken where it is drawn stays under the finger
+        timeline = before
+        finger = Finger(on: startHandle(timeline), &timeline)
+        finger.move(to: 0, &timeline)
+        finger.move(to: -19 + 10, &timeline)
+        finger.move(to: -5, &timeline)
+        finger.rest(0.4, &timeline)
+        #expect(abs(timeline.layout.start - 4) < 1)
     }
 
     @Test
@@ -307,20 +340,71 @@ struct TrimTimelineTests {
         #expect(timeline.end > 261)
     }
 
-    /// Seen in the simulator: a selection near the end of three hours, and 20 points to the right after a zoom were 7 minutes.
+    /// Seen in the simulator: near an end of the strip, 14 to 20 points outwards after a zoom became minutes while the finger rested.
+    @Test(arguments: [6.0, 14, 20], [true, false])
+    func finerMovementNearTheEdge_staysFine(points: CGFloat, isEnd: Bool) {
+        let (inWhole, inPart) = (Self.hours / 5 / 334, 36.0 / 334)
+        // In the whole view, and in the middle of the video with the handle 10 points from the edge
+        for (whole, pointLength) in [(true, inWhole), (false, inPart)] {
+            var timeline = TrimTimeline(duration: Self.hours, selection: whole ? 330...10_470 : 5000...5060)
+            if whole {
+                timeline.resting = .whole(Self.hours)
+            } else {
+                timeline.resting = isEnd ? TimelineViewport(lower: 4885, upper: 5065) : TimelineViewport(lower: 4995, upper: 5175)
+            }
+            let before = isEnd ? timeline.end : timeline.start, side: CGFloat = isEnd ? 1 : -1
+            var finger = Finger(on: isEnd ? endHandle(timeline) : startHandle(timeline), &timeline)
+            finger.rest(0.8, &timeline)
+            finger.move(to: finger.x + side * points, &timeline)
+            finger.rest(0.45, &timeline)
+            let place = { isEnd ? timeline.end : timeline.start }
+            #expect(abs(place() - before - side * points * pointLength) < 1, "not further, and not less because the strip ends")
+            // It rests there and can be looked at even more closely
+            finger.rest(2, &timeline)
+            #expect(abs(place() - before - side * points * pointLength) < 1 && timeline.viewport.span < (whole ? Self.hours : 180) / 20)
+            // The way back begins at once
+            finger.move(to: finger.x - side * 10, &timeline)
+            #expect(side * (place() - before) < points * pointLength)
+        }
+    }
+
     @Test
-    func finerMovementNearTheEdge_staysFine() {
-        var timeline = TrimTimeline(duration: Self.hours, selection: 10_300...10_360)
-        _ = timeline.toggleZoom()
-        var finger = Finger(on: timeline.layout.end + 1, &timeline)
-        #expect(finger.x > 334 - 32)
+    func farBesideTheStrip_itScrollsAfterAZoomToo() {
+        var timeline = TrimTimeline(duration: Self.hours, selection: 330...10_470)
+        timeline.resting = .whole(Self.hours)
+        var finger = Finger(on: endHandle(timeline), &timeline)
         finger.rest(0.6, &timeline)
-        finger.move(to: finger.x + 11, &timeline)
+        finger.move(to: finger.x + 34, &timeline)
+        finger.rest(1, &timeline)
+        #expect(timeline.end == Self.hours)
+    }
+
+    /// The strip went on without the handle, up to the end of the video.
+    @Test
+    func handleAtTheOtherOne_staysInView_whileTheFingerIsAtTheEdge() {
+        var timeline = long()
+        var finger = Finger(on: startHandle(timeline), &timeline)
+        finger.move(to: 330, &timeline)
         finger.rest(0.4, &timeline)
-        #expect(abs(timeline.end - 10_360 - 11 * Self.hours / 5 / 334) < 2)
-        finger.move(to: 350, &timeline)
-        finger.rest(0.4, &timeline)
-        #expect(timeline.end == Self.hours, "beside the strip it still scrolls")
+        let count = finger.effects.count
+        finger.rest(4, &timeline)
+        #expect(timeline.start == 3659 && timeline.viewport.contains(3659) && timeline.viewport.contains(3660))
+        #expect(finger.effects.count < count + 5, "nothing more to show")
+        // The same after a zoom
+        #expect(timeline.held != nil)
+        finger.move(to: 367, &timeline)
+        finger.rest(3, &timeline)
+        #expect(timeline.start == 3659 && timeline.viewport.contains(3659))
+    }
+
+    /// The end of a video is hardly ever a whole 600th of a second, and the first selection comes in 600ths.
+    @Test
+    func endHandleAtItsLimit_isNoChange() {
+        var timeline = TrimTimeline(duration: 180.1634, selection: 120...180.1633)
+        var finger = Finger(on: endHandle(timeline), &timeline)
+        finger.move(to: finger.x + 20, &timeline)
+        finger.lift(&timeline)
+        #expect(!timeline.hasChanges && timeline.end == 180.1634)
     }
 
     // MARK: - The film
@@ -379,7 +463,7 @@ struct TrimTimelineTests {
         finger.move(to: finger.x - 11, for: 0.02, &timeline)
         #expect(abs(timeline.end - timeline.viewport.upper) < 0.06)
         finger.move(to: finger.x - 60, &timeline)
-        #expect(abs(timeline.layout.end - (334 - 60)) < 1)
+        #expect(abs(timeline.layout.end - (334 - 71)) < 1)
     }
 
     // MARK: - Two fingers
@@ -391,7 +475,8 @@ struct TrimTimelineTests {
             let before = timeline
             var finger = Finger(on: x, &timeline, isPlaying: true)
             finger.rest(0.1, &timeline)
-            #expect(timeline.canBeginTwoFingers(at: finger.now))
+            timeline.secondFinger(isDown: true, at: finger.now)
+            #expect(timeline.canBeginTwoFingers)
             #expect(timeline.twoFingersBegan(centre: 200).isEmpty, "the video plays on")
             #expect([timeline.start, timeline.end, timeline.playhead] == [before.start, before.end, before.playhead])
 
@@ -399,7 +484,9 @@ struct TrimTimelineTests {
             timeline = before
             finger = Finger(on: x, &timeline, isPlaying: true)
             finger.move(to: x + 25, &timeline)
-            #expect(timeline != before && timeline.canBeginTwoFingers(at: finger.now))
+            #expect(timeline != before && !timeline.canBeginTwoFingers)
+            timeline.secondFinger(isDown: true, at: finger.now)
+            #expect(timeline.canBeginTwoFingers)
             let effects = timeline.twoFingersBegan(centre: 200)
             #expect(effects.first == .show(before.playhead, moving: false) && effects.last == .resume)
             #expect([timeline.start, timeline.end, timeline.playhead] == [before.start, before.end, before.playhead])
@@ -414,11 +501,60 @@ struct TrimTimelineTests {
         var timeline = long()
         var finger = Finger(on: endHandle(timeline), &timeline)
         finger.move(to: finger.x + 60, for: 0.8, &timeline)
-        #expect(!timeline.canBeginTwoFingers(at: finger.now))
+        timeline.secondFinger(isDown: true, at: finger.now)
+        #expect(!timeline.canBeginTwoFingers)
+        let end = timeline.end
+        finger.move(to: finger.x + 10, &timeline)
+        #expect(timeline.end > end)
+
+        // Corrected after a zoom, if only by a little
         timeline = long()
         finger = Finger(on: endHandle(timeline), &timeline)
         finger.rest(0.55, &timeline)
-        #expect(timeline.held != nil && !timeline.canBeginTwoFingers(at: finger.now))
+        finger.move(to: finger.x + 6, &timeline)
+        timeline.secondFinger(isDown: true, at: finger.now)
+        #expect(timeline.held != nil && !timeline.canBeginTwoFingers)
+    }
+
+    /// UIKit recognises a pinch only when the fingers move. Until then the first one zoomed in and moved what it was on.
+    @Test(arguments: [100.0, 120, 230, 300], [0.05, 0.4, 0.9])
+    func fingersThatRestBeforeTheyPinch_changeNothing(x: CGFloat, alone: Double) {
+        var timeline = long()
+        let before = timeline
+        var finger = Finger(on: x, &timeline)
+        finger.rest(alone, &timeline)
+        let seen = timeline.viewport
+        timeline.secondFinger(isDown: true, at: finger.now)
+        finger.rest(2, &timeline)
+        finger.move(to: x + 8, &timeline)
+        #expect(timeline.viewport == seen && timeline.canBeginTwoFingers)
+        _ = timeline.twoFingersBegan(centre: 200)
+        #expect([timeline.start, timeline.end, timeline.playhead] == [before.start, before.end, before.playhead])
+        #expect(abs(timeline.viewport.lower - seen.lower) < 0.001 && abs(timeline.viewport.upper - seen.upper) < 0.001, "the fingers are on what they see")
+    }
+
+    @Test
+    func secondFingerThatOnlyTouches_leavesTheFirstAlone() {
+        var timeline = long()
+        let before = timeline
+        var finger = Finger(on: endHandle(timeline), &timeline)
+        finger.rest(0.6, &timeline)
+        timeline.secondFinger(isDown: true, at: finger.now)
+        finger.rest(0.3, &timeline)
+        timeline.secondFinger(isDown: false, at: finger.now)
+        finger.move(to: finger.x + 8, &timeline)
+        #expect(timeline.end > 3660 && timeline.held != nil)
+        finger.lift(&timeline)
+        #expect(timeline.end > 3660)
+
+        // A tap with two fingers is none
+        timeline = before
+        finger = Finger(on: 280, &timeline)
+        timeline.secondFinger(isDown: true, at: finger.now)
+        finger.rest(0.1, &timeline)
+        timeline.secondFinger(isDown: false, at: finger.now)
+        finger.lift(&timeline)
+        #expect(timeline == before)
     }
 
     @Test
@@ -523,6 +659,23 @@ struct TrimTimelineTests {
         #expect(timeline.playhead == 4259 && timeline.viewport.contains(4259) && effects.contains(.animate(0.3)))
         _ = timeline.moveToPlayhead(.end)
         #expect(timeline.end == 4259 && timeline.start == 3659)
+    }
+
+    /// In both orders. The place was lost when it was on the other side of the other handle.
+    @Test
+    func voiceOver_bringsAHandleToThePlayhead_whereverThatIs() {
+        for (place, start, end) in [(7200.0, 7200.0, 7260.0), (10_790, 10_790, 10_800), (1000, 1000, 3660), (3630, 3630, 3660)] {
+            var timeline = long()
+            _ = timeline.move(.playhead, by: place - 3600)
+            _ = timeline.moveToPlayhead(.start)
+            #expect(timeline.start == start && timeline.end == end && timeline.playhead == place)
+        }
+        for (place, start, end) in [(1000.0, 940.0, 1000.0), (30, 0, 30), (7200, 3600, 7200)] {
+            var timeline = long()
+            _ = timeline.move(.playhead, by: place - 3600)
+            _ = timeline.moveToPlayhead(.end)
+            #expect(timeline.start == start && timeline.end == end && timeline.playhead == place)
+        }
     }
 
     @Test

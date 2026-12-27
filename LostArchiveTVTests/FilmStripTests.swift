@@ -51,9 +51,8 @@ struct FilmStripCacheTests {
     private typealias Key = FilmStripTiles.Key
 
     /// 90 seconds: two seconds for each picture of the base, one for the closer ones
-    private func cache(_ url: URL? = nil, duration: Double = 90) async throws -> FilmStripCache {
-        let file = if let url { url } else { try await QueueTestClips.shared.clip(seconds: duration) }
-        return FilmStripCache(asset: AVURLAsset(url: file), duration: duration, scale: 1)
+    private func cache(duration: Double = 90) async throws -> FilmStripCache {
+        FilmStripCache(asset: AVURLAsset(url: try await QueueTestClips.shared.clip(seconds: duration)), duration: duration, scale: 1)
     }
 
     @Test
@@ -101,20 +100,46 @@ struct FilmStripCacheTests {
 
     @Test
     func damagedPlace_isAskedForOnlyOnce() async throws {
-        // Arrange - a video that is shorter than it says, like some uploads
-        let cache = try await cache(try await QueueTestClips.shared.clip(seconds: 30), duration: 90)
+        // Arrange - no picture of this file can be made
+        let asset = AVURLAsset(url: URL(fileURLWithPath: "/none.mp4"))
+        var groups = 0
+        let cache = FilmStripCache(duration: 90) {
+            groups += 1
+            return AVAssetImageGenerator(asset: asset)
+        }
         #expect(await eventually { cache.hasWholeVideo })
         let missing = Key(level: 0, index: 80)
 
         // Act
         cache.want([missing])
-        let hasFailed = await eventually(timeout: .seconds(5)) { cache.failed.contains(missing) || cache.keys.contains(missing) }
-
-        // Assert - it never waits for the same picture again
-        #expect(hasFailed)
-        let failures = cache.failed
+        #expect(await eventually(timeout: .seconds(5)) { cache.failed.contains(missing) })
+        #expect(groups == 2)
         cache.want([missing])
-        #expect(cache.failed == failures)
+
+        // Assert
+        #expect(groups == 2)
+        cache.close()
+    }
+
+    /// In the background every picture may fail, and the strip kept its gaps.
+    @Test
+    func picturesThatFailed_areMadeWhenTheAppIsBack() async throws {
+        // Arrange - a file that cannot be read stands for the background
+        let readable = AVURLAsset(url: try await QueueTestClips.shared.clip(seconds: 90))
+        let unreadable = AVURLAsset(url: URL(fileURLWithPath: "/none.mp4"))
+        var isInBackground = true
+        let cache = FilmStripCache(duration: 90) { AVAssetImageGenerator(asset: isInBackground ? unreadable : readable) }
+        let wanted = (15..<20).map { Key(level: 0, index: $0) }
+        cache.want(wanted)
+        #expect(await eventually { cache.failed.count == 50 && cache.keys.isEmpty })
+
+        // Act
+        isInBackground = false
+        NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+
+        // Assert
+        #expect(await eventually { cache.keys.count == 50 && cache.failed.isEmpty })
+        #expect(cache.keys.isSuperset(of: wanted))
         cache.close()
     }
 }

@@ -27,8 +27,12 @@ final class TrimGestureLink: NSObject, UIGestureRecognizerDelegate {
     fileprivate weak var touch: UIGestureRecognizer?
     fileprivate weak var pinch: UIGestureRecognizer?
     fileprivate weak var pan: UIGestureRecognizer?
-    private var isPinching = false
-    private var isPanning = false
+    fileprivate var isPinching = false
+    fileprivate var isPanning = false
+    /// On the whole trim screen, also while they rest
+    fileprivate var fingers = 0 {
+        didSet { if (fingers > 1) != (oldValue > 1) { viewModel?.secondFinger(isDown: fingers > 1) } }
+    }
     /// A pinch does not begin at 1: the fingers have moved before it is one.
     private var firstScale: CGFloat = 1
 
@@ -37,9 +41,13 @@ final class TrimGestureLink: NSObject, UIGestureRecognizerDelegate {
     fileprivate func touch(_ state: UIGestureRecognizer.State, at place: CGPoint) {
         let x = place.x - filmStart
         switch state {
-        case .began: viewModel?.touchBegan(x: x)
+        case .began:
+            viewModel?.touchBegan(x: x)
+            if fingers > 1 { viewModel?.secondFinger(isDown: true) }
         case .changed: viewModel?.touchMoved(x: x)
-        case .ended: viewModel?.touchEnded()
+        case .ended:
+            viewModel?.touchMoved(x: x) // A quick finger has gone on since the last time
+            viewModel?.touchEnded()
         case .cancelled, .failed: viewModel?.touchCancelled()
         default: break
         }
@@ -119,17 +127,48 @@ private struct TrimTouch: UIGestureRecognizerRepresentable {
     }
 }
 
+/// Also tells how many fingers are down before they are a pinch.
+private final class CountingPinch: UIPinchGestureRecognizer {
+    weak var link: TrimGestureLink?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        count(event)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        count(event)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        count(event)
+    }
+
+    override func reset() {
+        super.reset()
+        link?.fingers = 0
+    }
+
+    private func count(_ event: UIEvent) {
+        link?.fingers = event.touches(for: self)?.count { $0.phase != .ended && $0.phase != .cancelled } ?? 0
+    }
+}
+
 private struct TrimPinch: UIGestureRecognizerRepresentable {
     let link: TrimGestureLink
 
-    func makeUIGestureRecognizer(context: Context) -> UIPinchGestureRecognizer {
-        let recognizer = UIPinchGestureRecognizer()
+    func makeUIGestureRecognizer(context: Context) -> CountingPinch {
+        let recognizer = CountingPinch()
+        recognizer.link = link
         recognizer.delegate = link
         link.pinch = recognizer
+        link.isPinching = false // The strip can go away in the middle of a pinch
         return recognizer
     }
 
-    func handleUIGestureRecognizerAction(_ recognizer: UIPinchGestureRecognizer, context: Context) {
+    func handleUIGestureRecognizerAction(_ recognizer: CountingPinch, context: Context) {
         link.pinch(recognizer, at: context.converter.location(in: .global))
     }
 }
@@ -143,6 +182,7 @@ private struct TrimTwoFingerPan: UIGestureRecognizerRepresentable {
         recognizer.maximumNumberOfTouches = 2
         recognizer.delegate = link
         link.pan = recognizer
+        link.isPanning = false
         return recognizer
     }
 

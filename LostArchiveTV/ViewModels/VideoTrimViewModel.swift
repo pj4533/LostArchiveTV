@@ -145,6 +145,7 @@ class VideoTrimViewModel: ObservableObject {
     /// Saves the selected part to Photos. `isSaved` or `failure` tell how it ended.
     func saveTrimmedVideo() async {
         guard !isSaving, !isLoading, !isDismissed else { return }
+        letGo()
         pause()
         failure = nil
         isSaving = true

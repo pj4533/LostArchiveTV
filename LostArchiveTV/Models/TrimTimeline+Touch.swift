@@ -7,7 +7,7 @@ import CoreGraphics
 import Foundation
 
 // MARK: - Fingers
-/// One finger moves a handle or the playhead. Two fingers move the view, and nothing else.
+/// One finger moves a handle or the playhead. Two fingers move the view, see `TrimTimeline+TwoFingers`.
 extension TrimTimeline {
     /// The finger that is down. At first it only waits: it may be the first of two.
     struct Touch: Equatable, Sendable {
@@ -21,6 +21,8 @@ extension TrimTimeline {
         /// From what is dragged to the finger
         var offset: CGFloat = 0
         var beganDragging: TimeInterval?
+        /// How far the finger had gone when the drag began. What is dragged catches up with it.
+        var lead: CGFloat = 0
         var isAtLimit = false
 
         var restX: CGFloat
@@ -29,9 +31,14 @@ extension TrimTimeline {
         var mayZoom = true
         var hasLeftPlace = false
         var hasZoomed = false
+        /// The finger has clearly moved, or corrected something after a zoom. A second finger comes too late then.
+        var isMeant = false
+        /// Another finger is down, and this one waits for what they do together.
+        var isShared = false
+        var wasShared = false
 
         /// Whether the finger may scroll the strip by being at its edge. A handle that already stands there must not run off when
-        /// it is touched, or when it is moved a little after a zoom.
+        /// it is touched. After a zoom only the way from there counts, see `scrollDepth`.
         var scrollsLeft = false
         var scrollsRight = false
         /// Where the finger was when it was touched or zoomed
@@ -47,22 +54,18 @@ extension TrimTimeline {
         }
         var isHandle: Bool { grip != .playhead }
         var slop: CGFloat { isHandle ? Numbers.handleSlop : Numbers.scrubSlop }
+
+        /// Where the finger is, less what is still to be caught up
+        func followedX(at now: TimeInterval) -> CGFloat {
+            guard lead != 0, let beganDragging else { return x }
+            return x - lead * min(1, max(0, 1 - (now - beganDragging) / Numbers.catchUp))
+        }
     }
 
     struct Before: Equatable, Sendable {
         let start, end, playhead: Double
         let resting: TimelineViewport
         let isPlaying: Bool
-    }
-
-    struct Pinch: Equatable, Sendable {
-        /// The time that stays between the fingers
-        var anchor: Double
-        var span: Double
-        var scale: CGFloat
-        var isAtLimit = true
-        /// One finger has left. What is between the fingers has no meaning until there are two again.
-        var isWaiting = false
     }
 
     // MARK: - One finger
@@ -80,35 +83,48 @@ extension TrimTimeline {
     mutating func touchMoved(x: CGFloat, at now: TimeInterval) -> [Effect] {
         guard var touch, x.isFinite, x != touch.x else { return [] }
         touch.x = x
-        if abs(x - touch.restX) > Numbers.restRadius { (touch.restX, touch.restSince, touch.mayZoom) = (x, now, true) }
+        if abs(x - touch.restX) > Numbers.restRadius {
+            (touch.restX, touch.restSince, touch.mayZoom) = (x, now, true)
+            if touch.hasZoomed { touch.isMeant = true }
+        }
         if abs(x - touch.firstX) > touch.slop { touch.hasLeftPlace = true }
+        if abs(x - touch.firstX) > Numbers.handleSlop { touch.isMeant = true }
         // The strip scrolls at an edge once the finger came from elsewhere or clearly goes out there
         if x > Numbers.edgeZone || x < min(0, touch.scrollFrom - Numbers.handleSlop) { touch.scrollsLeft = true }
         if x < width - Numbers.edgeZone || x > max(width, touch.scrollFrom + Numbers.handleSlop) { touch.scrollsRight = true }
         self.touch = touch
 
-        if touch.beganDragging != nil { return follow() }
-        return touch.hasLeftPlace ? beginDragging(at: now) : []
+        guard !touch.isShared else { return [] }
+        if touch.beganDragging != nil { return follow(at: now) }
+        return touch.hasLeftPlace ? beginDragging(at: now, byMoving: true) : []
     }
 
     /// Called about sixty times a second while a finger is down.
     mutating func tick(at now: TimeInterval) -> [Effect] {
-        guard let touch else { return [] }
-        if touch.beganDragging == nil {
+        guard let touch, !touch.isShared else { return [] }
+        guard let began = touch.beganDragging else {
             // A pinned handle has no place yet that could be looked at closely
             let isDue = touch.isHandle ? !touch.isPinned && now - touch.restSince >= Numbers.holdDelay
                 : now - touch.began >= Numbers.scrubDelay
-            return isDue ? beginDragging(at: now) + zoomIfResting(at: now) : []
+            return isDue ? beginDragging(at: now, byMoving: false) + zoomIfResting(at: now) : []
+        }
+        if touch.lead != 0 {
+            if now - began >= Numbers.catchUp { self.touch?.lead = 0 }
+            return follow(at: now)
         }
         return scrollAtEdge(at: now) ?? zoomIfResting(at: now)
     }
 
     mutating func touchEnded(at now: TimeInterval) -> [Effect] {
         guard let touch else { return [] }
+        // Two fingers that did nothing together are no tap
+        if touch.wasShared, !touch.isMeant { return touchCancelled() }
         let before = viewport
         defer { self.touch = nil }
 
         guard touch.beganDragging != nil else { return now - touch.began >= Numbers.shortestTap ? tapped(touch) : [] }
+        self.touch?.lead = 0
+        if touch.lead != 0 { _ = follow(at: now) }
         if touch.isHandle, let held { lastHoldSpan[touch.grip] = held.span }
         held = nil
         reveal(touch.grip)
@@ -127,6 +143,16 @@ extension TrimTimeline {
         return [.show(playhead, moving: false)] + (viewport == before ? [] : [.animate(0.3)]) + (touch.before.isPlaying ? [.resume] : [])
     }
 
+    /// Fingers are not followed any more, wherever they are. What they have chosen stays.
+    mutating func letGo(at now: TimeInterval) -> [Effect] {
+        pinch = nil
+        guard touch?.beganDragging != nil else {
+            touch = nil
+            return []
+        }
+        return touchEnded(at: now)
+    }
+
     private mutating func tapped(_ touch: Touch) -> [Effect] {
         if !touch.isHandle {
             set(.playhead, to: timeOnStrip(at: touch.x))
@@ -138,29 +164,42 @@ extension TrimTimeline {
         return [.animate(0.3)]
     }
 
-    private mutating func beginDragging(at now: TimeInterval) -> [Effect] {
+    private mutating func beginDragging(at now: TimeInterval, byMoving: Bool) -> [Effect] {
         guard var touch else { return [] }
         touch.beganDragging = now
+        // What is dragged keeps the place under the finger that it had first. A finger that only rests moves nothing.
+        let x = byMoving ? touch.firstX : touch.x
         switch touch.target {
-        case .start: touch.offset = touch.x - layout.start
-        case .end: touch.offset = touch.x - layout.end
-        case .playhead: touch.offset = touch.x - (layout.playhead ?? touch.x)
+        case .start: touch.offset = x - layout.start
+        case .end: touch.offset = x - layout.end
+        case .playhead: touch.offset = x - (layout.playhead ?? x)
         case .film: touch.offset = 0
         }
+        if touch.target != .film { touch.lead = touch.x - x }
         let limits = limits(of: touch.grip)
         touch.isAtLimit = time(of: touch.grip) == limits.lowerBound || time(of: touch.grip) == limits.upperBound
         self.touch = touch
         // A handle and the playhead start from where they are. A pinned handle comes to the edge where it is drawn,
         // and the playhead to a finger on the film.
-        if touch.isPinned || touch.target == .film { return [.pause, .tick] + follow() }
+        if touch.isPinned || touch.target == .film { return [.pause, .tick] + follow(at: now) }
         playhead = time(of: touch.grip)
         return [.pause, .tick, .show(playhead, moving: true)]
     }
 
     /// Brings what is dragged to the finger.
-    private mutating func follow() -> [Effect] {
+    private mutating func follow(at now: TimeInterval) -> [Effect] {
         guard var touch else { return [] }
-        var time = timeOnStrip(at: touch.x - touch.offset)
+        var x = touch.followedX(at: now) - touch.offset
+        if let held {
+            // In the closer view the edge of the strip is no end: the view comes along with the finger, point by point
+            let shift = limited((x - min(max(0, x), width)) * secondsPerPoint, for: touch.grip)
+            if shift != 0 {
+                touch.offset += shift / secondsPerPoint
+                x -= shift / secondsPerPoint
+                self.held = held.shifted(by: shift)
+            }
+        }
+        var time = timeOnStrip(at: x)
         if touch.isHandle {
             // The clip begins where the label says. The end of the video is hardly ever a round number.
             time = duration - time < step / 2 ? duration : (time / step).rounded() * step
@@ -170,6 +209,12 @@ extension TrimTimeline {
         touch.isAtLimit = isAtLimit
         self.touch = touch
         return [.show(playhead, moving: true)] + (hasArrived ? [.bump] : [])
+    }
+
+    /// How far the view may go. Not away from what is dragged when that has reached its limit, and not further out of the video.
+    private func limited(_ shift: Double, for grip: Grip) -> Double {
+        let limits = limits(of: grip)
+        return shift < 0 ? max(shift, min(0, limits.lowerBound - viewport.lower)) : min(shift, max(0, limits.upperBound - viewport.upper))
     }
 
     /// The nearest time that can be seen
@@ -196,7 +241,7 @@ extension TrimTimeline {
         held = viewport.zoomed(toSpan: closer, keeping: time, at: x, width: width)
         touch.offset = touch.x - x
         touch.hasZoomed = true
-        (touch.scrollFrom, touch.scrollsLeft, touch.scrollsRight) = (touch.x, false, false)
+        touch.scrollFrom = touch.x
         self.touch = touch
         return [.tick, .animate(0.2)]
     }
@@ -204,72 +249,48 @@ extension TrimTimeline {
     /// Moves the strip while the finger is at one of its ends. Nil when it did not move.
     private mutating func scrollAtEdge(at now: TimeInterval) -> [Effect]? {
         guard var touch else { return nil }
-        let left = touch.scrollsLeft ? min(1, max(0, (Numbers.edgeZone - touch.x) / Numbers.edgeZone)) : 0
-        let right = touch.scrollsRight ? min(1, max(0, (touch.x - width + Numbers.edgeZone) / Numbers.edgeZone)) : 0
-        let depth = right - left
+        let depth = scrollDepth(of: touch)
         guard depth != 0 else {
             if touch.lastScroll != nil { self.touch?.lastScroll = nil }
             return nil
         }
         let elapsed = min(0.05, now - (touch.lastScroll ?? now - 1.0 / 60))
         let distance = depth * Numbers.edgeSpeed * elapsed * secondsPerPoint
-        // Not further out of the video than it already is
-        let shift = distance < 0 ? max(distance, min(0, -viewport.lower)) : min(distance, max(0, duration - viewport.upper))
+        let shift = limited(distance, for: touch.grip)
         guard shift != 0 else { return comeCloser(by: distance / secondsPerPoint, at: now) }
 
         touch.lastScroll = now
         touch.restSince = now
         self.touch = touch
         if held != nil { held = viewport.shifted(by: shift) } else { resting = viewport.shifted(by: shift) }
-        return follow()
+        return follow(at: now)
     }
 
-    /// At the end of the video the strip cannot scroll. What is dragged comes to a finger that is beside the strip instead, because
+    /// How fast the strip scrolls, from -1 to 1.
+    private func scrollDepth(of touch: Touch) -> Double {
+        var left = (Numbers.edgeZone - touch.x) / Numbers.edgeZone, right = (touch.x - width + Numbers.edgeZone) / Numbers.edgeZone
+        if touch.hasZoomed {
+            // A small movement after a zoom is a correction, wherever on the strip that is
+            let way = touch.x - touch.scrollFrom
+            left = min(left, (-way - Numbers.correction) / Numbers.correctionRamp)
+            right = min(right, (way - Numbers.correction) / Numbers.correctionRamp)
+        } else {
+            if !touch.scrollsLeft { left = 0 }
+            if !touch.scrollsRight { right = 0 }
+        }
+        return min(1, max(0, right)) - min(1, max(0, left))
+    }
+
+    /// At the end of the video the strip cannot scroll. A handle that was taken far beside it comes to the finger instead, because
     /// there may be no room left on the screen to pull it all the way.
     private mutating func comeCloser(by points: CGFloat, at now: TimeInterval) -> [Effect]? {
-        guard let touch, touch.x < -TrimLayout.handleWidth || touch.x > width + TrimLayout.handleWidth else { return nil }
+        let handle = TrimLayout.handleWidth
+        guard let touch, held == nil, points < 0 ? touch.x < -handle && touch.offset < -handle : touch.x > width + handle && touch.offset > handle
+        else { return nil }
         let x = touch.x - touch.offset
         guard points < 0 ? x > 0 : x < width else { return nil }
         self.touch?.offset -= points
         self.touch?.restSince = now
-        return follow()
+        return follow(at: now)
     }
-
-    // MARK: - Two fingers
-
-    /// Whether a second finger may take over. Not from a drag that is clearly meant: that would undo it.
-    func canBeginTwoFingers(at now: TimeInterval) -> Bool {
-        guard let touch, let began = touch.beganDragging else { return true }
-        return !touch.hasZoomed && now - began <= Numbers.commitDelay
-    }
-
-    mutating func twoFingersBegan(centre: CGFloat) -> [Effect] {
-        guard pinch == nil else { return [] }
-        let effects = touchCancelled()
-        pinch = Pinch(anchor: resting.time(at: centre, width: width), span: resting.span, scale: 1)
-        return effects
-    }
-
-    /// - Parameter scale: since the beginning
-    mutating func twoFingersChanged(scale: CGFloat, centre: CGFloat, touches: Int) -> [Effect] {
-        guard var pinch, scale > 0, scale.isFinite, centre.isFinite else { return [] }
-        guard touches >= 2 else {
-            self.pinch?.isWaiting = true
-            return []
-        }
-        if pinch.isWaiting {
-            pinch = Pinch(anchor: resting.time(at: centre, width: width), span: resting.span, scale: scale)
-        }
-        let wanted = pinch.span * pinch.scale / scale
-        let span = min(max(shortestSpan, wanted), duration)
-        resting = resting.zoomed(toSpan: span, keeping: pinch.anchor, at: centre, width: width).fitted(to: duration, shortest: shortestSpan)
-
-        let isAtLimit = scale != pinch.scale && wanted != span
-        let hasArrived = isAtLimit && !pinch.isAtLimit
-        pinch.isAtLimit = isAtLimit
-        self.pinch = pinch
-        return hasArrived ? [.bump] : []
-    }
-
-    mutating func twoFingersEnded() { pinch = nil }
 }

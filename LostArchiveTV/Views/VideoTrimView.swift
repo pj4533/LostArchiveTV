@@ -197,9 +197,12 @@ struct VideoTrimView: View {
             barLabel("Cancel")
         }
         .foregroundStyle(.white)
-        .confirmationDialog("Your selection will be lost.", isPresented: $isAskingToDiscard, titleVisibility: .visible) {
-            Button("Discard Changes", role: .destructive) { dismiss() }
+        // Not a confirmation dialog: iOS leaves "Keep Editing" out of that
+        .alert("Discard Changes?", isPresented: $isAskingToDiscard) {
+            Button("Discard", role: .destructive) { dismiss() }
             Button("Keep Editing", role: .cancel) {}
+        } message: {
+            Text("Your selection will be lost.")
         }
     }
     

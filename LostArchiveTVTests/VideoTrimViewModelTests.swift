@@ -8,17 +8,18 @@ import Combine
 import Testing
 @testable import LATV
 
+extension QueueSuites {
 @MainActor
-@Suite(.serialized)
 struct VideoTrimViewModelTests {
     private struct SaveError: LocalizedError {
         var errorDescription: String? { "The disk is full." }
     }
     
     /// A copy, because the trim screen deletes its file.
-    private func download() async throws -> URL {
+    private func download(_ video: URL? = nil) async throws -> URL {
+        let source = if let video { video } else { try await TestMedia.video() }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("trim-test-\(UUID().uuidString).mp4")
-        try FileManager.default.copyItem(at: try await TestMedia.video(), to: file)
+        try FileManager.default.copyItem(at: source, to: file)
         return file
     }
     
@@ -197,11 +198,11 @@ struct VideoTrimViewModelTests {
         for step in 1...20 { trim.touchMoved(x: x - CGFloat(step * 6)) }
         
         // Assert
-        let end = trim.timeline.end
-        #expect(!trim.isPlaying && end < 14 && trim.timeline.dragged == .end)
+        #expect(!trim.isPlaying && trim.timeline.end < 14 && trim.timeline.dragged == .end)
         // The finger rests, and the clock of the screen notices it
         #expect(await eventually(timeout: .seconds(3)) { trim.timeline.held != nil })
-        #expect(trim.timeline.end == end)
+        let end = trim.timeline.end
+        #expect(abs(trim.timeline.layout.end + 9 - (x - 120)) < 0.5, "the handle is under the finger")
         trim.touchEnded()
         #expect(trim.timeline.held == nil && trim.clock == nil && abs(trim.endTrimTime.seconds - end) < 0.001)
         #expect(await eventually { abs(trim.player.currentTime().seconds - end) < 0.002 })
@@ -216,6 +217,7 @@ struct VideoTrimViewModelTests {
         let x = trim.timeline.layout.end + 9
         trim.touchBegan(x: x)
         for step in 1...20 { trim.touchMoved(x: x - CGFloat(step)) }
+        trim.secondFinger(isDown: true)
         #expect(!trim.isPlaying && trim.canBeginTwoFingers)
         trim.twoFingersBegan(centre: 200)
         trim.twoFingersChanged(scale: 2, centre: 200, touches: 2)
@@ -223,6 +225,83 @@ struct VideoTrimViewModelTests {
         #expect(trim.isPlaying && !trim.timeline.hasChanges && abs(trim.timeline.viewport.span - 10) < 0.1)
         trim.twoFingersEnded()
         trim.prepareForDismissal()
+    }
+    
+    /// The first finger had moved the picture behind the end of the clip. On the way back the player still told that time, so the clip
+    /// began again.
+    @Test
+    func pinchDuringPlaying_goesOnWhereItWas() async throws {
+        // Arrange - the clip goes from 2 to 12 and plays from 9
+        let trim = VideoTrimViewModel(assetURL: try await download(), currentPlaybackTime: time(2), duration: time(20))
+        await trim.prepareForTrimming()
+        trim.move(.end, by: -8)
+        trim.togglePlayback()
+        #expect(await eventually { trim.timeline.playhead > 9.2 })
+        
+        // Act
+        let x = trim.timeline.viewport.x(of: 17, width: trim.timeline.width)
+        trim.touchBegan(x: x)
+        for step in 1...6 { trim.touchMoved(x: x + CGFloat(step)) }
+        #expect(trim.timeline.playhead > 16 && !trim.isPlaying)
+        trim.secondFinger(isDown: true)
+        trim.twoFingersBegan(centre: 200)
+        
+        // Assert
+        #expect(trim.isPlaying)
+        await always("near the old place", for: 1) { trim.timeline.playhead > 9 && trim.timeline.playhead < 12 }
+        #expect(trim.timeline.playhead > 9.5)
+        trim.prepareForDismissal()
+    }
+    
+    /// A strip that got wider showed the coarser pictures until it was zoomed or scrolled.
+    @Test
+    func turningThePhone_loadsCloserPictures() async throws {
+        let video = try await QueueTestClips.shared.clip(seconds: 240) // 8 seconds for each picture of the whole
+        let trim = VideoTrimViewModel(assetURL: try await download(video), currentPlaybackTime: time(100), duration: time(240))
+        await trim.prepareForTrimming()
+        trim.twoFingersBegan(centre: 167)
+        trim.twoFingersChanged(scale: 180.0 / 45, centre: 167, touches: 2)
+        trim.twoFingersEnded()
+        #expect(await eventually { trim.pictures?.hasWholeVideo == true })
+        await always("coarse ones are enough", for: 0.4) { trim.pictures?.keys.contains { $0.level == 2 } == false }
+        
+        let visible = trim.timeline.viewport
+        trim.setStripWidth(700)
+        #expect(trim.timeline.viewport == visible)
+        #expect(await eventually { trim.pictures?.keys.contains { $0.level == 2 } == true })
+        trim.prepareForDismissal()
+    }
+    
+    /// Save can be tapped with a second finger while one is on the strip.
+    @Test
+    func saving_endsTheTouch_andKeepsWhatItChose() async throws {
+        // Arrange
+        var saved: [Double] = []
+        var trim: VideoTrimViewModel?
+        trim = VideoTrimViewModel(assetURL: try await download(), currentPlaybackTime: time(0), duration: time(20)) { _, _, end in
+            saved.append(end.seconds)
+            trim?.touchMoved(x: 20)
+            trim?.touchBegan(x: 100)
+            try await Task.sleep(for: .milliseconds(700))
+            throw SaveError()
+        }
+        let screen = try #require(trim)
+        await screen.prepareForTrimming()
+        let x = screen.timeline.layout.end + 9
+        screen.touchBegan(x: x)
+        for step in 1...20 { screen.touchMoved(x: x - CGFloat(step * 6)) }
+        
+        // Act
+        await screen.saveTrimmedVideo()
+        screen.touchCancelled() // UIKit may still say it
+        
+        // Assert
+        #expect(screen.failure?.step == .saving && screen.timeline.touch == nil && screen.clock == nil && screen.timeline.held == nil)
+        #expect(saved.count == 1 && abs((saved.first ?? 0) - screen.timeline.end) < 0.001 && screen.timeline.end < 14)
+        screen.touchBegan(x: 100)
+        #expect(screen.timeline.touch != nil, "the strip works again")
+        screen.prepareForDismissal()
+        trim = nil
     }
     
     // MARK: - #141
@@ -253,4 +332,5 @@ struct VideoTrimViewModelTests {
         }
         #expect(await eventually { released == nil })
     }
+}
 }

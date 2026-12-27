@@ -9,13 +9,15 @@ import Foundation
 /// The selection, the playhead and the visible part of the video on the trim screen, and what fingers do to them.
 ///
 /// It only calculates. What has to happen outside comes back as effects. Places are points from the left end of the film on the
-/// strip, and the caller says what time it is. Fingers are in `TrimTimeline+Touch`.
+/// strip, and the caller says what time it is. Fingers are in `TrimTimeline+Touch` and `+TwoFingers`.
 struct TrimTimeline: Equatable, Sendable {
     enum Numbers {
         /// How far a finger moves before a handle comes along. Less would let a tap change the selection.
         static let handleSlop: CGFloat = 10
         static let scrubSlop: CGFloat = 4
         static let scrubDelay = 0.3
+        /// How long a handle takes to come to a finger that has gone ahead that far
+        static let catchUp = 0.1
         /// No tap is this short. When the first finger of a pinch is beside the strip, UIKit reports the second one as a touch that
         /// ends at once.
         static let shortestTap = 0.02
@@ -30,6 +32,10 @@ struct TrimTimeline: Equatable, Sendable {
         /// Near the ends of the strip a finger makes it scroll, up to this many points a second.
         static let edgeZone: CGFloat = 32
         static let edgeSpeed = 240.0
+        /// After a zoom a finger can correct by this much before it makes the strip scroll,
+        static let correction: CGFloat = 24
+        /// and this much further it scrolls at full speed. That is all the room there is between a handle and the edge of a phone.
+        static let correctionRamp: CGFloat = 16
         static let revealMargin: CGFloat = 24
         /// The finest zoom: a point is half a frame then
         static let mostPointsPerSecond = 60.0
@@ -54,7 +60,7 @@ struct TrimTimeline: Equatable, Sendable {
     /// What the screen opened with
     private let opened: ClosedRange<Double>
 
-    // Written only here and in `TrimTimeline+Touch`. `VideoTrimViewModel` lets nobody else change its timeline.
+    // Written only here and in the extensions for fingers. `VideoTrimViewModel` lets nobody else change its timeline.
     var start: Double
     var end: Double
     var playhead: Double
@@ -74,7 +80,8 @@ struct TrimTimeline: Equatable, Sendable {
     init(duration: Double, selection: ClosedRange<Double>, width: CGFloat = 334) {
         let duration = duration.isFinite ? max(0, duration) : 0
         let start = min(max(0, selection.lowerBound), duration)
-        let end = min(max(start, selection.upperBound), duration)
+        // Rounded to a 600th of a second, the end of the video would be another place than the end of the clip
+        let end = duration - selection.upperBound < 1.0 / 600 ? duration : max(start, selection.upperBound)
         self.duration = duration
         self.width = width
         (self.start, self.end, playhead, opened) = (start, end, start, start...end)
@@ -148,7 +155,14 @@ struct TrimTimeline: Equatable, Sendable {
 
     mutating func move(_ grip: Grip, by seconds: Double) -> [Effect] { move(grip, to: time(of: grip) + seconds) }
 
-    mutating func moveToPlayhead(_ grip: Grip) -> [Effect] { move(grip, to: playhead) }
+    /// On the other side of the other handle, that one goes along and the clip keeps its length. Stopping there would lose the place.
+    mutating func moveToPlayhead(_ grip: Grip) -> [Effect] {
+        guard touch == nil else { return [] }
+        let length = end - start, limits = limits(of: grip)
+        if grip == .start, playhead > limits.upperBound { end = min(duration, playhead + length) }
+        if grip == .end, playhead < limits.lowerBound { start = max(0, playhead - length) }
+        return move(grip, to: playhead)
+    }
 
     private mutating func move(_ grip: Grip, to time: Double) -> [Effect] {
         guard touch == nil else { return [] }

@@ -41,12 +41,14 @@ struct TrimDownloadTests {
             request.target == "/archive.org/download/a/b.mp4" ? .init(body: Self.video) : .init(status: 404)
         }
         let feed = FixedFeed(server: server.url)
-        let viewModel = TrimDownloadViewModel(address: { feed.local($0) })
+        let viewModel = TrimDownloadViewModel()
         var delivered: URL?
         
         // Act
         let source = try #require(ArchiveAddress.download(identifier: "a", file: "b.mp4"))
-        viewModel.start(identifier: "a", source: .file(source)) { delivered = $0.url }
+        FixedFeed.$active.withValue(feed) {
+            viewModel.start(identifier: "a", source: .file(source)) { delivered = $0.url }
+        }
         
         // Assert
         #expect(await eventually { delivered != nil || viewModel.errorMessage != nil })

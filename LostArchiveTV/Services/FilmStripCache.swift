@@ -29,28 +29,31 @@ final class FilmStripCache {
     @ObservationIgnored private var closeTask: Task<Void, Never>?
     /// What `closeTask` still has to bring
     @ObservationIgnored private var expected: Set<Key> = []
-    @ObservationIgnored private var wanted: Set<Key> = []
-    /// Damaged places have no picture. They are not asked for again.
+    @ObservationIgnored private var wanted: [Key] = []
+    /// Damaged places have no picture. They are not asked for again until the app comes back from the background: there every
+    /// picture may fail.
     @ObservationIgnored private(set) var failed: Set<Key> = []
     @ObservationIgnored private var lastDrawn: [Key: Int] = [:]
     @ObservationIgnored private var drawings = 0
-    @ObservationIgnored private var memoryWarning: NSObjectProtocol?
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
-    init(asset: AVAsset, duration: Double, scale: CGFloat = UITraitCollection.current.displayScale) {
-        self.duration = duration
-        base = FilmStripTiles.base(duration: duration)
-        baseLevel = FilmStripTiles.baseLevel(duration: duration)
-        makeGenerator = {
+    convenience init(asset: AVAsset, duration: Double, scale: CGFloat = UITraitCollection.current.displayScale) {
+        self.init(duration: duration) {
             let generator = AVAssetImageGenerator(asset: asset)
             generator.appliesPreferredTrackTransform = true
             generator.maximumSize = CGSize(width: 0, height: Self.pictureHeight * max(1, scale))
             return generator
         }
-        memoryWarning = NotificationCenter.default.addObserver(
-            forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.freeMemory() }
-        }
+    }
+
+    /// - Parameter makeGenerator: called for each group of pictures
+    init(duration: Double, makeGenerator: @escaping @MainActor () -> AVAssetImageGenerator) {
+        self.duration = duration
+        base = FilmStripTiles.base(duration: duration)
+        baseLevel = FilmStripTiles.baseLevel(duration: duration)
+        self.makeGenerator = makeGenerator
+        observe(UIApplication.didReceiveMemoryWarningNotification) { $0.freeMemory() }
+        observe(UIApplication.willEnterForegroundNotification) { $0.tryAgain() }
         baseTask = load(base)
     }
 
@@ -73,7 +76,7 @@ final class FilmStripCache {
     func want(_ keys: [Key]) {
         // Coarser ones than those of the whole video would show nothing more
         let keys = keys.filter { $0.level < baseLevel }
-        wanted = Set(keys)
+        wanted = keys
         let missing = keys.filter { images[$0] == nil && !failed.contains($0) }.prefix(Self.limit)
         guard !expected.isSuperset(of: missing) else { return }
         closeTask?.cancel()
@@ -84,14 +87,28 @@ final class FilmStripCache {
     func close() {
         baseTask?.cancel()
         closeTask?.cancel()
-        if let memoryWarning { NotificationCenter.default.removeObserver(memoryWarning) }
-        memoryWarning = nil
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
         images = [:]
         lastDrawn = [:]
         expected = []
     }
 
+    private func observe(_ name: Notification.Name, _ action: @escaping @MainActor (FilmStripCache) -> Void) {
+        observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if let self { action(self) } }
+        })
+    }
+
     // MARK: - Loading
+
+    private func tryAgain() {
+        guard !failed.isEmpty else { return }
+        failed = []
+        baseTask?.cancel()
+        baseTask = load(base.filter { images[$0] == nil })
+        want(wanted)
+    }
 
     private func load(_ keys: [Key]) -> Task<Void, Never>? {
         guard let seconds = keys.first?.seconds else { return nil }

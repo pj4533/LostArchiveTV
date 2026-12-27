@@ -11,9 +11,14 @@ struct TrimInfoRow: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            row(centre: "\(length) selected")
-            row(centre: length)
-            row(centre: nil)
+            // While the playhead is moved, its time is what matters.
+            if timeline.dragged == .playhead {
+                row { Text(time(timeline.playhead)).fontWeight(.semibold) }
+            } else {
+                row { Text("\(length) selected") }
+                row { Text(length) }
+            }
+            row { EmptyView() }
         }
         .font(.caption)
         .monospacedDigit()
@@ -33,24 +38,18 @@ struct TrimInfoRow: View {
         return TrimTimeFormat.string(seconds, step: timeline.step, hours: seconds >= 3600)
     }
 
-    /// While the playhead is moved, its time is what matters.
-    private func row(centre: String?) -> some View {
+    /// All three in one stack, so that it is as wide as they are and `ViewThatFits` can choose
+    private func row(@ViewBuilder centre: () -> some View) -> some View {
         HStack(spacing: 8) {
             Text(time(timeline.start))
+                .fixedSize()
                 .foregroundStyle(timeline.dragged == .start ? .yellow : .white)
-            Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            centre().fixedSize()
             Text(time(timeline.end))
+                .fixedSize()
                 .foregroundStyle(timeline.dragged == .end ? .yellow : .white)
-        }
-        .overlay {
-            if timeline.dragged == .playhead { Text(time(timeline.playhead)).fontWeight(.semibold) } else if let centre { Text(centre) }
-        }
-        // As wide as the three beside each other, for the choice above
-        .background {
-            HStack(spacing: 8) {
-                ForEach([time(timeline.start), centre ?? "", time(timeline.start)], id: \.self) { Text($0).fixedSize() }
-            }
-            .hidden()
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
     }
 
