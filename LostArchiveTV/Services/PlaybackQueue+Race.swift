@@ -87,6 +87,8 @@ extension PlaybackQueue {
             if let failure {
                 if failure != .noResources { slot.failures[source.id] = failure }
                 self.endRace(slot)
+                // The same file, played the same way: the first one only waits for a picture that will not come either
+                if failure == .noPicture, source.way == slot.source?.way, slot.state == .buffering { self.playbackFailed(slot, failure) }
             } else {
                 self.lostBytes += slot.heldBytes
                 self.noteTime(of: slot)

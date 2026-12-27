@@ -661,6 +661,8 @@ extension PlaybackQueue {
             case .buffering:
                 // Not every kind of progress is announced
                 slot.observer?.report()
+                // It finds out by the clock that there is no picture, and a short file that has all loaded tells nothing by itself
+                slot.rival?.observer?.report()
                 let isDirect = slot.source?.isDirect ?? false
                 let patience = isDirect && slot.isOpened && slot.round == 0 ? configuration.directStallDeadline
                     : configuration.stallDeadline * Double(min(slot.round + 1, 4))

@@ -129,6 +129,23 @@ struct IndexCauseQueueTests {
         #expect(scene.queue.current?.source?.method == .indexed && scene.queue.current?.attempts == 0)
     }
 
+    /// The rival asks another server for the same file and finds that nobody can show its picture. The first load would find the same, once
+    /// its server has sent enough. It waited for that until its time was over, which looked like a server in trouble.
+    @Test func fileWithoutAPicture_isNotAwaitedFromTheSlowServer() async throws {
+        let films = try await FilmScene("hevc-hev1.mp4"), silent = try await RangeServer(Data(count: 10)) { _ in .silence }
+        let scene = try await scene(films, [.relabelled], others: [silent.url()]) { $0.rivalAfter = 0.5 }
+        defer { scene.end() }
+        scene.queue.start()
+        let began = ProcessInfo.processInfo.systemUptime
+        // Without a look into the file, which would answer first here. It has no time for that while others near the screen load.
+        await eventually("looked up") { scene.queue.current?.video != nil }
+        scene.queue.current?.probe = .done
+        await eventually("plays", within: 40) { scene.queue.current?.isReady == true && Self.time(of: scene.queue.current) > 0.3 }
+        let odd = try #require(scene.queue.current)
+        #expect(ProcessInfo.processInfo.systemUptime - began < 15)
+        #expect(odd.source?.method == .indexed && odd.reasons.values.contains(.noPicture) && !odd.failures.values.contains(.timedOut), "\(odd.failures)")
+    }
+
     // MARK: - Sound that the player leaves out
 
     /// Whether the player of a file has sound that it would play. It says nothing about the other kind.
