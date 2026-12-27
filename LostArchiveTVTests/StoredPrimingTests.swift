@@ -168,6 +168,11 @@ struct StoredPrimingTests {
         }
         #expect(wrong.isEmpty, "\(wrong)")
         #expect(odd.state == .buffering && odd.session === session && place > 1)
+        // The picture it stood still at stays
+        let standing = try #require(odd.picture.flatMap(Self.image), "nothing to show while it waits")
+        let clip = AVURLAsset(url: try QueueTestClips.file("ordinary", type: "mp4"))
+        let near = Self.distance(standing, try await Self.picture(of: clip, at: place)), far = Self.distance(standing, try await Self.picture(of: clip, at: place - 1.5))
+        #expect(near < 6 && near * 2 < far, "\(near) from the picture at \(place), \(far) from an earlier one")
         await always("waits for the bytes", for: 3) { odd.state == .buffering && odd.player == nil && odd.attempts == 0 }
 
         _ = await server.resume()
@@ -176,6 +181,31 @@ struct StoredPrimingTests {
         #expect(odd.startTime > place - 1.01 && odd.startTime <= place + 0.5, "from \(odd.startTime) after \(place)")
         #expect(odd.attempts == 0 && odd.waits == 0 && odd.failures.isEmpty && odd.tried.isEmpty && odd.source?.method == .indexed)
         #expect(odd.session === session && session.owners == 1 && scene.films.count == 1)
+    }
+
+    /// The first seconds are there, and no server gives out the rest. Nothing will ever come for the next piece, so the film must not count
+    /// as one that waits for bytes: its player asks again and again for up to two minutes, with a picture that stands still.
+    @Test func pieceThatCannotBeMade_goesOnInTheNextWay() async throws {
+        let limit = 30_000
+        let films = try await FilmScene("ordinary.mp4") { request in
+            request.range.lowerBound < limit ? .stop(limit - request.range.lowerBound) : .status(404)
+        }
+        let scene = try await scene(films, names: ["odd"] + Self.good)
+        defer { scene.end() }
+        scene.queue.start()
+        await eventually("plays") { scene.queue.current?.isReady == true && Self.time(of: scene.queue.current) > 1 }
+        let odd = try #require(scene.queue.current)
+        #expect(odd.isStored && odd.attempts == 0)
+        var place = 0.0, moved = ProcessInfo.processInfo.systemUptime, longest = 0.0
+        await eventually("goes on from the file", within: 60) {
+            let time = Self.time(of: odd), now = ProcessInfo.processInfo.systemUptime
+            if odd.isStored { place = max(place, time) }
+            if odd.player?.timeControlStatus == .playing { moved = now } else { longest = max(longest, now - moved) }
+            return !odd.isStored && odd.isReady && time > place + 0.5
+        }
+        #expect(odd.startTime > place - 1.01 && odd.startTime < place + 0.5, "from \(odd.startTime) after \(place)")
+        #expect(longest < 12, "It stood still for \(longest) s")
+        #expect(scene.queue.current === odd && scene.films.count == 0)
     }
 
     /// An item that could not reach the server in this app gets a successor. One that failed with everything in hand does not.

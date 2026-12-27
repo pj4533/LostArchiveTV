@@ -118,6 +118,7 @@ actor PackagedFilm: StoredFilm {
         while !ledger.stretch(from: seconds).isEnough {
             try Task.checkCancellation()
             let next = first + ledger.stretch(from: seconds).pieces
+            ledger.ask(next, again: true)
             _ = try await piece(Key(piece: next, alone: next == first), ticket: takeTicket())
         }
         // It has what it needs to start. Until then the memory is better used for others
@@ -372,6 +373,10 @@ actor PackagedFilm: StoredFilm {
             brokenInARow += 1
             Logger.network.notice("Piece \(key.piece) has nothing to play: \(reason, privacy: .public)")
             piece = PackagerSession.Piece(data: Data(), pictures: 0, sounds: 0, beginsWithKeyframe: false, end: nil)
+        } catch {
+            // Giving way to a piece that is needed more is none
+            if !isClosed { ledger.failed(key.piece, error) }
+            throw error
         }
         if let found = piece.end { learnEnd(found) }
         keep(piece, as: key)

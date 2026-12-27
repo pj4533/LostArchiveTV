@@ -82,6 +82,8 @@ final class QueueSlot: ObservableObject, Identifiable {
     var isVisited = false
     /// The place where the user left has been pictured, or cannot be.
     var isPictured = false
+    /// The picture that the film on screen stands still at while it waits for bytes, for when it gets another player there.
+    var standing: (time: Double, picture: Data?)?
     /// Where the user left the video. Nil until the first landing: play from the video's start position.
     var resumeTime: Double?
     /// Where the current player has to start, and whether its playhead is there.

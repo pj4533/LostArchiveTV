@@ -9,7 +9,7 @@ struct PieceLedgerTests {
         let ledger = PieceLedger()
         ledger.open(seconds: Array(repeating: 2, count: pieces))
         built.forEach(ledger.built)
-        asked.forEach(ledger.ask)
+        asked.forEach({ ledger.ask($0) })
         return ledger
     }
 
@@ -44,6 +44,27 @@ struct PieceLedgerTests {
         #expect(ledger.stretch(from: 6).isAwaited, "One that was asked for stays so")
         ledger.ask(1)
         #expect(ledger.stretch(from: 0) == .init(seconds: 2, pieces: 1, isAwaited: true))
+    }
+
+    /// Nothing will come for a piece that cannot be made, so nobody may wait for it.
+    @Test func pieceThatCannotBeMade_isNotAwaited() {
+        let ledger = Self.ledger(built: [0], asked: [1])
+        ledger.failed(1, CancellationError())
+        #expect(ledger.stretch(from: 0).isAwaited, "Interrupted is not failed")
+        ledger.failed(1, MP4Error.damaged("a test"))
+        #expect(ledger.stretch(from: 0) == .init(seconds: 2, pieces: 1, failure: .wrongMethod))
+        #expect(ledger.stretch(from: 2.5) == .init(failure: .wrongMethod))
+        // The player asks once more
+        ledger.ask(1)
+        #expect(ledger.stretch(from: 0).failure == .wrongMethod)
+        ledger.ask(1, again: true)
+        #expect(ledger.stretch(from: 0) == .init(seconds: 2, pieces: 1, isAwaited: true))
+        ledger.failed(1, RangeStoreError.changed(size: 1))
+        ledger.built(1)
+        #expect(ledger.stretch(from: 0).failure == nil && ledger.stretch(from: 0).pieces == 2)
+        // One that was made does not become a failure
+        ledger.failed(1, MP4Error.damaged("a test"))
+        #expect(ledger.stretch(from: 0).pieces == 2)
     }
 
     @Test func enough_isTwoPiecesAndThreeSeconds_orAllThereIs() {

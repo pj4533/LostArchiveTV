@@ -22,6 +22,9 @@ final class PieceLedger: Sendable {
         /// The first missing piece was asked for, or the film could not be opened yet.
         var isAwaited = false
 
+        /// The first missing piece could not be made. Nobody waits for it, and nothing comes unless somebody tries again.
+        var failure: FilmFailure?
+
         /// AVPlayer starts only when it has two fragments.
         static let neededPieces = 2
 
@@ -29,7 +32,11 @@ final class PieceLedger: Sendable {
         var isEnough: Bool { reachesEnd || (pieces >= Self.neededPieces && seconds >= SlotReadiness.neededSeconds) }
     }
 
-    private enum Mark { case none, asked, built }
+    private enum Mark: Equatable {
+        case none, asked, built, failed(FilmFailure)
+
+        var failure: FilmFailure? { if case .failed(let failure) = self { failure } else { nil } }
+    }
 
     private struct State {
         var ends: [Double] = []
@@ -48,10 +55,23 @@ final class PieceLedger: Sendable {
     }
 
     /// Somebody needs the piece. Stays true when the player gives up on it, until it is built.
-    func ask(_ piece: Int) {
+    ///
+    /// - Parameter again: somebody tries again to make one that failed. A player that only asks once more changes nothing: it does that
+    ///   for minutes, with the last picture standing still.
+    func ask(_ piece: Int, again: Bool = false) {
         state.withLock { state in
-            guard state.marks.indices.contains(piece), state.marks[piece] == .none else { return }
+            guard state.marks.indices.contains(piece), state.marks[piece] == .none || again && state.marks[piece].failure != nil else { return }
             state.marks[piece] = .asked
+        }
+    }
+
+    /// The piece cannot be made, although nothing is missing that will still come. An interruption is no such failure.
+    func failed(_ piece: Int, _ error: Error) {
+        let failure = FilmFailure(error)
+        guard failure != .interrupted else { return }
+        state.withLock { state in
+            guard state.marks.indices.contains(piece), state.marks[piece] != .built else { return }
+            state.marks[piece] = .failed(failure)
         }
     }
 
@@ -80,10 +100,11 @@ final class PieceLedger: Sendable {
             guard !state.ends.isEmpty else { return Stretch(isAwaited: true) }
             let first = Self.piece(at: seconds, state)
             let gap = state.marks[first...].firstIndex { $0 != .built } ?? state.marks.endIndex
-            guard gap > first else { return Stretch(isAwaited: state.marks[gap] == .asked) }
+            guard gap > first else { return Stretch(isAwaited: state.marks[gap] == .asked, failure: state.marks[gap].failure) }
+            let isWhole = gap == state.marks.endIndex
             return Stretch(seconds: max(0, state.ends[gap - 1] - max(0, seconds)), pieces: gap - first,
-                           reachesEnd: gap == state.marks.endIndex,
-                           isAwaited: gap < state.marks.endIndex && state.marks[gap] == .asked)
+                           reachesEnd: isWhole, isAwaited: !isWhole && state.marks[gap] == .asked,
+                           failure: isWhole ? nil : state.marks[gap].failure)
         }
     }
 

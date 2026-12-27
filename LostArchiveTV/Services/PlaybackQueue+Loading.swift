@@ -666,7 +666,9 @@ extension PlaybackQueue {
                 let limit = slot.isOpened || slot.isStored ? patience : Self.openingTime(slot.video?.mp4File.duration, patience: patience)
                 // One that has shown its picture may take longer to come back to it, unless something is wrong at this place
                 tellPriority(slot)
-                if isStarved(slot) {
+                if leavesBrokenFilm(slot) {
+                    isChanged = true
+                } else if isStarved(slot) {
                     waitForFilm(slot)
                 } else if !slot.hadPicture || !slot.unfit.isEmpty || !slot.tried.isEmpty || slot.skips > 0, let due = slot.pictureDue {
                     // The server has done its part
@@ -703,13 +705,16 @@ extension PlaybackQueue {
         guard let player = slot.player else { return }
         slot.observer?.report()
         guard let reading = slot.lastReading else { return }
+        if leavesBrokenFilm(slot) { return }
         // A film that waits for bytes goes on by itself when they come. No nudge, and nothing to hold against it.
         if isStarved(slot) {
+            keepStandingPicture(slot, reading, player)
             stallEnded(slot)
             slot.lastProgress = now
             slot.starvedAt = now
             return
         }
+        if let standing = slot.standing, reading.time > standing.time + 0.5 { slot.standing = nil }
         // A silent video "plays" on without data, with a frozen picture
         let isFrozen = player.timeControlStatus == .playing && reading.isDoubtful && reading.bufferedAhead < 0.25
         if player.timeControlStatus == .waitingToPlayAtSpecifiedRate || isFrozen {
