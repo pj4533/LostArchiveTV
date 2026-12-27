@@ -86,9 +86,13 @@ struct MethodRoutingTests {
         }
     }
 
-    @Test func thisBuild_playsDirectlyOnly() {
-        #expect(PlaybackQueue.Configuration().methods == [.direct])
-        #expect(VideoResolver(archiveService: ArchiveService()).routing().methods == [.direct])
+    /// The switches reach the queue and the resolver.
+    @Test func thisBuild_playsWhatIsSwitchedOn() {
+        let settings = PlaybackSwitches.settings(arguments: [], hasExternalRoute: false)
+        #expect(settings.methods.count > 1)
+        #expect(PlaybackQueue.Configuration().methods == settings.methods)
+        let routing = VideoResolver(archiveService: ArchiveService()).routing()
+        #expect(routing.methods == settings.methods && routing.indexed == settings.indexed)
     }
 
     // MARK: - With other methods

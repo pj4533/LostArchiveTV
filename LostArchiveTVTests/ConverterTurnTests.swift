@@ -65,20 +65,21 @@ struct ConverterTurnTests {
         #expect(diary.all == ["one 1 begins", "one 1 ends", "one 2 begins", "one 2 ends", "one 3 begins", "one 3 ends", "one rests", "two begins", "two ends"])
     }
 
-    /// Not without end.
+    /// Not without end. The limit is long against one piece and short against all of them, so that a busy machine, on which a piece
+    /// of 20 ms can take several times as long, changes nothing.
     @Test func filmThatKeepsAsking_letsItsEqualsGoAfterAWhile() async throws {
-        let turns = ConverterTurn(keeps: (.milliseconds(60), .milliseconds(150))), diary = Diary()
+        let turns = ConverterTurn(keeps: (.milliseconds(500), .seconds(1))), diary = Diary()
         let one = await film("one", .neighbour, turns, diary), two = await film("two", .neighbour, turns, diary)
         let first = Task {
-            for part in 1...12 { try await turns.run(one, work("one \(part)", .milliseconds(40), diary)) }
+            for part in 1...80 { try await turns.run(one, work("one \(part)", .milliseconds(20), diary)) }
         }
         try await diary.wait(for: "one 1 begins")
         try await turns.run(two, work("two", .milliseconds(10), diary))
         let before = diary.all
         try await first.value
 
-        #expect(before.contains("one 2 ends") && !before.contains("one 9 begins"), "\(before)")
-        #expect(diary.all.filter { $0 == "one rests" }.count == 1 && diary.all.last == "one 12 ends")
+        #expect(before.contains("one 2 ends") && !before.contains("one 80 begins"), "\(before)")
+        #expect(diary.all.filter { $0 == "one rests" }.count == 1 && diary.all.last == "one 80 ends")
     }
 
     /// The film on screen and the one that is saved from the trim screen are of one rank, and neither may wait for the other's

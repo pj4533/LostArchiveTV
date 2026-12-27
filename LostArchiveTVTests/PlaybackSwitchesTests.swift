@@ -12,10 +12,10 @@ struct PlaybackSwitchesTests {
     }
 
     /// A kind of film that is switched on changes its line here.
-    @Test func everythingIsOff() {
-        let settings = settings(["LATV", "-other", "indexed"])
-        #expect(settings.methods == [.direct])
-        #expect(settings.indexed == [])
+    @Test func whatIsOn() {
+        let settings = PlaybackSwitches.settings(arguments: ["LATV", "-other", "direct"], hasExternalRoute: false, hasPackager: true)
+        #expect(settings.methods == [.direct, .indexed, .packagedCopy, .packagedConvert])
+        #expect(settings.indexed == [.relabelled, .silentSound])
         #expect(!settings.offersDiscImages)
         #expect(!settings.hasExternalRoute)
         #expect(settings.heavyFrom == 8_000_000)

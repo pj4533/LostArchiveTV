@@ -72,7 +72,7 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - **One `PlaybackQueue` per feed** owns the videos, their players, preloading, history and recovery. Views and view models read from it and never create a player for a feed. See `docs/preloading_and_cacheing.md`.
 - **MVVM**: `BaseVideoViewModel` → `QueueFeedViewModel` → `VideoPlayerViewModel` (Home) or `ListFeedViewModel` → `SearchViewModel`, `FavoritesViewModel`. The lists themselves are `BaseFeedViewModel` → `SearchFeedViewModel`, `FavoritesFeedViewModel`.
 - **Protocols at the edges**: `FeedSource` supplies the entries of a feed. `VideoControlProvider` is what the player controls need. `FeedItem` is a row in a list.
-- **Playback methods**: a video is played from its address (`direct`), or from the byte store through a `FilmSession` that all its owners share. The other methods are switched off in `PlaybackSwitches`. See `docs/playback_methods.md`.
+- **Playback methods**: a video is played from its address (`direct`), or from the byte store through a `FilmSession` that all its owners share. `PlaybackSwitches` says which methods and kinds of film are on. See `docs/playback_methods.md`.
 - **Dependencies are passed in**: a queue takes its feed source, resolver, configuration and connectivity stream. Services take their `UserDefaults`, session settings or address.
 
 ### Stored Data

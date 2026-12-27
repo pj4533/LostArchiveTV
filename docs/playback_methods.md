@@ -4,9 +4,21 @@ Most videos of the Internet Archive are played from their address. For some that
 app has other ways. The user never learns which one is used: there are no names, choices or messages for it, and every control
 works the same.
 
-**Everything but direct is switched off.** `PlaybackSwitches` enables `.direct` alone, so the router is not asked, no film is
-opened and the app plays as it did before. What is described here runs in tests, and in a Debug build started with the arguments
-below. "Not connected yet" at the end says what is missing.
+## What is on
+
+`PlaybackSwitches` is the one place, see "Switching a kind on". As of 27 December 2026, for release 1.2:
+
+| Kind of film | | Why |
+| --- | --- | --- |
+| A file that its own address cannot play, tried in the other ways | on | Costs ordinary videos nothing that could be measured |
+| `relabelled`: HEVC or H.264 with the mark hev1 or avc3 | on | Black without it |
+| `silentSound`: MP3 in MP4 | on | Silent without it |
+| `packagedCopy`: Matroska, transport streams and others | on | Did not play before |
+| `packagedConvert`: AVI, Windows Media, Flash, Ogg, WebM, MPEG-1 and -2, RealMedia | on | Did not play before |
+| Damaged films: only the end is left, the start is overwritten, or the index is missing | on, with their methods | Did not play before |
+| `soundApart`, `heavy`, `largeIndex` | off | They play directly. On real films the index was not faster in four of five pairs |
+| `proRes` | off | Not measured |
+| Disc images | off | The packager has no reader for them |
 
 ## The methods
 
@@ -224,12 +236,11 @@ that was not prepared before them, and none after.
 
 ## Not connected yet
 
-As of 26 December 2026:
+As of 27 December 2026:
 
 - `transport` is not built.
-- By name and metadata the app offers `.mp4` files and those that the Archive calls h.264 or MPEG4. The packaged methods play what
-  is inside those, whatever it is. Files under other names (Matroska, Flash, Windows Media and so on) are not offered yet.
-- Nothing of this has run on a phone.
+- Pictures in MPEG-4 Part 2 with MP3 in MP4, and MPEG-1 Layer II in MP4, play neither directly nor from the index.
+- Everything was measured in the simulator. Nothing of it has run on a phone or with an Apple TV.
 
 ## Tests
 

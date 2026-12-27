@@ -7,13 +7,13 @@ import Foundation
 
 /// The one place where ways of playing and kinds of film are switched on. Read them as `MethodRouter.Settings.app`.
 ///
-/// Everything is off: the app plays files directly, as it did before there were other methods. A kind of film is switched on by
-/// adding its cause to `indexed`, once it has passed its own checks. In debug builds the launch arguments
+/// A kind of film is switched on by adding its cause to `indexed`, once it has passed its own checks. Which are on, which are not,
+/// and why: "What is on" in docs/playback_methods.md. In debug builds the launch arguments
 /// `-Methods direct,indexed` and `-Indexed soundApart,heavy` replace the two sets, for measurements, and `-HeavyFrom 4` says from how
 /// many megabits a second a film is heavy.
 enum PlaybackSwitches {
-    static let methods: Set<PlaybackMethod> = [.direct]
-    static let indexed: Set<MethodRouter.IndexedCause> = []
+    static let methods: Set<PlaybackMethod> = [.direct, .indexed, .packagedCopy, .packagedConvert]
+    static let indexed: Set<MethodRouter.IndexedCause> = [.relabelled, .silentSound]
     /// Bits per second from which `.heavy` applies.
     static let heavyFrom = 8_000_000.0
     static let offersDiscImages = false

@@ -3,7 +3,7 @@
 Every feed (Home, Search, Favorites, Similar) has one `PlaybackQueue`. It owns the videos, their players and their
 order. Nothing else creates a player for a feed, and everything on screen about loading is read from it.
 
-This is about videos that AVPlayer loads from their address, which is all of them while the other methods are switched off. What is
+This is about videos that AVPlayer loads from their address, which is most of them. What is
 different for a video that is played from the byte store is in [playback_methods.md](playback_methods.md).
 
 The rules it follows:
