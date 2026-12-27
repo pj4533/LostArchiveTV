@@ -511,6 +511,71 @@ struct StoredPrimingTests {
         #expect(odd.session?.owners == 1 && scene.films.count == 1)
     }
 
+    /// The same film, and this time its file comes. The player opens it and has read the mark by then, so the video leaves the
+    /// file at once: it does not wait until a black screen counts as a failure, and not for a look either. Here no look can
+    /// tell, because looks take turns and the one before never ends.
+    @Test func playerThatOpensARelabelledFile_leavesItWithoutAFailure() async throws {
+        let kinds = Self.kinds(), settings = MethodRouter.Settings(methods: [.direct, .indexed], indexed: [.relabelled])
+        let films = try await FilmScene("hevc-hev1.mp4")
+        let (scene, probe) = try await routedScene(films, names: ["a", "odd"] + Self.good, kinds: kinds, settings: settings)
+        defer { scene.end() }
+        let silent = try await RangeServer(Data(count: 100_000)) { _ in .silence }
+        let other = ArchiveFile(name: "other.mp4", format: "h.264", size: "100000", length: nil)
+        probe.probe.patience = 120
+        probe.look(at: other, stored: FilmSource(file: other, method: .indexed, mirrors: [try silent.url()]).stored(identifier: "other"),
+                   priority: .stock) {}
+        scene.queue.start()
+        var ways: [String] = []
+        await eventually("plays as a film", within: 30) {
+            if let odd = scene.odd, odd.video != nil, ways.last != odd.methodName { ways.append(odd.methodName) }
+            return scene.odd?.isReady == true
+        }
+        let odd = try #require(scene.odd)
+        #expect(ways == ["direct", "indexed"], "\(ways)")
+        #expect(odd.attempts == 0 && odd.failures.isEmpty && odd.tried.isEmpty && odd.unfit.isEmpty && odd.waits == 0,
+                "\(odd.attempts) attempts, \(odd.failures)")
+        #expect(probe.count == 1 && probe.isBusy, "A look told it, and not the player")
+        #expect(scene.web.requests.contains(where: Self.isPlayer), "The file was never opened")
+        #expect(odd.session?.owners == 1 && scene.films.count == 1)
+    }
+
+    /// What the switch for such films decides once the file is known. With it the video plays from its index, and its file is
+    /// never opened. Without it the index is no way for such a film, and the video is not offered: it never shows a black picture.
+    @Test(arguments: [false, true]) func relabelledFilm_playsInAQueue_whenItsKindIsSwitchedOn(isOn: Bool) async throws {
+        let kinds = Self.kinds(), settings = MethodRouter.Settings(methods: [.direct, .indexed], indexed: isOn ? [.relabelled] : [])
+        let films = try await FilmScene("hevc-hev1.mp4")
+        let file = ArchiveFile(name: "film.mp4", format: "h.264", size: nil, length: nil)
+        let known = try await MediaProbeTests.examine(try MediaProbeTests.clip("hevc-hev1.mp4"))
+        #expect(known.picture?.isRelabelled == true)
+        await kinds.note(known, of: FilmSource(file: file, method: .indexed, mirrors: [try films.web.url()]).stored(identifier: "odd"))
+        let (scene, probe) = try await routedScene(films, names: ["odd"] + Self.good, kinds: kinds, settings: settings)
+        defer { scene.end() }
+        scene.queue.start()
+        if isOn {
+            await eventually("plays", within: 30) { scene.odd?.isReady == true && Self.time(of: scene.odd) > 0.5 }
+            let odd = try #require(scene.odd)
+            #expect(scene.queue.current === odd && odd.source?.method == .indexed && odd.attempts == 0 && odd.failures.isEmpty)
+            #expect(odd.sources.allSatisfy { $0.method != .direct }, "\(odd.sources.map(\.method))")
+            #expect(odd.player?.currentItem?.presentationSize == CGSize(width: 128, height: 96))
+        } else {
+            await eventually("is not offered", within: 20) { scene.odd?.isUnavailable == true }
+            #expect(scene.odd?.player == nil && scene.odd?.hadPicture != true && scene.films.count == 0)
+        }
+        #expect(!scene.web.requests.contains(where: Self.isPlayer), "The file was opened, which shows nothing")
+        // Known already. The looks that run are at the other videos
+        #expect(scene.odd?.probe == QueueSlot.Probe.none)
+        withExtendedLifetime(probe) {}
+    }
+
+    /// What the player's own tracks say about the mark of the picture.
+    @Test(arguments: [("hevc-hev1.mp4", true), ("h264-avc3.mp4", true), ("hevc-hev1-opus.mp4", true), ("carried-hevc.mp4", false),
+                      ("ordinary.mp4", false), ("carried-mp3.mp4", false)])
+    func marksThatThePlayerNeverShows_areReadFromItsTracks(clip: String, isRelabelled: Bool) async throws {
+        let parts = clip.split(separator: ".").map(String.init)
+        let asset = AVURLAsset(url: try QueueTestClips.file(parts[0], type: parts[1]))
+        #expect(await PlaybackQueue.hasRelabelledPicture(asset) == isRelabelled)
+    }
+
     /// The look hangs, and nothing waits for it: not the first video of the launch, which it does not even begin beside, and not
     /// a swipe.
     @Test func probe_neverDelaysDirect() async throws {
