@@ -127,7 +127,18 @@ extension MediaKind {
             ("real media", .realMedia), ("iso image", .discImage), ("mpeg1", .mpegProgram), ("mpeg2", .mpegProgram), ("vob", .mpegProgram),
             ("cinepack", .avi), ("divx", .avi),
         ]
-        if let found = words.first(where: { word.hasPrefix($0.0) || word.hasSuffix($0.0) }) { return found.1 }
+        let named = named(file)
+        if let found = words.first(where: { word.hasPrefix($0.0) || word.hasSuffix($0.0) }) {
+            // "MPEG4" and "h.264" are the Archive's words for the pictures, in whatever file they are. A name that says AVI knows
+            // more about the file. Taken for an MP4 file it went to the player first, which needs most of the file to give up.
+            if found.1 == .mp4, let named, ![.mp4, .quickTime].contains(named) { return named }
+            return found.1
+        }
+        return named ?? .unknown
+    }
+
+    /// What the ending of the name says. Nil when it says nothing.
+    private static func named(_ file: ArchiveFile) -> Container? {
         switch (file.name as NSString).pathExtension.lowercased() {
         case "mp4", "m4v": return .mp4
         case "mov", "qt": return .quickTime
@@ -140,7 +151,7 @@ extension MediaKind {
         case "iso", "cdr": return .discImage
         case "avi", "divx": return .avi
         case "rm", "rmvb": return .realMedia
-        default: return .unknown
+        default: return nil
         }
     }
 }

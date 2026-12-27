@@ -59,7 +59,8 @@ struct PackagedQueueTests {
     ///   - sources: the ways to play it, from its file and its address. Nil asks the real table, with what `kind` says is known.
     static func scene(_ clip: String, clips: [String: String] = [:], names: [String], methods: Set<PlaybackMethod>, start: Double = 0,
                       kind: MediaKind? = nil, ledger: MemoryLedger? = nil, configure: (inout PlaybackQueue.Configuration) -> Void = { _ in },
-                      sources: ((ArchiveFile, URL) -> [PlaybackSource])? = nil) async throws -> Scene {
+                      sources: ((ArchiveFile, URL) -> [PlaybackSource])? = nil,
+                      file: ArchiveFile = ArchiveFile(name: "film.mp4", format: "h.264", size: nil, length: nil)) async throws -> Scene {
         let center = NotificationCenter(), store = RangeStore(throttle: ArchiveThrottle(), disk: nil, cookie: { nil })
         let films = FilmSessions(store: store, server: MediaServer(), conditions: { AsyncStream { _ in } }, turns: ConverterTurn(center: center))
         var webs: [String: RangeServer] = [:]
@@ -70,8 +71,7 @@ struct PackagedQueueTests {
         let addresses = try webs.mapValues { try $0.url() }
         let good = try await QueueTestClips.shared.clip(seconds: 30)
         let server = try await TestVideoServer.start(serving: good), library = Library(good: good)
-        // What the app offers today: the name of an MP4 file, whatever is inside
-        let file = ArchiveFile(name: "film.mp4", format: "h.264", size: nil, length: nil)
+        // `file` is what the app offers today: the name of an MP4 file, whatever is inside
         let settings = MethodRouter.Settings(methods: methods)
         var configuration = PlaybackQueue.Configuration.quick
         configuration.films = films
@@ -249,6 +249,21 @@ struct PackagedQueueTests {
         #expect(tracks.contains { $0.assetTrack?.mediaType == .audio && $0.isEnabled } && odd.player?.isMuted == false, "It has its sound")
     }
 
+    /// The same film under the name of an AVI, with the word that the Archive has for its pictures. The name is enough to know that
+    /// no player reads it, so it is converted from the start, with nothing tried before and nothing counted against it.
+    @Test func oldAVI_byItsName_isConvertedAtOnce() async throws {
+        let file = ArchiveFile(name: "film.avi", format: "MPEG4", size: nil, length: nil)
+        #expect(PlayableFileSelector.isPlayable(file), "The app offers it today")
+        let scene = try await Self.scene("avi-xvid.avi", names: ["odd"] + Self.good, methods: [.direct, .packagedCopy, .packagedConvert], file: file)
+        defer { scene.end() }
+        scene.queue.start()
+        await eventually("plays", within: 30) { scene.slot()?.isReady == true && scene.time > 0.5 }
+        let odd = try #require(scene.slot())
+        #expect(odd.sources.map(\.method) == [.packagedConvert])
+        #expect(odd.source?.method == .packagedConvert && odd.attempts == 0 && odd.failures.isEmpty && odd.tried.isEmpty && !odd.isUnavailable)
+        #expect(await Self.film(of: odd)?.description?.convertsPicture == true)
+    }
+
     /// Ten old kinds in a list, one after the other as somebody swipes. One film converts at a time, and the others wait for their
     /// turn: none is passed over, none fails, and the video before and the one after stay prepared all the while.
     @Test func tenConvertedClips_inAList_noneIsSkipped_andTheNeighboursStayPrepared() async throws {
@@ -351,6 +366,41 @@ struct PackagedQueueTests {
         copied.release()
         // No encoder now is like no memory: nothing against the film or the way
         #expect(FilmFailure(PackagerError.noEncoder) == .noResources && PlaybackFailure(film: PackagerError.noEncoder) == .noResources)
+    }
+
+    /// The part for the trim screen is made by a second film, which belongs to no session. What converting takes in it is the
+    /// session's all the same: otherwise the memory that is announced for the film would stay announced in full while it is taken,
+    /// and the queues would give up videos for it twice.
+    @Test func clipOfAConvertedFilm_countsItsConverterForTheSession() async throws {
+        let scene = try await FilmScene("flash-and-beep.wmv"), ledger = MemoryLedger()
+        ledger.count(scene.films)
+        let session = try scene.session("converted", .packagedConvert)
+        session.retain()
+        _ = try await session.prepare(from: 0)
+        let film = try #require(session.film as? PackagedFilm)
+        await FilmScene.eventually("a film in the stock rests when it is prepared") { await film.converterBytes == 0 }
+        await session.measure()
+        #expect(session.converter.held == 0 && session.converter.room == Int64(PackagedFilm.converterRoom(width: 128, height: 96)))
+
+        let writing = Task { try await ClipFile.write(film, around: 6) }
+        var held: Int64 = 0
+        for _ in 0..<5000 where held == 0 && !writing.isCancelled {
+            await session.measure()
+            // Only the film of the clip converts now: they take turns, and the other one has let go
+            if await film.converterBytes == 0 { held = session.converter.held }
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        let file = try await writing.value
+        defer { try? FileManager.default.removeItem(at: file.url) }
+        #expect(held > 0, "What the film of the clip took was counted nowhere")
+        #expect(held <= session.converter.room)
+        await FilmScene.eventually("given back with the clip") {
+            await session.measure()
+            return session.converter.held == 0
+        }
+        #expect(try await AVURLAsset(url: file.url).loadTracks(withMediaType: .video).count == 1)
+        session.release()
+        await FilmScene.eventually("nothing stays announced") { ledger.reserved == 0 }
     }
 
     /// The trim screen gets the converted pieces as an ordinary file, picture and sound.
