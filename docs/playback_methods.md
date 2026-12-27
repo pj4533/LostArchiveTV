@@ -155,6 +155,32 @@ The switches do not change which videos an item has, but this version does, also
 copies have (`PlayableFileSelector.soundApartFormats`), or a length within 2 % of that of `X`. Any other upload with such a name stays a video
 of its own, because it can be a shorter cut. `MethodRoutingTests` compares the choice with a list written down from release 1.2.
 
+### Kinds that iOS does not play itself
+
+Films in other containers count as videos as soon as a packaged method is switched on (`PlayableFileSelector.isPlayable(_:_:)`). Whoever chooses files passes
+the settings along, so Home, presets, Search, Similar and favorites follow one rule. Without the settings, as in the download for the
+trim screen, only files that iOS plays count.
+
+| Switched on | New kinds |
+| --- | --- |
+| Neither packaged method, also with `.indexed` | None |
+| `.packagedCopy` | Matroska, transport streams, QuickTime files that are not named `.mp4`, 3GP |
+| `.packagedConvert` | The same, and WebM, AVI, Windows Media, Flash, Ogg, MPEG-1 and -2, RealMedia |
+
+- The guess is made from format and name. A `.mkv` whose pictures would have to be converted is offered with `.packagedCopy` alone too, and set aside
+  when it was tried. An AVI or WebM file waits for `.packagedConvert`, also when its pictures could be copied.
+- An upload of such a kind beside a copy that iOS plays is no video of its own. It is the last copy, for when the others fail.
+- RealMedia counts only when the item has no other video: it is nearly always a tiny copy.
+- Sound files are none of these ("Ogg Vorbis"). An item without a video is known from its list of files, and nothing is loaded for it.
+- Disc images have a switch of their own, `offersDiscImages`, which is off. The packager has no reader for them.
+
+### Items that are never played
+
+`BlockedItems` names 29 items by their identifier: 21 that are not suitable for the app, and 8 disc images that nobody has looked at. None has a
+file that iOS plays, so blocking them took nothing away. `VideoResolver` refuses them before it asks the Archive anything, and the queue passes
+them over like a video that this build cannot play. Home does not pick them, Search and Similar do not list them, and a favorite keeps its
+place and shows that it is not available. To let one in again, delete its line.
+
 ## A feed of stored films only
 
 When every video of a feed is a stored film, nothing is ready as cheaply as a direct video, and the stock has to be kept by the
@@ -184,5 +210,5 @@ As of 26 December 2026:
 ## Tests
 
 `StoredQueueTests`, `FilmSessionTests`, `FilmSessionsTests`, `MethodRoutingTests`, `MethodRouterTests`, `PlaybackSwitchesTests`,
-`StoredTrimTests`, `StoredPrimingTests`, `StoredMemoryTests`, `StoredRecoveryTests`, `PackagedQueueTests`, and for the parts below them `IndexedSessionTests`, `StoredFilmTests`, `MediaServerTests`, `RangeStoreTests`
+`OfferedKindsTests`, `BlockedItemsTests`, `DamagedQueueTests`, `StoredTrimTests`, `StoredPrimingTests`, `StoredMemoryTests`, `StoredRecoveryTests`, `PackagedQueueTests`, and for the parts below them `IndexedSessionTests`, `StoredFilmTests`, `MediaServerTests`, `RangeStoreTests`
 and the packaged and damaged suites.

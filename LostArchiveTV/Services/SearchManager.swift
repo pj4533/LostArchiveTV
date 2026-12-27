@@ -60,17 +60,25 @@ class SearchManager {
         let totalToFetch = (page + 1) * pageSize
         
         // Query Pinecone for the total number of results we need
-        let searchResults = try await pineconeService.query(
-            .vector(embedding),
-            filter: pineconeFilter,
-            topK: totalToFetch
-        )
+        let searchResults = try await matches(.vector(embedding), filter: pineconeFilter, count: totalToFetch)
         
         let pageResults = Self.page(page, of: searchResults, pageSize: pageSize)
         
         Logger.caching.info("Text search complete, returning page \(page) with \(pageResults.count) results")
         
         return pageResults
+    }
+    
+    /// The best matches without the blocked items.
+    ///
+    /// A page that is not full counts as the last one. So when an item was left out, as many more are asked for as there can be. That
+    /// is rare, and it leaves the ranks of the others as they are, so the pages still follow each other.
+    private func matches(_ reference: PineconeService.Reference, filter: [String: Any]?, count: Int) async throws -> [SearchResult] {
+        let isAllowed: (SearchResult) -> Bool = { !BlockedItems.contains($0.identifier.identifier) }
+        let found = try await pineconeService.query(reference, filter: filter, topK: count), allowed = found.filter(isAllowed)
+        guard allowed.count < found.count, found.count >= count else { return allowed }
+        let more = try await pineconeService.query(reference, filter: filter, topK: count + BlockedItems.all.count)
+        return Array(more.filter(isAllowed).prefix(count))
     }
     
     /// The results on one page, or none if the page is beyond the available results
@@ -84,11 +92,7 @@ class SearchManager {
         
         // The video itself is among the closest matches, but not always first. Ask for one more and drop it
         // before slicing, so that pages have no gaps or repeats.
-        let matches = try await pineconeService.query(
-            .identifier(identifier),
-            filter: try pineconeFilter(nil),
-            topK: (page + 1) * pageSize + 1
-        )
+        let matches = try await matches(.identifier(identifier), filter: try pineconeFilter(nil), count: (page + 1) * pageSize + 1)
         let others = matches.filter { $0.identifier.identifier != identifier }
         let results = Self.page(page, of: others, pageSize: pageSize)
         

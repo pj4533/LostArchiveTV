@@ -286,7 +286,9 @@ struct MethodRouterTests {
         for (name, format) in [("a.mov", "QuickTime"), ("a.mkv", "Matroska"), ("a.wmv", "Windows Media"), ("a.txt", "Text")] {
             #expect(!isOffered(name, format, [.direct]), "\(name)")
         }
-        #expect(isOffered("a.mov", "QuickTime", [.direct, .indexed]))
+        // Only the packaged methods bring new kinds, so that switching on the index changes nothing about what is offered
+        #expect(!isOffered("a.mov", "QuickTime", [.direct, .indexed]))
+        #expect(isOffered("a.mov", "QuickTime", [.direct, .packagedCopy]))
         #expect(!isOffered("a.wmv", "Windows Media", [.direct, .indexed]))
         #expect(isOffered("a.wmv", "Windows Media", [.direct, .packagedConvert]))
         #expect(!isOffered("a.txt", "Text", Set(PlaybackMethod.allCases)))

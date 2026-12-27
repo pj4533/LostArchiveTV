@@ -209,11 +209,36 @@ struct ClipFileTests {
         #expect(file.shows(original, from: Int((part.lowerBound * 10).rounded())))
     }
 
+    /// The player jumped about before, so the film holds pieces that begin with the pictures since the keyframe. A clip with such a
+    /// piece in the middle has pictures twice, and iOS cannot save a part of it.
+    @Test func packagedFilm_isWhole_afterThePlayerJumped() async throws {
+        let original = try await SeenFile(try MP4Suites.MP4IndexTests.clip("ordinary.mp4"))
+        let clip = try await PackagedClip("ts-keyframes-10s", type: "mp4")
+        try await clip.film.open()
+        for piece in [7, 3, 4, 2, 9, 8] { _ = try await clip.served(FragmentPlaylist.pieceName(piece)) }
+
+        let written = try await ClipFile.write(clip.film, around: 10)
+        defer { try? FileManager.default.removeItem(at: written.url) }
+        let file = try await SeenFile(written.url)
+
+        for (index, picture) in file.pictures.enumerated() { #expect(abs(picture.time - Double(index) / 10) < 0.002) }
+        #expect(file.shows(original, from: 0))
+        try await VideoTrimManager().withTrimmedVideo(from: written.url, startTime: CMTime(value: 3, timescale: 1), endTime: CMTime(value: 17, timescale: 1)) { url in
+            let seconds = try await AVURLAsset(url: url).load(.duration).seconds
+            #expect(abs(seconds - 14) < 0.2)
+        }
+        // The film on screen is as it was
+        #expect(await clip.film.madeBytes() > 0)
+    }
+
     /// The film promises more than there is, and only its end tells.
     @Test func packagedFilm_thatBreaksOff_endsWithItsLastPicture() async throws {
         let whole = try Data(contentsOf: QueueTestClips.file("mkv-h264", type: "mkv"))
         let clip = try await PackagedClip("", type: "", content: whole.prefix(whole.count / 2))
         let (part, file) = try await Self.seen(clip.film, around: 1), last = try #require(file.pictures.last?.time)
+        try await clip.film.open()
+        // A clip is made by a film of its own. This one learns its end by itself
+        for piece in 0..<(try #require(await clip.film.description).pieces) { _ = try await clip.film.piece(piece, alone: piece == 0) }
         let end = try #require(await clip.film.end)
         // Its sound goes on a little longer than its pictures
         #expect(end < 5 && last > 1 && last < end)
