@@ -18,7 +18,9 @@ enum PlaybackSwitches {
     static let heavyFrom = 8_000_000.0
     static let offersDiscImages = false
 
-    static func settings(arguments: [String], hasExternalRoute: Bool) -> MethodRouter.Settings {
+    /// - Parameter hasPackager: without the library the packaged methods can play nothing, so they must not be offered either: items
+    ///   that only they can play would come into the feed and be passed over there.
+    static func settings(arguments: [String], hasExternalRoute: Bool, hasPackager: Bool = PackagerLibrary.isIncluded) -> MethodRouter.Settings {
         var settings = MethodRouter.Settings(methods: methods, offersDiscImages: offersDiscImages, heavyFrom: heavyFrom,
                                              hasExternalRoute: hasExternalRoute, indexed: indexed)
 #if DEBUG
@@ -34,6 +36,9 @@ enum PlaybackSwitches {
             settings.heavyFrom = megabits * 1_000_000
         }
 #endif
+        if !hasPackager { settings.methods.subtract([.packagedCopy, .packagedConvert]) }
+        // With nothing left a video is played as it always was
+        if settings.methods.isEmpty { settings.methods = [.direct] }
         return settings
     }
 

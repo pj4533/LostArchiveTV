@@ -36,6 +36,16 @@ struct PlaybackSwitchesTests {
         }
     }
 
+    /// A checkout without `Packager.xcframework` still builds and runs.
+    @Test func withoutTheLibrary_thePackagedMethodsAreOff() {
+        func methods(_ words: String, hasPackager: Bool) -> Set<PlaybackMethod> {
+            PlaybackSwitches.settings(arguments: ["-Methods", words], hasExternalRoute: false, hasPackager: hasPackager).methods
+        }
+        #expect(methods("direct,indexed,packagedCopy,packagedConvert", hasPackager: false) == [.direct, .indexed])
+        #expect(methods("direct,indexed,packagedCopy,packagedConvert", hasPackager: true) == [.direct, .indexed, .packagedCopy, .packagedConvert])
+        #expect(methods("packagedCopy", hasPackager: false) == [.direct])
+    }
+
     @Test func unusableArguments_leaveNoVideoWithoutAWay() {
         for arguments in [["-Methods"], ["-Methods", ""], ["-Methods", "Direct"], ["-Indexed"]] {
             #expect(settings(arguments) == settings([]), "\(arguments)")
