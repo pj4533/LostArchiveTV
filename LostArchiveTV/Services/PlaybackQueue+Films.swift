@@ -240,7 +240,7 @@ extension PlaybackQueue {
     /// The film failed before it had a player. With one, the player reports to `playbackFailed`.
     func filmFailed(_ slot: QueueSlot, _ error: Error) {
         let found = FilmFailure(error)
-        Logger.videoPlayback.notice("\(slot.identifier): its film did not open, \(String(describing: found), privacy: .public)")
+        Logger.videoPlayback.notice("\(slot.identifier): its film did not open, \(String(describing: found), privacy: .public): \(String(describing: error))")
         if found == .interrupted, let session = slot.session {
             // The app left the screen, and nothing has failed. The film opens when the user is back.
             return open(slot, session, isRepeated: true)
