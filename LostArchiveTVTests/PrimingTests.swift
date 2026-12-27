@@ -351,11 +351,15 @@ struct PrimingTests {
     }
 
     /// Without a player there is nothing to see but this picture, so it has to be the very one the video goes on with.
-    @Test
-    func restingVideos_showThePictureTheyWillStartWith() async throws {
+    ///
+    /// - Parameter tick: with a short one, a video that rests is asked for its player before the picture has been read, as on a busy device.
+    @Test(arguments: [PlaybackQueue.Configuration.quick.tick, 0.005])
+    func restingVideos_showThePictureTheyWillStartWith(tick: Double) async throws {
         let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 120))
         defer { server.stop() }
-        let queue = makeQueue(list(), try await library(server, "ok", start: 12), patient, connectivity: cellular())
+        var configuration = patient
+        configuration.tick = tick
+        let queue = makeQueue(list(), try await library(server, "ok", start: 12), configuration, connectivity: cellular())
         await eventually("network known") { queue.network.isExpensive }
         queue.start()
         await eventually("ready") { queue.isPlayingCurrent && queue.next?.isSwipeReady == true }

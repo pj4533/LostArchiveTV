@@ -32,6 +32,8 @@ final class PlayerItemObserver {
     private var needsAnotherRead = false
     /// A picture was decoded at the place where the playhead is. After that, nobody has to look again.
     private var hasPicture = false
+    /// `takePicture` has not ended yet. It needs the player for that long, at most 0.4 s.
+    private(set) var isTakingPicture = false
     private var isLooking = false
     /// Gets the decoded pictures. With it a paused player decodes, with or without a page. It has to be there before the
     /// first seek: a player that shows its pictures to nobody goes to the exact place, and not to a keyframe nearby. Its
@@ -132,6 +134,7 @@ final class PlayerItemObserver {
     /// its picture any more.
     func handOver() {
         hasPicture = true
+        isTakingPicture = false
         isStarting = false
         removeOutput()
     }
@@ -144,6 +147,7 @@ final class PlayerItemObserver {
         isReading = false
         // The picture may be the one of the old place
         hasPicture = false
+        isTakingPicture = false
         isLooking = false
         grown = nil
         addOutput()
@@ -210,6 +214,7 @@ final class PlayerItemObserver {
                     self.isLooking = false
                     guard isThere else { return self.lookForPicture() }
                     self.hasPicture = true
+                    self.isTakingPicture = false
                     if let buffer, let onPicture = self.onPicture { Self.pass(on: buffer, of: item, to: onPicture) }
                     // Copying pictures costs time and memory
                     self.removeOutput()
@@ -233,6 +238,7 @@ final class PlayerItemObserver {
     func takePicture() {
         guard isValid, output == nil, seeks == 0 else { return }
         hasPicture = false
+        isTakingPicture = true
         addOutput()
         lookForPicture()
         let taken = generation
@@ -240,6 +246,7 @@ final class PlayerItemObserver {
             guard let self, self.generation == taken, !self.hasPicture else { return }
             // It was ready before, so it still is
             self.hasPicture = true
+            self.isTakingPicture = false
             self.removeOutput()
             self.report()
         }

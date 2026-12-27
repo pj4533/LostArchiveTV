@@ -392,13 +392,14 @@ extension PlaybackQueue {
         for slot in behind + ahead where slot.isReady && slot.player != nil && rests(slot) {
             guard let reading = slot.lastReading, isEnoughToPrime(slot, reading) else { continue }
             if slot.isVisited, slot.picture == nil, !slot.isPictured {
-                // One tick is enough for that
                 slot.isPictured = true
                 // The one of a primed video had nobody to tell, because the first picture was there already
                 slot.observer?.onPicture = pictureHandler(for: slot)
                 slot.observer?.takePicture()
                 continue
             }
+            // Mostly there with the next tick. On a busy device it takes longer, and without the player it never comes.
+            guard slot.observer?.isTakingPicture != true else { continue }
             park(slot)
             isChanged = true
         }
