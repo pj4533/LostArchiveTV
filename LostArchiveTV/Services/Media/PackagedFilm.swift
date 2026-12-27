@@ -69,6 +69,11 @@ actor PackagedFilm: StoredFilm {
     private var aheadSeconds = 8.0
     /// Pieces that need not be made ahead, because they were made before.
     private var made: Set<Int> = []
+    /// The films that `again(priority:)` made of this one, while they exist.
+    private var others: [Other] = []
+    private struct Other {
+        weak var film: PackagedFilm?
+    }
 
     /// - Parameters:
     ///   - start: where playing is to begin. The film moves it to a keyframe near it: see `description`.
@@ -245,8 +250,20 @@ actor PackagedFilm: StoredFilm {
 
     /// The same film with nothing made yet, and nobody else who asks for its pieces.
     func again(priority: StorePriority) -> PackagedFilm {
-        PackagedFilm(file, start: wantedStart, statedSeconds: statedSeconds, store: store, priority: priority, copiesAV1: copiesAV1, keptBytes: 0,
-                     converts: converts, turns: turns, unindexed: unindexed)
+        let film = PackagedFilm(file, start: wantedStart, statedSeconds: statedSeconds, store: store, priority: priority, copiesAV1: copiesAV1,
+                                keptBytes: 0, converts: converts, turns: turns, unindexed: unindexed)
+        others.removeAll { $0.film == nil }
+        others.append(Other(film: film))
+        return film
+    }
+
+    /// Bytes that converting takes now, here and in the films that were made of this one. Those are in no session, so nobody else
+    /// counts them: the memory that is announced for this film would not fall by what they have taken of it. They have the same
+    /// pictures and take their turns like every film, so the room for one is the room for all of them.
+    func converterBytesOfAll() async -> Int {
+        var bytes = converterBytes
+        for other in others { bytes += await other.film?.converterBytes ?? 0 }
+        return bytes
     }
 
     // MARK: - Opening
@@ -382,9 +399,17 @@ actor PackagedFilm: StoredFilm {
     /// gives one back soon after the app has come back on screen.
     private func converting<Value: Sendable>(_ work: @escaping @Sendable () async throws -> Value) async throws -> Value {
         guard let converter else { return try await work() }
+        let asked = ContinuousClock.now
         for attempt in 1... {
             do {
-                return try await turns.run(converter, work)
+                return try await turns.run(converter) {
+                    let began = ContinuousClock.now
+                    defer {
+                        // How long films wait for each other is what decides whether a feed of such films keeps up
+                        Logger.network.debug("Converted for \(Int((ContinuousClock.now - began) / .milliseconds(1))) ms, after waiting \(Int((began - asked) / .milliseconds(1))) ms for the turn")
+                    }
+                    return try await work()
+                }
             } catch PackagerError.noEncoder where attempt < Self.mostWithoutEncoder {
                 Logger.network.notice("The system gives no encoder")
                 try await Task.sleep(for: .milliseconds(500))

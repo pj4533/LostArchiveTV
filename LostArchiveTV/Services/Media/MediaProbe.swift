@@ -119,6 +119,29 @@ extension MediaKind {
     }
 
     private static func container(of file: ArchiveFile) -> Container {
+        let named = named(file)
+        if let worded = worded(file) {
+            // "MPEG4" and "h.264" are the Archive's words for the pictures, in whatever file they are. A name that says AVI knows
+            // more about the file. Taken for an MP4 file it went to the player first, which needs most of the file to give up.
+            return isNamedAgainstItsWord(file) ? named ?? worded : worded
+        }
+        return named ?? .unknown
+    }
+
+    /// The format says pictures that are found in MP4 files, and the name says a file of another kind. The name is believed. But
+    /// as long as nothing is switched on that plays such a file, it is tried as before, see `MethodRouter.routes`.
+    static func isNamedAgainstItsWord(_ file: ArchiveFile) -> Bool {
+        guard worded(file) == .mp4, let named = named(file) else { return false }
+        return ![.mp4, .quickTime].contains(named)
+    }
+
+    /// What the format alone lets one expect of a file that `isNamedAgainstItsWord`.
+    init(believingTheWordOf file: ArchiveFile) {
+        self.init(container: Self.worded(file) ?? .unknown, level: .metadata, fileBytes: file.byteCount)
+    }
+
+    /// What the format says. Nil when it says nothing.
+    private static func worded(_ file: ArchiveFile) -> Container? {
         let word = (file.format ?? "").lowercased()
         // The first that fits. "h.264/MPEG2-TS" has to come before "h.264"
         let words: [(String, Container)] = [
@@ -127,7 +150,11 @@ extension MediaKind {
             ("real media", .realMedia), ("iso image", .discImage), ("mpeg1", .mpegProgram), ("mpeg2", .mpegProgram), ("vob", .mpegProgram),
             ("cinepack", .avi), ("divx", .avi),
         ]
-        if let found = words.first(where: { word.hasPrefix($0.0) || word.hasSuffix($0.0) }) { return found.1 }
+        return words.first { word.hasPrefix($0.0) || word.hasSuffix($0.0) }?.1
+    }
+
+    /// What the ending of the name says. Nil when it says nothing.
+    private static func named(_ file: ArchiveFile) -> Container? {
         switch (file.name as NSString).pathExtension.lowercased() {
         case "mp4", "m4v": return .mp4
         case "mov", "qt": return .quickTime
@@ -140,7 +167,7 @@ extension MediaKind {
         case "iso", "cdr": return .discImage
         case "avi", "divx": return .avi
         case "rm", "rmvb": return .realMedia
-        default: return .unknown
+        default: return nil
         }
     }
 }

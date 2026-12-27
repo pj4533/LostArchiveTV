@@ -229,6 +229,62 @@ struct MethodRouterTests {
         }
     }
 
+    /// A file that does not play as it is, although everything said so: its other copies are tried as files before anything is
+    /// packaged. A favorite keeps the very file that was saved as its first copy, and took 4 to 5 seconds that way for a video
+    /// whose next copy plays in less than 2.
+    @Test func theOtherCopies_goBeforeWhatIsPackagedAfterAFile() async throws {
+        let order = try await Self.order([("film.mp4", nil), ("film_512kb.mp4", nil)])
+        #expect(order == ["film.mp4 direct", "film.mp4 indexed", "film_512kb.mp4 direct", "film_512kb.mp4 indexed",
+                          "film.mp4 packagedCopy", "film.mp4 packagedConvert", "film_512kb.mp4 packagedCopy", "film_512kb.mp4 packagedConvert"])
+        // Not those that are packaged in any case: a copy for iOS still goes first in all its ways
+        let files = [Self.file("film.mp4"), Self.file("film.mkv", format: "Matroska")]
+        guard case .play(let routes) = MethodRouter.routes(for: files, kinds: [:], settings: Settings(methods: [.direct, .packagedCopy])) else { Issue.record("no way"); return }
+        #expect(routes.map { "\($0.file.name) \($0.method)" } == ["film.mp4 direct", "film.mp4 packagedCopy", "film.mkv packagedCopy"])
+        // With one copy, and with the direct way alone, there is nothing to change
+        #expect(try await Self.order([("film.mp4", nil)]) == ["film.mp4 direct", "film.mp4 indexed", "film.mp4 packagedCopy", "film.mp4 packagedConvert"])
+        #expect(try await Self.order([("film.mp4", nil), ("film_512kb.mp4", nil)], Settings()) == ["film.mp4 direct", "film_512kb.mp4 direct"])
+    }
+
+    /// The Archive calls the pictures "MPEG4" and "h.264", whatever file they are in. A name that says AVI or Windows Media knows the
+    /// file better, and such a film is converted at once: as a file it kept its player and its place for as long as the player took
+    /// to read most of it, and in a feed of such films 183 of 208 swipes found a film that was not prepared.
+    @Test func nameOfAnotherKind_countsMoreThanTheWordForItsPictures() {
+        func ways(_ name: String, _ format: String) -> [PlaybackMethod] {
+            let file = Self.file(name, format: format)
+            return MethodRouter.ways(of: MediaKind(guessing: file), file, Self.all, decodes: nil)
+        }
+        for name in ["film.avi", "Trailer.divx", "film.wmv", "film.flv", "film.mpg", "film.ogv", "film.rm"] {
+            #expect(ways(name, "MPEG4") == [.packagedConvert], "\(name)")
+            #expect(ways(name, "h.264") == [.packagedConvert], "\(name)")
+        }
+        #expect(MediaKind(guessing: Self.file("Trailer.divx", format: "MPEG4")).container == .avi)
+        #expect(ways("film.mkv", "h.264") == Self.copied && ways("film.ts", "MPEG4") == Self.copied)
+        // The names of files that iOS reads, and names that say nothing, leave the word as it was
+        for name in ["film.mp4", "film.m4v", "film.mov", "film", "film.512kb"] {
+            #expect(MediaKind(guessing: Self.file(name, format: "MPEG4")).container == .mp4, "\(name)")
+            #expect(ways(name, "MPEG4").first == .direct, "\(name)")
+        }
+        // A word that names a container still counts more than the name
+        #expect(MediaKind(guessing: Self.file("film.avi", format: "Matroska")).container == .matroska)
+        #expect(MediaKind(guessing: Self.file("film.mp4", format: "Cinepack")).container == .avi)
+        // WebM is made for pictures that are converted
+        #expect(ways("film.webm", "WebM") == [.packagedConvert] && ways("film.mkv", "WebM") == [.packagedConvert])
+        #expect(ways("film.mkv", "Matroska") == Self.copied)
+        // Without a method that plays such a file, it is tried as a file, like before: the name may be wrong
+        let odd = Self.file("film.avi"), usual = Self.file("film.mp4")
+        func methods(_ file: ArchiveFile, _ enabled: Set<PlaybackMethod>) -> [PlaybackMethod] {
+            guard case .play(let routes) = MethodRouter.routes(for: [file], kinds: [:], settings: Settings(methods: enabled)) else { return [] }
+            return routes.map(\.method)
+        }
+        #expect(methods(odd, [.direct]) == [.direct])
+        #expect(methods(odd, [.direct, .indexed, .packagedCopy]) == methods(usual, [.direct, .indexed, .packagedCopy]))
+        #expect(methods(odd, [.direct, .indexed, .packagedCopy]).contains(.packagedCopy))
+        #expect(MethodRouter.routes(for: [odd], kinds: [:], settings: Settings(methods: [.direct, .packagedConvert])) == .play([PlaybackRoute(file: odd, method: .packagedConvert)]))
+        // What was read from the file is no guess
+        let read = MediaKind(container: .avi, level: .firstBytes)
+        #expect(MethodRouter.routes(for: [odd], kinds: [odd.name: read], settings: Settings(methods: [.direct, .indexed])) == .setAside(.method([.packagedConvert])))
+    }
+
     @Test func aWholeCopy_goesBeforeADamagedOne() async throws {
         let order = try await Self.order([("film.mp4", "cut-off.mp4"), ("other.mp4", "ordinary.mp4"), ("asp.mp4", "mpeg4-asp.mp4")])
         #expect(order.first == "other.mp4 direct")

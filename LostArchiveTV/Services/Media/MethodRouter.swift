@@ -49,28 +49,41 @@ enum MethodRouter {
     ///   - decodes: what a test on this device said, see `DeviceDecoders`. Nil without a test. Only asked where `needsTest` is true.
     static func routes(for files: [ArchiveFile], kinds: [String: MediaKind], settings: Settings,
                        decodes: (MediaKind.Picture) -> Bool? = { _ in nil }) -> Routing {
-        var found: [(rank: Int, routes: [PlaybackRoute])] = [], missing: Set<PlaybackMethod> = [], nothing: Finding?, isAllNothing = !files.isEmpty
+        var found: [(rank: Int, part: Int, place: Int, routes: [PlaybackRoute])] = [], missing: Set<PlaybackMethod> = [], nothing: Finding?, isAllNothing = !files.isEmpty
         for file in files {
-            let kind = kinds[file.name] ?? MediaKind(guessing: file)
+            var kind = kinds[file.name] ?? MediaKind(guessing: file)
             if kind.findings.contains(.nothingInside) {
                 nothing = .nothingInside
                 continue
             }
             isAllNothing = false
-            let ways = ways(of: kind, file, settings, decodes: kind.picture.flatMap { $0.needsTest ? decodes($0) : true })
+            var ways = Self.ways(of: kind, file, settings, decodes: kind.picture.flatMap { $0.needsTest ? decodes($0) : true })
+            // Only its name says that the file is not for the player. Without the method for such files it is taken for what its
+            // format says, as it always was: the name may be wrong
+            if kinds[file.name] == nil, MediaKind.isNamedAgainstItsWord(file), !ways.contains(where: settings.methods.contains) {
+                kind = MediaKind(believingTheWordOf: file)
+                ways = Self.ways(of: kind, file, settings, decodes: nil)
+            }
             let isOffered = kind.container != .discImage || settings.offersDiscImages
             let enabled = isOffered ? ways.filter { settings.methods.contains($0) } : []
             if enabled.isEmpty {
                 missing.formUnion(ways)
             } else {
-                let isSilent = losesSound(kind)
-                found.append((rank(kind, ways), enabled.map { PlaybackRoute(file: file, method: $0, isSilent: isSilent && $0 == .direct || kind.findings.contains(.noIndex)) }))
+                let isSilent = losesSound(kind), rank = rank(kind, ways)
+                let routes = enabled.map { PlaybackRoute(file: file, method: $0, isSilent: isSilent && $0 == .direct || kind.findings.contains(.noIndex)) }
+                // A file that was expected to play as it is, and does not, has other copies that probably do, and they start much
+                // sooner than a film that is packaged. So what is packaged only after the file itself has failed comes after the
+                // first ways of all copies of its rank, and so does a copy that is packaged in any case.
+                let direct = enabled.firstIndex(of: .direct) ?? -1
+                let later = enabled.indices.filter { $0 > direct && [.packagedCopy, .packagedConvert].contains(enabled[$0]) }
+                found.append((rank, 0, found.count, routes.indices.filter { !later.contains($0) }.map { routes[$0] }))
+                found.append((rank, 1, found.count, later.map { routes[$0] }))
             }
         }
         if let nothing, isAllNothing { return .nothing(nothing) }
         guard !found.isEmpty else { return .setAside(.method(missing)) }
         // Within a rank the order of the copies stays
-        return .play(found.enumerated().sorted { ($0.element.rank, $0.offset) < ($1.element.rank, $1.offset) }.flatMap(\.element.routes))
+        return .play(found.sorted { ($0.rank, $0.part, $0.place) < ($1.rank, $1.part, $1.place) }.flatMap(\.routes))
     }
 
     /// Whole copies that play without converting go first, then those that need it, then damaged ones.
@@ -94,7 +107,9 @@ enum MethodRouter {
         switch kind.container {
         case .mp4, .quickTime: return boxed(kind, file, settings, decodes: decodes, packaged: packaged)
         case .transport: return canBeListed(kind) ? [.transport] + packaged : packaged
-        case .matroska: return packaged
+        // WebM is Matroska for VP8, VP9 and AV1. Copying is tried for nothing, but for AV1 on a phone that decodes it, and a film
+        // that is converted leaves such pictures as they are too
+        case .matroska: return kind.picture == nil && isWebM(file) ? [.packagedConvert] : packaged
         case .discImage: return kind.findings.contains(.pspDisc) ? packaged : [.packagedConvert]
         // The picture decides once it is known. Until then: these hardly ever hold one that can be copied
         case .avi, .windowsMedia, .flash, .ogg, .mpegProgram, .realMedia: return kind.picture == nil ? [.packagedConvert] : packaged
@@ -130,6 +145,9 @@ enum MethodRouter {
         let isIndexedFirst = isLarge && causes.contains(.largeIndex) || bitrate >= settings.heavyFrom && causes.contains(.heavy)
         return isIndexedFirst ? indexed + [.direct] + packaged : [.direct] + indexed + packaged
     }
+
+    /// By its name or the word of the Archive. What is inside is not known then.
+    static func isWebM(_ file: ArchiveFile) -> Bool { file.format == "WebM" || file.name.lowercased().hasSuffix(".webm") }
 
     /// `IndexedSession` looks again and refuses what it cannot carry. This saves the attempt.
     private static func canBeIndexed(_ kind: MediaKind, _ file: ArchiveFile) -> Bool {

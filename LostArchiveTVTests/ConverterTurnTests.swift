@@ -50,6 +50,64 @@ struct ConverterTurnTests {
         #expect(diary.all == ["one begins", "one ends", "one rests", "two begins", "two ends"])
     }
 
+    /// Preparing a film takes a turn for its header and one for each of its first pieces. Between them another film must not get the
+    /// turn only because it has waited longer: the first one would rest, and build its decoder and encoder three times.
+    @Test func filmThatAsksAgainAtOnce_keepsTheTurn_andRestsOnce() async throws {
+        let turns = ConverterTurn(), diary = Diary()
+        let one = await film("one", .stock, turns, diary), two = await film("two", .stock, turns, diary)
+        let first = Task {
+            for part in 1...3 { try await turns.run(one, work("one \(part)", .milliseconds(40), diary)) }
+        }
+        try await diary.wait(for: "one 1 begins")
+        try await turns.run(two, work("two", .milliseconds(10), diary))
+        try await first.value
+
+        #expect(diary.all == ["one 1 begins", "one 1 ends", "one 2 begins", "one 2 ends", "one 3 begins", "one 3 ends", "one rests", "two begins", "two ends"])
+    }
+
+    /// Not without end.
+    @Test func filmThatKeepsAsking_letsItsEqualsGoAfterAWhile() async throws {
+        let turns = ConverterTurn(keeps: (.milliseconds(60), .milliseconds(150))), diary = Diary()
+        let one = await film("one", .neighbour, turns, diary), two = await film("two", .neighbour, turns, diary)
+        let first = Task {
+            for part in 1...12 { try await turns.run(one, work("one \(part)", .milliseconds(40), diary)) }
+        }
+        try await diary.wait(for: "one 1 begins")
+        try await turns.run(two, work("two", .milliseconds(10), diary))
+        let before = diary.all
+        try await first.value
+
+        #expect(before.contains("one 2 ends") && !before.contains("one 9 begins"), "\(before)")
+        #expect(diary.all.filter { $0 == "one rests" }.count == 1 && diary.all.last == "one 12 ends")
+    }
+
+    /// The film on screen and the one that is saved from the trim screen are of one rank, and neither may wait for the other's
+    /// hundreds of pieces.
+    @Test func filmsOfTheScreen_takeTurnsPieceByPiece() async throws {
+        let turns = ConverterTurn(), diary = Diary()
+        let clip = await film("clip", .current, turns, diary), screen = await film("screen", .current, turns, diary)
+        let first = Task {
+            for part in 1...3 { try await turns.run(clip, work("clip \(part)", .milliseconds(40), diary)) }
+        }
+        try await diary.wait(for: "clip 1 begins")
+        try await turns.run(screen, work("screen", .milliseconds(10), diary))
+        try await first.value
+
+        #expect(Array(diary.all.prefix(4)) == ["clip 1 begins", "clip 1 ends", "clip rests", "screen begins"], "\(diary.all)")
+    }
+
+    /// And never before a film that matters more.
+    @Test func filmOnScreen_goesBeforeOneThatKeepsTheTurn() async throws {
+        let turns = ConverterTurn(keeps: (.seconds(2), .seconds(10))), diary = Diary()
+        let stock = await film("stock", .stock, turns, diary), screen = await film("screen", .current, turns, diary)
+        try await turns.run(stock, work("stock", .milliseconds(10), diary))
+        let began = ContinuousClock.now
+        try await turns.run(screen, work("screen", .milliseconds(10), diary))
+
+        #expect(ContinuousClock.now - began < .seconds(1), "It waited for a film in the stock that might have asked again")
+        #expect(diary.all == ["stock begins", "stock ends", "stock rests", "screen begins", "screen ends"])
+    }
+
     @Test func filmOnScreen_doesNotWait_andTheOtherOneGoesOnLater() async throws {
         let turns = ConverterTurn(), diary = Diary()
         let beside = await film("beside", .neighbour, turns, diary), screen = await film("screen", .current, turns, diary)

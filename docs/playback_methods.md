@@ -27,6 +27,10 @@ The packaged methods exist only when the library is part of the build (`Packager
 `VideoResolver` gives each video a list of `PlaybackSource`, best first: a file, a method and the addresses. With direct alone the
 list is what it always was. Otherwise `MethodRouter.routes` orders the methods of each copy by what `MediaKind` says about the file.
 
+Within a rank the copies keep their order, with one exception: what is packaged only after the file itself has failed comes after
+the direct and indexed ways of all copies of that rank. A favorite keeps the file that was saved as its first copy, and when that
+one does not play, the item's other copies start in under 2 s, where packaging the first one took 4 to 5 s.
+
 | Field | Direct source | Stored source |
 | --- | --- | --- |
 | `directURL` | One server | None |
@@ -184,6 +188,11 @@ trim screen, only files that iOS plays count.
 
 - The guess is made from format and name. A `.mkv` whose pictures would have to be converted is offered with `.packagedCopy` alone too, and set aside
   when it was tried. An AVI or WebM file waits for `.packagedConvert`, also when its pictures could be copied.
+- The Archive calls pictures "MPEG4" and "h.264" in whatever file they are, and the release offers every file with such a word. When
+  the name says AVI, DivX, Windows Media, Flash, Ogg, MPEG or RealMedia, the name is believed, and with `.packagedConvert` on the film
+  is converted at once. Sent to the player first, each such film kept a player busy until it gave up, and in a feed of them 183 of
+  208 swipes found a film that was not prepared. Without `.packagedConvert` such a file is taken for what its word says, as in the release.
+  A name that lies the other way (an AVI named `.mp4`) still goes to the player first and is found by the probe or by its failure.
 - An upload of such a kind beside a copy that iOS plays is no video of its own. It is the last copy, for when the others fail.
 - RealMedia counts only when the item has no other video: it is nearly always a tiny copy.
 - Sound files are none of these ("Ogg Vorbis"). An item without a video is known from its list of files, and nothing is loaded for it.

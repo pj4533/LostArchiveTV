@@ -60,6 +60,6 @@ extension PackagedFilm: PlayableFilm {
         }
     }
     func finish() { close() }
-    func converterMemory() -> (held: Int, room: Int) { (converterBytes, converterRoom) }
+    func converterMemory() async -> (held: Int, room: Int) { (await converterBytesOfAll(), converterRoom) }
 }
 #endif

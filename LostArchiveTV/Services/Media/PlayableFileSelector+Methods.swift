@@ -24,8 +24,7 @@ extension PlayableFileSelector {
     /// The packaged methods that can be expected to play the file, best first.
     private static func packagedWays(of kind: MediaKind, _ file: ArchiveFile, _ settings: MethodRouter.Settings) -> [PlaybackMethod] {
         // The router takes WebM for Matroska, which it is. But it is made for VP8, VP9 and AV1, and most iPhones decode none of them
-        let isWebM = file.format == "WebM" || file.name.lowercased().hasSuffix(".webm")
-        return MethodRouter.ways(of: kind, file, settings, decodes: isWebM ? false : nil).filter { $0 == .packagedCopy || $0 == .packagedConvert }
+        return MethodRouter.ways(of: kind, file, settings, decodes: MethodRouter.isWebM(file) ? false : nil).filter { $0 == .packagedCopy || $0 == .packagedConvert }
     }
 
     /// The files that count as videos. RealMedia is for items without any other: usually it is a tiny copy that somebody made for
