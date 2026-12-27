@@ -354,6 +354,29 @@ extension QueueSuites {
             await session.end()
         }
 
+        /// The next fragments of the film on screen do not wait for the end of the one before: each is only a request or two, and a film with
+        /// a high bit rate fell behind. A film in the stock leaves the connections to others.
+        @Test(arguments: [(StorePriority.current, 3), (.stock, 1)]) func onlyTheFilmOnScreen_loadsSeveralFragmentsAtATime(priority: StorePriority, count: Int) async throws {
+            let film = try await RepeatedFilm(times: 20, ballast: 500_000), isStuck = OSAllocatedUnfairLock(initialState: false)
+            let (session, web) = try await IndexedSession.serving(film.data) { _ in isStuck.withLock { $0 } ? .silence : .content }
+            session.use(priority)
+            #expect(try await session.film().plan.pieces.count == film.keyframes.count)
+            isStuck.withLock { $0 = true }
+            let asking = Task { try await #require(await session.answer(for: FragmentPlaylist.pieceName(10))).next() }
+            /// The fragments whose middle somebody has asked for.
+            func asked() -> [Int] {
+                (10..<20).filter { piece in
+                    let middle = (film.keyframes[piece] + film.keyframes[piece + 1]) / 2
+                    return web.requests.contains { $0.range.contains(middle) && $0.range.count < 2_000_000 }
+                }
+            }
+            await eventually("asks for \(count)") { asked().count >= count }
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(asked() == Array(10..<10 + count))
+            asking.cancel()
+            await session.end()
+        }
+
         /// The server says nothing any more, and what was in memory is gone. Nobody may take such a film for ready, or for broken.
         @Test func droppedFragments_areMissing_untilTheyAreMadeAgain() async throws {
             let film = try await RepeatedFilm(times: 20, ballast: 500_000), isSilent = OSAllocatedUnfairLock(initialState: false)

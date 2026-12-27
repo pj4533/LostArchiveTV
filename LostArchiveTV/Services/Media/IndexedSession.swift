@@ -33,6 +33,8 @@ actor IndexedSession: StoredFilm {
 
     /// Of the fragments themselves. Their bytes are in the store as well, and there also on disk.
     private static let mostMadeBytes = 12_000_000
+    /// Fragments of the film on screen that are made at the same time.
+    private static let mostJobs = 3
 
     private final class Job {
         let task: Task<Data, Error>
@@ -198,6 +200,7 @@ actor IndexedSession: StoredFilm {
         let film = try await film()
         let job = try job(piece, film), id = UUID()
         job.waiting.insert(id)
+        loadAhead()
         return try await withTaskCancellationHandler {
             try await job.task.value
         } onCancel: {
@@ -208,6 +211,8 @@ actor IndexedSession: StoredFilm {
     private func leave(_ piece: Int, _ id: UUID) {
         guard let job = jobs[piece], job.waiting.remove(id) != nil, job.waiting.isEmpty else { return }
         stop(piece)
+        // What was begun ahead of it was for the same player
+        for (number, job) in jobs where job.waiting.isEmpty { stop(number) }
     }
 
     private func stop(_ piece: Int) { jobs.removeValue(forKey: piece)?.task.cancel() }
@@ -246,14 +251,18 @@ actor IndexedSession: StoredFilm {
         Logger.network.error("Fragment \(piece) cannot be made: \(String(describing: error), privacy: .public)")
     }
 
-    /// One after the other, and only while nothing that the player waits for is loading.
+    /// In the order of the film. For the film on screen a few at a time: a fragment of a second or two is one or two requests, and a film
+    /// with a high bit rate falls behind when every one of them waits for the end of the one before. The store asks in the order that
+    /// the fragments were begun, so what the player waits for comes first. Films in the stock leave the connections to others.
     private func loadAhead() {
-        guard let lastAsked, jobs.isEmpty, !isEnded, let opening else { return }
+        guard lastAsked != nil, !isEnded, let opening else { return }
         Task {
-            guard let film = try? await opening.value, jobs.isEmpty, self.lastAsked == lastAsked else { return }
-            let next = (lastAsked..<film.plan.pieces.count).first { !built.contains($0) }
-            guard let next, isNear(next, film) else { return }
-            _ = try? job(next, film)
+            guard let film = try? await opening.value else { return }
+            let most = priority.withLock { $0 } == .current ? Self.mostJobs : 1
+            while let lastAsked, !isEnded, jobs.count < most {
+                let next = (lastAsked..<film.plan.pieces.count).first { !built.contains($0) && jobs[$0] == nil }
+                guard let next, isNear(next, film), (try? job(next, film)) != nil else { return }
+            }
         }
     }
 

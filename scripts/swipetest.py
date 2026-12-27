@@ -29,12 +29,13 @@ run options:
                                  keys. Only for home. Unless told otherwise it rests 25 s and then flicks 240 times, both ways, one
                                  swipe every 0.6 s
   --kinds K,K                    with --fixed: play another list, of these kinds of film in turn: ordinary, soundApart, largeIndex,
-                                 heavy, relabelled. Unless told otherwise it flicks 156 times in runs of 6, 12 and 8, two swipes
+                                 heavy, middle, relabelled. Unless told otherwise it flicks 156 times in runs of 6, 12 and 8, two swipes
                                  a second, with a rest after each run
   --methods M,M                  let the app play in these ways: direct, indexed, packagedCopy ... (Debug builds only; default:
                                  what the build has switched on)
   --indexed C,C                  play these kinds through their index first: soundApart, largeIndex, heavy, relabelled ...
                                  (Debug builds only)
+  --heavy-from N                 megabits a second from which a film is heavy (Debug builds only; default: that of the build)
   --app PATH                     test this LATV.app instead of the one in .build, to compare two builds
   --network cellular|low         make the app believe it is on cellular or in Low Data Mode (Debug builds only)
   --video                        record the screen to run.mp4, to look at the page animation
@@ -277,7 +278,8 @@ def is_ready(events, direction):
 
 def switches(args):
     """Launch arguments that `PlaybackSwitches` reads."""
-    return [*(["-Methods", args.methods] if args.methods else []), *(["-Indexed", args.indexed] if args.indexed is not None else [])]
+    return [*(["-Methods", args.methods] if args.methods else []), *(["-Indexed", args.indexed] if args.indexed is not None else []),
+            *(["-HeavyFrom", str(args.heavy_from)] if args.heavy_from else [])]
 
 
 def run(args):
@@ -310,7 +312,7 @@ def drive(args, udid, out):
             drv.record()
         drv.note("begin " + json.dumps({"feed": args.feed, "mode": args.mode, "plan": args.plan, "every": args.every, "app": APP,
                                          "fixed": fixedfeed.version(args.kinds) if args.fixed else None,
-                                         "methods": args.methods, "indexed": args.indexed, "load": round(os.getloadavg()[0], 1),
+                                         "methods": args.methods, "indexed": args.indexed, "heavy_from": args.heavy_from, "load": round(os.getloadavg()[0], 1),
                                          "launched": launched}))
         time.sleep(args.rest)
         steps = [s for tok in args.plan.split() for s in [tok[0]] * int((tok.split("*") + ["1"])[1])]
@@ -713,6 +715,7 @@ def main():
     p.add_argument("--kinds", type=fixedfeed.kinds_of, default=())
     p.add_argument("--methods")
     p.add_argument("--indexed")
+    p.add_argument("--heavy-from", type=float)
     p.add_argument("--app")
     p.add_argument("--video", action="store_true")
     args = p.parse_args()

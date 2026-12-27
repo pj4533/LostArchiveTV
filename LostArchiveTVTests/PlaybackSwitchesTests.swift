@@ -29,6 +29,11 @@ struct PlaybackSwitchesTests {
         let settings = settings(["LATV", "-Methods", "direct,indexed", "-Indexed", "soundApart, heavy"])
         #expect(settings.methods == [.direct, .indexed])
         #expect(settings.indexed == [.soundApart, .heavy])
+        #expect(settings.heavyFrom == PlaybackSwitches.heavyFrom)
+        #expect(self.settings(["LATV", "-HeavyFrom", "4"]).heavyFrom == 4_000_000)
+        for wrong in ["", "0", "-1", "many"] {
+            #expect(self.settings(["-HeavyFrom", wrong]).heavyFrom == PlaybackSwitches.heavyFrom)
+        }
     }
 
     @Test func unusableArguments_leaveNoVideoWithoutAWay() {

@@ -270,7 +270,10 @@ struct VideoResolver: Sendable {
         case .play(let routes):
             return routes.flatMap { route -> [PlaybackSource] in
                 guard route.method != .direct else { return direct.filter { $0.file.name == route.file.name } }
-                guard let (all, download) = places(route.file) else { return [] }
+                guard let (places, download) = places(route.file) else { return [] }
+                // From the server that is faster at the moment, as for the player
+                let quickest = direct.filter { $0.file.name == route.file.name }.compactMap(\.directURL)
+                let all = quickest + places.filter { !quickest.contains($0) }
                 return [.stored(file: route.file, method: route.method, mirrors: all, download: download,
                                 needsPieces: route.method != .indexed || !MethodRouter.isReadWhole(kinds[route.file.name]))]
             }
