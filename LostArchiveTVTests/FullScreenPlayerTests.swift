@@ -291,4 +291,19 @@ extension QueueSuites.PlayerAccessibilityTests {
         coordinator.playerViewController(controller, willEndFullScreenPresentationWithAnimationCoordinator: Transition(isCancelled: false))
         #expect(!controller.showsPlaybackControls)
     }
+
+    /// A film without its black bars fills its view. The system's full screen has another shape, where that would cut the picture.
+    @Test(arguments: [false, true])
+    func theSystemsFullScreen_showsTheWholeFile(isCancelled: Bool) {
+        let controller = AVPlayerViewController()
+        let coordinator = PlayerSurface.Coordinator(PlayerSurface(player: AVPlayer(), controls: .active, isWide: false, fills: true) {})
+        coordinator.update(controller)
+        #expect(controller.videoGravity == .resizeAspectFill)
+        coordinator.playerViewController(controller, willBeginFullScreenPresentationWithAnimationCoordinator: Transition(isCancelled: isCancelled))
+        #expect(controller.videoGravity == (isCancelled ? .resizeAspectFill : .resizeAspect))
+        coordinator.update(controller)
+        #expect(controller.videoGravity == (isCancelled ? .resizeAspectFill : .resizeAspect))
+        coordinator.playerViewController(controller, willEndFullScreenPresentationWithAnimationCoordinator: Transition(isCancelled: false))
+        #expect(controller.videoGravity == .resizeAspectFill)
+    }
 }

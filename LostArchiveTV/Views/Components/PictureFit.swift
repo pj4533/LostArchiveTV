@@ -56,7 +56,8 @@ struct PicturePlace<Content: View>: View {
     let isCurrent: Bool
     /// The player shows its picture.
     let hasPicture: Bool
-    @ViewBuilder let content: (_ fills: Bool) -> Content
+    /// - Parameter raised: how far the lower edge of the video's view is above that of its place.
+    @ViewBuilder let content: (_ fills: Bool, _ raised: CGFloat) -> Content
 
     @Environment(\.pagesAreStill) private var pagesAreStill
     @State private var shown = ShownCrop()
@@ -66,7 +67,7 @@ struct PicturePlace<Content: View>: View {
             let shown = shown.next(ShownCrop(file: slot.video?.mp4File.name, area: geometry.size, crop: slot.crop), isCurrent: isCurrent,
                                    areStill: pagesAreStill, showsFilm: hasPicture || slot.picture != nil)
             let place = PictureFit.place(shown.crop, in: CGRect(origin: .zero, size: geometry.size))
-            ZStack { content(place.fills) }
+            ZStack { content(place.fills, geometry.size.height - place.frame.maxY) }
                 .frame(width: place.frame.width, height: place.frame.height)
                 .offset(x: place.frame.minX, y: place.frame.minY)
                 .onChange(of: shown, initial: true) { self.shown = shown }

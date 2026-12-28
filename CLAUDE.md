@@ -129,6 +129,7 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - **WidePlayerControls**: The player's controls on a phone on its side, where those of AVKit are off: nobody can tell whether AVKit shows its own. **PlayerRemote** is what they do
 - **QueuePagerView**: The pages and the swipe gesture. **QueueVideoView** is the video of one page
 - **PictureFit**, **PicturePlace**: Make the picture, not the file, as large as the layout allows. The video does not grow while somebody watches
+- **PlayerHost**: Holds the system player of a page and says where its controls go upright. Without it they depend on where the page was built
 - **SearchFeedView**, **FavoritesFeedView**, **SimilarView**: The lists that open a player
 - **VideoTrimView**: The trim screen. **TrimTimelineView** is its strip with handles, zoom and VoiceOver, **TrimStripGestures** its recognisers
 - **HomeTab**: The home feed under the loading screen

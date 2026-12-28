@@ -51,6 +51,14 @@ less than 2% is won, the view has the whole place and the video fits in it.
 - On a phone on its side the place is the whole screen. Pictures wider than about 1.87 to 1 reach the rounded corners and the Dynamic Island.
 - An upright phone shows films with bars at the sides larger. Bars at top and bottom make no difference there.
 
+## The controls of the system, upright
+
+The system lays its controls out in the safe area of the player's view, and `PlayerHost` says what that is: nothing at the top, and
+at the bottom the height of the tab bar, counted from the lower edge of the square. So the time line is at the same height for every
+film, also in the lower view of a film with bars at the sides, and clear of the buttons beside the video. Without it the player kept
+the safe area of the place where its page was laid out last, which was another one for the first video, after a swipe forward and
+after a swipe back.
+
 ## When the size changes
 
 It does not grow while somebody watches. A page takes a new crop while it is off screen, while it shows nothing of the film yet, when its place
@@ -62,7 +70,7 @@ that part at once, with a visible change. During a swipe it waits until the page
 
 ## What shows the whole file
 
-The trim screen, the saved clip and the full screen of the system.
+The trim screen, the saved clip and the full screen of the system. For that the player fits the file again while it is open.
 
 ## Known limits
 
@@ -73,7 +81,8 @@ The trim screen, the saved clip and the full screen of the system.
 - A larger scene that is less than one line of a small picture larger, 0.9% of the height at 160 by 110, can lose up to 0.4% at each edge.
 - In a wide window with the UI shown, the tab bar lies on the captions of the system. One tap hides it. That was so before.
 - The system places captions in the view of the player, so they can lie partly on the picture.
-- On an upright phone the time line of the system is higher for a film with bars at the sides, and touches the lower edge of the play button.
+- On an upright phone the view of a film with bars at the sides begins below the upper edge of the square, so the system's upper
+  buttons lie on the picture, about 50 points lower than for other films. Nothing public moves them out of the player's view.
 
 ## Checking it
 
