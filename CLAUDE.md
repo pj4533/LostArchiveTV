@@ -14,6 +14,7 @@ It supports the current iOS and one version back, now 27 and 26. When a new iOS 
 - **Favorites**: saved videos, newest first, that play as a feed of their own
 - **Trim**: save a part of a video to Photos
 - **Double speed** while a finger is held on the video
+- **Full screen**: on its side, the phone shows nothing but the video after one tap
 - **Settings**: presets, starting videos at the beginning, a buffer display
 - Analytics with Mixpanel
 
@@ -122,6 +123,9 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 ### UI Components
 - **ContentView**: The three tabs, and the Similar screens on top of them
 - **SwipeablePlayerView**: The player of every feed. **SwipeableVideoView** wraps it for Home, with the error screen
+- **PlayerLayout**: Where the video and the UI go. On a phone on its side the video has the whole screen and the UI lies on top of it
+- **PlayerUIState**: Whether that UI is shown. One tap on the video hides all of it, and the next brings all of it back. There is one for each `AppContainer`. Whatever is new on the player needs `.hidesWithPlayerUI()`, or it stays on the picture
+- **WidePlayerControls**: The player's controls on a phone on its side, where those of AVKit are off: nobody can tell whether AVKit shows its own. **PlayerRemote** is what they do
 - **QueuePagerView**: The pages and the swipe gesture. **QueueVideoView** is the video of one page
 - **SearchFeedView**, **FavoritesFeedView**, **SimilarView**: The lists that open a player
 - **VideoTrimView**: The trim screen. **TrimTimelineView** is its strip with handles, zoom and VoiceOver, **TrimStripGestures** its recognisers

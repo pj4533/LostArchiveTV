@@ -14,6 +14,8 @@ struct QueueVideoView: View {
     /// Whether the view of a new player may be built now. It takes about two frames, which the moving pages need.
     var mayBuild = true
     var isOffline = false
+    /// For a phone on its side.
+    var insets = PlayerInsets()
     var hasBackButton = false
     let queue: PlaybackQueue
     /// Offered when the video cannot be played.
@@ -22,6 +24,8 @@ struct QueueVideoView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var pictureOf: ObjectIdentifier?
     @State private var built: ObjectIdentifier?
+
+    private var isWide: Bool { PlayerLayout.isWide(verticalSizeClass) }
 
     private var hasPicture: Bool {
         guard let player = slot.player else { return false }
@@ -32,10 +36,10 @@ struct QueueVideoView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            VideoPlacement(isWide: PlayerLayout.isWide(verticalSizeClass), hasBackButton: hasBackButton) {
+            VideoPlacement(isWide: isWide, sideMargin: insets.sideMargin) {
                 ZStack {
                     if let player = slot.player, mayBuild || built == ObjectIdentifier(player) {
-                        PlayerSurface(player: player, controls: controls) { [weak slot] in
+                        PlayerSurface(player: player, controls: controls, isWide: isWide) { [weak slot] in
                             // The picture of a player that is still on its way to the start would be the wrong one
                             guard slot?.player === player else { return }
                             pictureOf = ObjectIdentifier(player)
@@ -48,30 +52,114 @@ struct QueueVideoView: View {
                         .opacity(hasPicture ? 0 : 1)
                         .animation(.easeOut(duration: 0.15), value: hasPicture)
                         .allowsHitTesting(false)
-                    if isCurrent, !slot.isReady {
-                        SlotStatusView(slot: slot, isOffline: isOffline, tryAnother: canTryAnother ? { queue.advance() } : nil)
-                    }
+                }
+            }
+
+            if isWide {
+                WideScrims(insets: insets, hasBackButton: hasBackButton)
+                    .hidesWithPlayerUI()
+            }
+
+            PlayerTapLayer()
+
+            // Stands in for the picture, so it stays when the UI is hidden
+            VideoPlacement(isWide: isWide, sideMargin: insets.sideMargin) {
+                if isCurrent, !slot.isReady {
+                    SlotStatusView(slot: slot, isOffline: isOffline, tryAnother: canTryAnother ? { queue.advance() } : nil)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
     }
 }
 
-/// The system player with its controls, which reports when it has a picture.
-private struct PlayerSurface: UIViewControllerRepresentable {
-    let player: AVPlayer
-    let controls: PageControls
-    let onPicture: @MainActor () -> Void
+/// Darkens the picture behind the details and the buttons. Old films are often bright.
+private struct WideScrims: View {
+    let insets: PlayerInsets
+    let hasBackButton: Bool
 
-    final class Coordinator {
-        var observation: NSKeyValueObservation?
+    var body: some View {
+        GeometryReader { page in
+            let place = PlayerLayout.wide(in: page.size, insets: insets, hasBackButton: hasBackButton)
+            HStack(spacing: 0) {
+                scrim(from: .leading, to: .trailing)
+                    .frame(width: place.details.maxX + 64)
+                Spacer(minLength: 0)
+                scrim(from: .trailing, to: .leading)
+                    .frame(width: page.size.width - place.buttons.minX + 48)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    private func scrim(from start: UnitPoint, to end: UnitPoint) -> some View {
+        LinearGradient(stops: [.init(color: .black.opacity(0.7), location: 0), .init(color: .black.opacity(0.6), location: 0.6),
+                               .init(color: .clear, location: 1)], startPoint: start, endPoint: end)
+    }
+}
+
+/// The system player with its controls, which reports when it has a picture.
+///
+/// The controls come and go as they like, and nobody can tell whether they are there. When the phone lies on its side, one tap
+/// has to hide everything, so there `WidePlayerControls` takes their place.
+struct PlayerSurface: UIViewControllerRepresentable {
+    let player: AVPlayer
+    let controls: PageControls
+    let isWide: Bool
+    let onPicture: @MainActor () -> Void
+
+    final class Coordinator: NSObject, AVPlayerViewControllerDelegate {
+        var observation: NSKeyValueObservation?
+        var surface: PlayerSurface
+        /// The system's own full screen, opened from its controls. It needs them for the way back.
+        private var isFullScreen = false
+
+        init(_ surface: PlayerSurface) { self.surface = surface }
+
+        func update(_ controller: AVPlayerViewController) {
+            let settings = PlayerSurface.settings(surface.controls, isWide: surface.isWide && !isFullScreen)
+            if controller.showsPlaybackControls != settings.controls { controller.showsPlaybackControls = settings.controls }
+            // Both ask the player for its place whenever it starts or stops, and a player that has just done so takes up to
+            // 40 ms to answer. Landing on the next video stops this one, so they end when a finger begins to move the page.
+            if controller.updatesNowPlayingInfoCenter != settings.nowPlaying { controller.updatesNowPlayingInfoCenter = settings.nowPlaying }
+            // Looks for text and people in paused pictures, which would also be those of the neighbours
+            if controller.allowsVideoFrameAnalysis != settings.frameAnalysis { controller.allowsVideoFrameAnalysis = settings.frameAnalysis }
+        }
+
+        func playerViewController(_ controller: AVPlayerViewController,
+                                  willBeginFullScreenPresentationWithAnimationCoordinator coordinator: any UIViewControllerTransitionCoordinator) {
+            isFullScreen = true
+            coordinator.animate(alongsideTransition: nil) { context in
+                guard context.isCancelled else { return }
+                self.isFullScreen = false
+                self.update(controller)
+            }
+        }
+
+        func playerViewController(_ controller: AVPlayerViewController,
+                                  willEndFullScreenPresentationWithAnimationCoordinator coordinator: any UIViewControllerTransitionCoordinator) {
+            coordinator.animate(alongsideTransition: nil) { context in
+                // Pulled down and let go again
+                guard !context.isCancelled else { return }
+                self.isFullScreen = false
+                self.update(controller)
+            }
+        }
+    }
+
+    /// Frame analysis puts a button on a paused picture, also without controls. A tap could not hide it.
+    static func settings(_ controls: PageControls, isWide: Bool) -> (controls: Bool, nowPlaying: Bool, frameAnalysis: Bool) {
+        (controls != .none && !isWide, controls == .active, controls == .active && !isWide)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
-        update(controller)
+        controller.delegate = context.coordinator
+        controller.videoGravity = .resizeAspect
+        context.coordinator.update(controller)
         controller.view.backgroundColor = .clear
         controller.player = player
         context.coordinator.observation = controller.observe(\.isReadyForDisplay, options: [.initial, .new]) { controller, _ in
@@ -82,17 +170,8 @@ private struct PlayerSurface: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
-        update(controller)
-    }
-
-    private func update(_ controller: AVPlayerViewController) {
-        let hasControls = controls != .none, isActive = controls == .active
-        if controller.showsPlaybackControls != hasControls { controller.showsPlaybackControls = hasControls }
-        // Both ask the player for its place whenever it starts or stops, and a player that has just done so takes up to
-        // 40 ms to answer. Landing on the next video stops this one, so they end when a finger begins to move the page.
-        if controller.updatesNowPlayingInfoCenter != isActive { controller.updatesNowPlayingInfoCenter = isActive }
-        // Looks for text and people in paused pictures, which would also be those of the neighbours
-        if controller.allowsVideoFrameAnalysis != isActive { controller.allowsVideoFrameAnalysis = isActive }
+        context.coordinator.surface = self
+        context.coordinator.update(controller)
     }
 
     static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: Coordinator) {
@@ -156,10 +235,14 @@ struct SlotStatusView: View {
     var body: some View {
         VStack(spacing: 12) {
             if let explanation = Self.explanation(slot.state) {
-                Image(systemName: "film")
-                    .font(.largeTitle)
-                Text(explanation)
-                    .multilineTextAlignment(.center)
+                // Only the button takes touches. A tap on the rest is one on the video.
+                Group {
+                    Image(systemName: "film")
+                        .font(.largeTitle)
+                    Text(explanation)
+                        .multilineTextAlignment(.center)
+                }
+                .allowsHitTesting(false)
                 if let tryAnother {
                     Button("Try Another Video", action: tryAnother)
                         .buttonStyle(.bordered)
@@ -188,6 +271,10 @@ struct SlotStatusView: View {
             do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
             isVisible = true
         }
+    }
+
+    static func hasText(_ slot: QueueSlot, isOffline: Bool) -> Bool {
+        !slot.isReady && (isOffline || slot.isSlow || explanation(slot.state) != nil)
     }
 
     /// Nil while there is still something to wait for.

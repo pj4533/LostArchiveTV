@@ -76,6 +76,29 @@ final class QueueSlot: ObservableObject, Identifiable {
 
     // MARK: - Bookkeeping, for the queue only
 
+    /// It is on screen and has its player. So what the player says about sound and speed is what the user chose.
+    private var isOnAir = false
+    /// Kept for a visit later and for another player.
+    private var isSilenced = false
+    private var speed: Float = 1
+
+    /// Every player starts out silent, and is so again when the user has left the video.
+    func goOnAir() {
+        guard !isOnAir, let player else { return }
+        isOnAir = true
+        player.isMuted = isSilenced
+        // A player keeps its own
+        if speed != 1 { player.defaultRate = speed }
+    }
+
+    /// Before the queue silences the player or lets go of it.
+    func goOffAir() {
+        guard isOnAir, let player else { return }
+        isOnAir = false
+        isSilenced = player.isMuted
+        speed = player.defaultRate
+    }
+
     /// Order of planning, across the whole session.
     let number: Int
     /// The user has seen this slot, so its place in the feed is fixed.
@@ -313,6 +336,7 @@ final class QueueSlot: ObservableObject, Identifiable {
         observer?.invalidate()
         observer = nil
         forwardBuffer = 0
+        goOffAir()
         player?.pause()
         player?.replaceCurrentItem(with: nil)
         player = nil
