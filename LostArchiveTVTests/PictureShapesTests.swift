@@ -4,6 +4,7 @@
 //
 
 import AVFoundation
+import AVKit
 import Foundation
 import os
 import SwiftUI
@@ -240,6 +241,66 @@ struct PictureShapesTests {
         // A film that is wide itself, also next to the camera
         let wide = BarredPicture(file: CGSize(width: 854, height: 364), picture: CGRect(x: 0, y: 0, width: 854, height: 364))
         #expect(try await picture(on: page, isWide: true, crop: false, wide).width > 872)
+    }
+
+    /// The system player of an upright page under a status bar and a tab bar, with the page laid out at several heights: the pages
+    /// of a feed are laid out above and below the screen, and UIKit does not look again when they are moved onto it.
+    /// - Returns: for each height, where the player's view is on the page and the safe area that the system lays its controls out in.
+    private func systemPlayer(on page: CGSize, crop: Bool, at heights: [CGFloat], _ film: BarredPicture) async throws -> [(frame: CGRect, safe: UIEdgeInsets)] {
+        let smalls = try await Smalls { _ in crop ? film : nil }, slot = try slot(smalls.shapes())
+        slot.picture = try film.jpeg()
+        if crop { await eventually("known") { slot.crop != nil && !smalls.asked.withLock { $0.isEmpty } } }
+        slot.player = AVPlayer()
+        let queue = PlaybackQueue(source: ListFeedSource(items: { [] }), resolve: { _ in throw CancellationError() })
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: page)
+        window.traitOverrides.verticalSizeClass = .regular
+        defer { window.isHidden = true }
+
+        var found: [(frame: CGRect, safe: UIEdgeInsets)] = []
+        for height in heights {
+            let video = QueueVideoView(slot: slot, isCurrent: false, controls: .active, insets: PlayerInsets(bottom: 83), queue: queue, canTryAnother: false)
+            let root = UIHostingController(rootView: video.environment(PlayerUIState()).offset(y: height).ignoresSafeArea())
+            root.additionalSafeAreaInsets = UIEdgeInsets(top: 20, left: 0, bottom: 83, right: 0)
+            window.rootViewController = root
+            window.isHidden = false
+            var player: AVPlayerViewController?
+            await eventually("built") {
+                window.layoutIfNeeded()
+                player = Self.descendants(of: root).lazy.compactMap { $0 as? AVPlayerViewController }.first
+                return player?.viewIfLoaded?.window != nil
+            }
+            let view = try #require(player?.view)
+            // On the page, whatever its height
+            found.append((view.convert(view.bounds, to: nil).offsetBy(dx: 0, dy: -height), view.safeAreaInsets))
+        }
+        return found
+    }
+
+    private static func descendants(of controller: UIViewController) -> [UIViewController] {
+        controller.children.flatMap { [$0] + descendants(of: $0) }
+    }
+
+    /// The time line of the system is where it is for every film, and clear of the play button: 83 points above the lower edge of
+    /// the square, which the view of a film with bars at its sides does not reach.
+    @Test
+    func upright_theSystemsControlsKeepTheirPlace_whereverThePageWasLaidOut() async throws {
+        let page = CGSize(width: 402, height: 729), square = PlayerLayout.videoFrame(in: page, isWide: false)
+        // On screen, below it, above it, and half under the tab bar
+        let heights: [CGFloat] = [0, 729, -729, 250]
+        let film = BarredPicture.whole.with { $0.picture = CGRect(x: 80, y: 0, width: 480, height: 360) }
+
+        for player in try await systemPlayer(on: page, crop: false, at: heights, film) {
+            #expect(abs(player.frame.minY - square.minY) < 1 && abs(player.frame.height - square.height) < 1, "\(player.frame)")
+            #expect(player.safe == UIEdgeInsets(top: 0, left: 0, bottom: 83, right: 0))
+        }
+        for player in try await systemPlayer(on: page, crop: true, at: heights, film) {
+            #expect(abs(player.frame.height - 400 * 3 / 4) < 4 && abs(player.frame.midY - square.midY) < 1, "\(player.frame)")
+            // Above the lower edge of the square, as for the whole file
+            #expect(abs(player.frame.maxY - player.safe.bottom - (square.maxY - 83)) < 1, "\(player)")
+            #expect(player.safe.top == 0 && player.safe.left == 0 && player.safe.right == 0)
+        }
     }
 
     @Test

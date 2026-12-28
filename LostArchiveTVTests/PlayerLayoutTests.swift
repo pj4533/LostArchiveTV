@@ -65,6 +65,17 @@ struct PlayerLayoutTests {
         #expect(drawn.height > 100)
     }
 
+    /// See `PlayerHost`.
+    @Test
+    func theSystemsTimeLine_isAsFarAboveTheSquare_inALowerView() {
+        #expect(PlayerSurface.clearance(below: 83, raised: 0) == UIEdgeInsets(top: 0, left: 0, bottom: 83, right: 0))
+        #expect(PlayerSurface.clearance(below: 83, raised: 50.5).bottom == 32.5)
+        // A view that ends above the tab bar's height has nothing to keep clear of, and one that sticks out is not asked for more
+        #expect(PlayerSurface.clearance(below: 83, raised: 120) == .zero)
+        #expect(PlayerSurface.clearance(below: 34, raised: -10).bottom == 34)
+        #expect(PlayerSurface.margin(isWide: true) == 0 && PlayerSurface.margin(isWide: false) > 83)
+    }
+
     @Test
     func upright_theVideoStaysWhereItWas() {
         let frame = PlayerLayout.videoFrame(in: CGSize(width: 402, height: 729), isWide: false)

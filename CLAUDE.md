@@ -128,6 +128,7 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - **PlayerUIState**: Whether that UI is shown. One tap on the video hides all of it, and the next brings all of it back. There is one for each `AppContainer`. Whatever is new on the player needs `.hidesWithPlayerUI()`, or it stays on the picture
 - **WidePlayerControls**: The player's controls on a phone on its side, where those of AVKit are off: nobody can tell whether AVKit shows its own. **PlayerRemote** is what they do
 - **QueuePagerView**: The pages and the swipe gesture. **QueueVideoView** is the video of one page
+- **PlayerHost**: Holds the system player of a page and says where its controls go upright. Without it they depend on where the page was built
 - **PictureFit**, **PicturePlace**: Make the picture, not the file, as large as the layout allows. The size never changes while somebody watches
 - **SearchFeedView**, **FavoritesFeedView**, **SimilarView**: The lists that open a player
 - **VideoTrimView**: The trim screen. **TrimTimelineView** is its strip with handles, zoom and VoiceOver, **TrimStripGestures** its recognisers

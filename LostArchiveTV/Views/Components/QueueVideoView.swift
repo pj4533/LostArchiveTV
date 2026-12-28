@@ -38,14 +38,16 @@ struct QueueVideoView: View {
 
             // The whole screen of a phone on its side: a picture that is wide enough reaches both ends of it
             VideoPlacement(isWide: isWide, sideMargin: 0) {
-                PicturePlace(slot: slot, isCurrent: isCurrent, hasPicture: hasPicture) { [slot] fills in
+                PicturePlace(slot: slot, isCurrent: isCurrent, hasPicture: hasPicture) { [slot] fills, raised in
                     if let player = slot.player, mayBuild || built == ObjectIdentifier(player) {
-                        PlayerSurface(player: player, controls: controls, isWide: isWide, fills: fills) { [weak slot] in
+                        PlayerSurface(player: player, controls: controls, isWide: isWide, fills: fills,
+                                      keepsClear: PlayerSurface.clearance(below: insets.bottom, raised: raised)) { [weak slot] in
                             // The picture of a player that is still on its way to the start would be the wrong one
                             guard slot?.player === player else { return }
                             pictureOf = ObjectIdentifier(player)
                             if let slot { SwipeMetrics.event("displayed", ["id": slot.identifier, "slot": "\(slot.number)"]) }
                         }
+                        .padding(.vertical, -PlayerSurface.margin(isWide: isWide))
                         .id(ObjectIdentifier(player))
                         .onAppear { built = ObjectIdentifier(player) }
                     }
@@ -110,6 +112,8 @@ struct PlayerSurface: UIViewControllerRepresentable {
     let isWide: Bool
     /// Whether the edges of the video are cut off to fill the view, see `PictureFit`.
     var fills = false
+    /// What the system's controls keep clear of at the edges of the player's view, upright.
+    var keepsClear = UIEdgeInsets.zero
     let onPicture: @MainActor () -> Void
 
     final class Coordinator: NSObject, AVPlayerViewControllerDelegate {
@@ -117,13 +121,18 @@ struct PlayerSurface: UIViewControllerRepresentable {
         var surface: PlayerSurface
         /// The system's own full screen, opened from its controls. It needs them for the way back.
         private var isFullScreen = false
+        weak var host: PlayerHost?
 
         init(_ surface: PlayerSurface) { self.surface = surface }
 
         func update(_ controller: AVPlayerViewController) {
             let settings = PlayerSurface.settings(surface.controls, isWide: surface.isWide && !isFullScreen)
-            let gravity: AVLayerVideoGravity = surface.fills ? .resizeAspectFill : .resizeAspect
+            // The system's full screen has another shape than the view, and would cut the picture itself off
+            let gravity: AVLayerVideoGravity = surface.fills && !isFullScreen ? .resizeAspectFill : .resizeAspect
             if controller.videoGravity != gravity { controller.videoGravity = gravity }
+            host?.margin = PlayerSurface.margin(isWide: surface.isWide)
+            // Sideways the system shows its controls only on its own full screen, which has its own edges
+            host?.keepsClear = surface.isWide || isFullScreen ? .zero : surface.keepsClear
             if controller.showsPlaybackControls != settings.controls { controller.showsPlaybackControls = settings.controls }
             // Both ask the player for its place whenever it starts or stops, and a player that has just done so takes up to
             // 40 ms to answer. Landing on the next video stops this one, so they end when a finger begins to move the page.
@@ -135,6 +144,7 @@ struct PlayerSurface: UIViewControllerRepresentable {
         func playerViewController(_ controller: AVPlayerViewController,
                                   willBeginFullScreenPresentationWithAnimationCoordinator coordinator: any UIViewControllerTransitionCoordinator) {
             isFullScreen = true
+            if controller.videoGravity != .resizeAspect { controller.videoGravity = .resizeAspect }
             coordinator.animate(alongsideTransition: nil) { context in
                 guard context.isCancelled else { return }
                 self.isFullScreen = false
@@ -158,29 +168,42 @@ struct PlayerSurface: UIViewControllerRepresentable {
         (controls != .none && !isWide, controls == .active, controls == .active && !isWide)
     }
 
+    /// The time line of every upright video lies as far above the lower edge of the video's place as the tab bar is high, which
+    /// keeps it off the buttons beside the video. A view whose lower edge is `raised` above that edge is clear by that much already.
+    static func clearance(below: CGFloat, raised: CGFloat) -> UIEdgeInsets {
+        UIEdgeInsets(top: 0, left: 0, bottom: max(0, below - max(0, raised)), right: 0)
+    }
+
+    /// How far the view of `PlayerHost` reaches beyond the player, above and below. The view of this surface is that much larger.
+    /// Sideways the system's controls are off, and the next page would lie on the buttons of this one.
+    static func margin(isWide: Bool) -> CGFloat { isWide ? 0 : 96 }
+
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeUIViewController(context: Context) -> AVPlayerViewController {
-        let controller = AVPlayerViewController()
+    func makeUIViewController(context: Context) -> PlayerHost {
+        let host = PlayerHost()
+        let controller = host.player
+        context.coordinator.host = host
         controller.delegate = context.coordinator
         context.coordinator.update(controller)
+        host.view.backgroundColor = .clear
         controller.view.backgroundColor = .clear
         controller.player = player
         context.coordinator.observation = controller.observe(\.isReadyForDisplay, options: [.initial, .new]) { controller, _ in
             guard controller.isReadyForDisplay else { return }
             DispatchQueue.main.async { MainActor.assumeIsolated { onPicture() } }
         }
-        return controller
+        return host
     }
 
-    func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+    func updateUIViewController(_ host: PlayerHost, context: Context) {
         context.coordinator.surface = self
-        context.coordinator.update(controller)
+        context.coordinator.update(host.player)
     }
 
-    static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: Coordinator) {
+    static func dismantleUIViewController(_ host: PlayerHost, coordinator: Coordinator) {
         coordinator.observation = nil
-        controller.player = nil
+        host.player.player = nil
     }
 }
 
