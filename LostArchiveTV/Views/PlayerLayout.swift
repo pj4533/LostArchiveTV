@@ -46,6 +46,16 @@ enum PlayerLayout {
         return CGRect(x: area.midX - side / 2, y: area.midY - side / 2, width: side, height: side)
     }
 
+    /// How far the time line of the system stays above the lower edge of an upright page's video. The tab bar's height keeps it off the
+    /// buttons beside the video. Without a tab bar the buttons are lower, but not by as much, and the heart lay on the menu.
+    static func systemControlsInset(in size: CGSize, bottom: CGFloat) -> CGFloat {
+        let video = videoFrame(in: size, isWide: false)
+        // Six buttons with their gaps. The time line keeps a little distance from its edge by itself.
+        let needed = video.maxY - (size.height - 6 * 44 - 5 * 12) - 9
+        // On the lowest screens it would lie on the play button instead
+        return needed <= video.height / 2 - 80 ? max(bottom, needed) : bottom
+    }
+
     /// In the smallest windows of an iPad, hardly anything would be left between the UI above and below the video. There the video
     /// is beside the buttons, and only the title and the hint are certain to have a place below it. No phone is that low.
     private static func lowUprightFrame(in size: CGSize) -> CGRect? {
@@ -125,6 +135,8 @@ struct PlayerInsets: Equatable {
     var leading: CGFloat = 0
     var trailing: CGFloat = 0
     var bottom: CGFloat = 0
+    /// See `PlayerLayout.systemControlsInset`. Only for an upright page.
+    var systemControls: CGFloat = 0
 
     /// The same on both sides, so that a text in the middle of the video is in the middle of the screen, whichever way the
     /// phone lies. The video itself has the whole screen: the camera covers a little of films wider than 1.86 to 1.

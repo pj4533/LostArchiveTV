@@ -426,7 +426,7 @@ struct PictureShapesTests {
     /// The UI of a page is hidden, so that only the picture is lit.
     private static func hiddenUI() -> PlayerUIState {
         let ui = PlayerUIState()
-        ui.canHide = true
+        ui.isWide = true
         ui.toggle()
         return ui
     }
@@ -600,7 +600,7 @@ struct PictureShapesTests {
 
         var found: [(frame: CGRect, safe: UIEdgeInsets)] = []
         for height in heights {
-            let video = QueueVideoView(slot: slot, isCurrent: false, controls: .active, insets: PlayerInsets(bottom: 83), queue: queue, canTryAnother: false)
+            let video = QueueVideoView(slot: slot, isCurrent: false, controls: .active, insets: PlayerInsets(bottom: 83, systemControls: 83), queue: queue, canTryAnother: false)
             let root = UIHostingController(rootView: video.environment(PlayerUIState()).offset(y: height).ignoresSafeArea())
             root.additionalSafeAreaInsets = UIEdgeInsets(top: 20, left: 0, bottom: 83, right: 0)
             window.rootViewController = root

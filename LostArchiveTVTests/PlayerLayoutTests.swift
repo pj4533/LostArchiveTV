@@ -76,6 +76,20 @@ struct PlayerLayoutTests {
         #expect(PlayerSurface.margin(isWide: true) == 0 && PlayerSurface.margin(isWide: false) > 83)
     }
 
+    /// In a player opened from a list, which has no tab bar, the heart lay on the menu of the time line.
+    @Test(arguments: [(CGSize(width: 390, height: 844), 47.0, 34.0), (CGSize(width: 402, height: 874), 62, 34), (CGSize(width: 440, height: 956), 62, 34)])
+    func upright_theSystemsTimeLine_isAboveTheHeart(screen: CGSize, top: CGFloat, indicator: CGFloat) {
+        for (bottom, isHome) in [(indicator + 49, true), (indicator, false)] {
+            let page = CGSize(width: screen.width, height: screen.height - top - bottom)
+            let video = PlayerLayout.videoFrame(in: page, isWide: false), inset = PlayerLayout.systemControlsInset(in: page, bottom: bottom)
+            #expect(video.maxY - inset <= page.height - 324 + 9.01, "the heart begins there")
+            #expect(video.maxY - inset > video.midY + 79, "off the play button")
+            if isHome { #expect(inset == bottom, "as before") }
+        }
+        // The lowest phone has no room for it
+        #expect(PlayerLayout.systemControlsInset(in: CGSize(width: 375, height: 647), bottom: 0) == 0)
+    }
+
     @Test
     func upright_theVideoStaysWhereItWas() {
         let frame = PlayerLayout.videoFrame(in: CGSize(width: 402, height: 729), isWide: false)

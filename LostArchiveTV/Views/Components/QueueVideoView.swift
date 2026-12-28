@@ -41,7 +41,7 @@ struct QueueVideoView: View {
                 PicturePlace(slot: slot, isCurrent: isCurrent, hasPicture: hasPicture, mayStickOut: isWide) { [slot] fills, raised in
                     if let player = slot.player, mayBuild || built == ObjectIdentifier(player) {
                         PlayerSurface(player: player, controls: controls, isWide: isWide, fills: fills,
-                                      keepsClear: PlayerSurface.clearance(below: insets.bottom, raised: raised)) { [weak slot] in
+                                      keepsClear: PlayerSurface.clearance(below: insets.systemControls, raised: raised)) { [weak slot] in
                             // The picture of a player that is still on its way to the start would be the wrong one
                             guard slot?.player === player else { return }
                             pictureOf = ObjectIdentifier(player)
