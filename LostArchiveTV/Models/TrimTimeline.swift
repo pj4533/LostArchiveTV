@@ -32,7 +32,7 @@ struct TrimTimeline: Equatable, Sendable {
         /// Near the ends of the strip a finger makes it scroll, up to this many points a second.
         static let edgeZone: CGFloat = 32
         static let edgeSpeed = 240.0
-        /// After a zoom a finger can correct by this much before it makes the strip scroll,
+        /// After a rest a finger can correct by this much before it makes the strip scroll,
         static let correction: CGFloat = 24
         /// and this much further it scrolls at full speed. That is all the room there is between a handle and the edge of a phone.
         static let correctionRamp: CGFloat = 16
@@ -116,11 +116,14 @@ struct TrimTimeline: Equatable, Sendable {
 
     // MARK: - Without fingers on the strip
 
-    /// The phone was turned, for example. The same part of the video stays visible.
-    mutating func setWidth(_ width: CGFloat) {
-        guard width > 0, width != self.width else { return }
+    /// The phone was turned, for example. The same part of the video stays visible. A finger that is down is on another place of the
+    /// film now, so it is not followed any more.
+    mutating func setWidth(_ width: CGFloat, at now: TimeInterval) -> [Effect] {
+        guard width > 0, width != self.width else { return [] }
+        let effects = letGo(at: now)
         self.width = width
         resting = resting.fitted(to: duration, shortest: shortestSpan)
+        return effects
     }
 
     /// Between the whole video and a closer view.

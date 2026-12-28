@@ -10,7 +10,7 @@ import SwiftUI
 // MARK: - Fingers and VoiceOver
 /// Passes on to the timeline what happens on the strip, and does what the timeline asks for.
 extension VideoTrimViewModel {
-    func setStripWidth(_ width: CGFloat) { change { $0.setWidth(width); return [] } }
+    func setStripWidth(_ width: CGFloat) { change { $0.setWidth(width, at: CACurrentMediaTime()) } }
     
     func touchBegan(x: CGFloat) {
         guard !isSaving else { return }

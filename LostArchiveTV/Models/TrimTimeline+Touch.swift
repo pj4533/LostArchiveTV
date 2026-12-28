@@ -30,18 +30,19 @@ extension TrimTimeline {
         /// After each zoom the finger has to move before it can zoom again.
         var mayZoom = true
         var hasLeftPlace = false
-        var hasZoomed = false
-        /// The finger has clearly moved, or corrected something after a zoom. A second finger comes too late then.
+        /// It has rested long enough to zoom, even if the view was as close as it gets already.
+        var hasRested = false
+        /// The finger has clearly moved, or corrected something after a rest. A second finger comes too late then.
         var isMeant = false
         /// Another finger is down, and this one waits for what they do together.
         var isShared = false
         var wasShared = false
 
         /// Whether the finger may scroll the strip by being at its edge. A handle that already stands there must not run off when
-        /// it is touched. After a zoom only the way from there counts, see `scrollDepth`.
+        /// it is touched. After a rest only the way from there counts, see `scrollDepth`.
         var scrollsLeft = false
         var scrollsRight = false
-        /// Where the finger was when it was touched or zoomed
+        /// Where the finger came down, first rested or last zoomed
         var scrollFrom: CGFloat
         var lastScroll: TimeInterval?
 
@@ -85,7 +86,7 @@ extension TrimTimeline {
         touch.x = x
         if abs(x - touch.restX) > Numbers.restRadius {
             (touch.restX, touch.restSince, touch.mayZoom) = (x, now, true)
-            if touch.hasZoomed { touch.isMeant = true }
+            if touch.hasRested { touch.isMeant = true }
         }
         if abs(x - touch.firstX) > touch.slop { touch.hasLeftPlace = true }
         if abs(x - touch.firstX) > Numbers.handleSlop { touch.isMeant = true }
@@ -117,8 +118,8 @@ extension TrimTimeline {
 
     mutating func touchEnded(at now: TimeInterval) -> [Effect] {
         guard let touch else { return [] }
-        // Two fingers that did nothing together are no tap
-        if touch.wasShared, !touch.isMeant { return touchCancelled() }
+        // Two fingers that did nothing together are no tap. But a cut that has moved, however little, stays where it is seen.
+        if touch.wasShared, !touch.isMeant, start == touch.before.start, end == touch.before.end { return touchCancelled() }
         let before = viewport
         defer { self.touch = nil }
 
@@ -226,6 +227,9 @@ extension TrimTimeline {
     private mutating func zoomIfResting(at now: TimeInterval) -> [Effect] {
         guard var touch, touch.mayZoom, now - touch.restSince >= Numbers.holdDelay else { return [] }
         touch.mayZoom = false
+        // From here on small movements are corrections, whether there is a closer view or not. Only the first rest counts for that:
+        // near the edge of a phone, the next ones would leave no room to scroll.
+        if !touch.hasRested { (touch.hasRested, touch.scrollFrom) = (true, touch.x) }
         self.touch = touch
 
         let span = viewport.span
@@ -240,7 +244,6 @@ extension TrimTimeline {
         let x = min(max(0, viewport.x(of: time, width: width)), width)
         held = viewport.zoomed(toSpan: closer, keeping: time, at: x, width: width)
         touch.offset = touch.x - x
-        touch.hasZoomed = true
         touch.scrollFrom = touch.x
         self.touch = touch
         return [.tick, .animate(0.2)]
@@ -269,8 +272,8 @@ extension TrimTimeline {
     /// How fast the strip scrolls, from -1 to 1.
     private func scrollDepth(of touch: Touch) -> Double {
         var left = (Numbers.edgeZone - touch.x) / Numbers.edgeZone, right = (touch.x - width + Numbers.edgeZone) / Numbers.edgeZone
-        if touch.hasZoomed {
-            // A small movement after a zoom is a correction, wherever on the strip that is
+        if touch.hasRested {
+            // A small movement after a rest is a correction, wherever on the strip that is
             let way = touch.x - touch.scrollFrom
             left = min(left, (-way - Numbers.correction) / Numbers.correctionRamp)
             right = min(right, (way - Numbers.correction) / Numbers.correctionRamp)

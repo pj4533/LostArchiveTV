@@ -102,6 +102,11 @@ final class TrimGestureLink: NSObject, UIGestureRecognizerDelegate {
         recognizer !== self.touch || strip.contains(touch.location(in: nil))
     }
 
+    /// On the strip a finger is meant for the strip. Buttons take touches from some way outside, and a handle can stand right beside one.
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        recognizer === touch && !isOurs(other)
+    }
+
     /// Two count when at least one of them is there.
     func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
         guard recognizer !== touch else { return true }

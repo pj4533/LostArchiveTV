@@ -368,6 +368,27 @@ struct TrimTimelineTests {
         }
     }
 
+    /// In a view that cannot get closer, resting changes nothing, but the movement after it is a correction all the same.
+    @Test(arguments: [1.0, 1.2], [true, false])
+    func finerMovementNearTheEdge_staysFine_inTheClosestView(zoom: Double, isEnd: Bool) {
+        var timeline = TrimTimeline(duration: 600, selection: isEnd ? 100...200 : 200...300)
+        let span = timeline.shortestSpan * zoom, atEdge = 14 * span / 334
+        timeline.resting = isEnd ? TimelineViewport(lower: 200 + atEdge - span, upper: 200 + atEdge)
+            : TimelineViewport(lower: 200 - atEdge, upper: 200 - atEdge + span)
+        let side: CGFloat = isEnd ? 1 : -1
+        var finger = Finger(on: isEnd ? endHandle(timeline) : startHandle(timeline), &timeline)
+        finger.rest(0.8, &timeline)
+        #expect(timeline.held == nil)
+        finger.move(to: finger.x + side * 11, &timeline)
+        finger.rest(2, &timeline)
+        let place = isEnd ? timeline.end : timeline.start
+        #expect(abs(side * (place - 200) - 11 * span / 334) < 0.02)
+        // Further out it still scrolls
+        finger.move(to: finger.x + side * 25, &timeline)
+        finger.rest(1, &timeline)
+        #expect(side * ((isEnd ? timeline.end : timeline.start) - 200) > 2)
+    }
+
     @Test
     func farBesideTheStrip_itScrollsAfterAZoomToo() {
         var timeline = TrimTimeline(duration: Self.hours, selection: 330...10_470)
@@ -547,6 +568,31 @@ struct TrimTimelineTests {
         finger.lift(&timeline)
         #expect(timeline.end > 3660)
 
+        // Even the smallest correction stays, whether the other finger came before or after it
+        for isBefore in [true, false] {
+            timeline = before
+            finger = Finger(on: endHandle(timeline), &timeline)
+            finger.rest(0.6, &timeline)
+            if !isBefore { finger.move(to: finger.x + 3, &timeline) }
+            timeline.secondFinger(isDown: true, at: finger.now)
+            finger.rest(0.3, &timeline)
+            timeline.secondFinger(isDown: false, at: finger.now)
+            if isBefore { finger.move(to: finger.x + 3, &timeline) }
+            let end = timeline.end
+            #expect(end > 3660)
+            finger.lift(&timeline)
+            #expect(timeline.end == end && timeline.touch == nil)
+        }
+        // Save, tapped by the other finger, ends the touch too
+        timeline = before
+        finger = Finger(on: endHandle(timeline), &timeline)
+        finger.rest(0.6, &timeline)
+        finger.move(to: finger.x + 3, &timeline)
+        timeline.secondFinger(isDown: true, at: finger.now)
+        let end = timeline.end
+        _ = timeline.letGo(at: finger.now)
+        #expect(end > 3660 && timeline.end == end)
+
         // A tap with two fingers is none
         timeline = before
         finger = Finger(on: 280, &timeline)
@@ -682,10 +728,33 @@ struct TrimTimelineTests {
     func turningThePhone_keepsTheVisiblePart() {
         var timeline = long()
         let before = timeline.viewport
-        timeline.setWidth(600)
+        #expect(timeline.setWidth(600, at: 0).isEmpty)
         #expect(timeline.viewport == before && timeline.shortestSpan == 10)
-        timeline.setWidth(-36)
+        _ = timeline.setWidth(-36, at: 0)
         #expect(timeline.width == 600)
+    }
+
+    /// The finger stays where it is on the glass, and that is another place of the film now.
+    @Test
+    func turningThePhone_endsTheTouch() {
+        var timeline = long()
+        var finger = Finger(on: endHandle(timeline), &timeline)
+        finger.move(to: finger.x + 20, &timeline)
+        finger.rest(0.2, &timeline)
+        let end = timeline.end
+        #expect(end > 3660)
+        let effects = timeline.setWidth(700, at: finger.now)
+        #expect(timeline.end == end && effects.contains(.show(end, moving: false)))
+        finger.move(to: finger.x + 2, &timeline)
+        finger.lift(&timeline)
+        #expect(timeline.end == end && timeline.touch == nil && timeline.held == nil)
+
+        // Two fingers do not go on either
+        _ = timeline.twoFingersBegan(centre: 100)
+        _ = timeline.setWidth(334, at: finger.now)
+        let visible = timeline.viewport
+        _ = timeline.twoFingersChanged(scale: 2, centre: 300, touches: 2)
+        #expect(timeline.viewport == visible)
     }
 }
 

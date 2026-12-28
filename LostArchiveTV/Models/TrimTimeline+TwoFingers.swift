@@ -25,7 +25,7 @@ extension TrimTimeline {
     mutating func secondFinger(isDown: Bool, at now: TimeInterval) {
         guard var touch else { return }
         if isDown {
-            guard !touch.isMeant || !touch.hasZoomed && now - (touch.beganDragging ?? now) <= Numbers.commitDelay else { return }
+            guard !touch.isMeant || !touch.hasRested && now - (touch.beganDragging ?? now) <= Numbers.commitDelay else { return }
             (touch.isShared, touch.wasShared) = (true, true)
         } else {
             touch.isShared = false
