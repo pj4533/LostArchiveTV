@@ -66,6 +66,21 @@ class QueueFeedViewModel: BaseVideoViewModel {
         (video?.title, video?.description)
     }
 
+    /// Where a video is, or will start. For the one on screen it follows the clock: read it only in a view that shows it.
+    func time(of slot: QueueSlot) -> VideoTime? {
+        let clock = playbackManager, isCurrent = slot === feedQueue.current
+        let time = isCurrent && clock.player != nil && clock.currentTime > 0 ? clock.currentTime
+            : slot.lastReading?.time ?? slot.resumeTime ?? slot.video?.startPosition
+        let duration = duration(of: slot, isCurrent: isCurrent)
+        return time.map { VideoTime(current: $0, duration: duration.isFinite ? duration : 0) }
+    }
+
+    private func duration(of slot: QueueSlot, isCurrent: Bool) -> Double {
+        if isCurrent, playbackManager.videoDuration > 0 { return playbackManager.videoDuration }
+        if let reading = slot.lastReading, let remaining = reading.remaining { return reading.time + remaining }
+        return slot.video?.mp4File.duration ?? 0
+    }
+
     /// Pictures for the videos that quick flicks can reach before they have loaded.
     private func prefetchPictures() {
         let count = feedQueue.network.isConstrained ? 2 : 6

@@ -16,6 +16,15 @@ final class TrimDownloadViewModel: ObservableObject {
     private var download: Task<Void, Never>?
     private var begin: (() -> Void)?
     
+    /// Where an address is really asked. Only different in a Debug build that plays the fixed list of a server on the Mac.
+    private static func address(of url: URL) -> URL {
+        #if DEBUG
+        return FixedFeed.active?.local(url) ?? url
+        #else
+        return url
+        #endif
+    }
+    
     /// Starts the download, unless it was started before.
     /// - Parameters:
     ///   - identifier: the item that is playing
@@ -93,8 +102,10 @@ final class TrimDownloadViewModel: ObservableObject {
         }
         guard let source else { throw DownloadError.noPlayableFile }
         
-        var request = URLRequest(url: source)
-        if EnvironmentService.shared.hasArchiveCookie {
+        let address = Self.address(of: source)
+        var request = URLRequest(url: address)
+        // The login cookie is for archive.org only
+        if address == source, EnvironmentService.shared.hasArchiveCookie {
             request.allHTTPHeaderFields = ["Cookie": EnvironmentService.shared.archiveCookie]
         }
         

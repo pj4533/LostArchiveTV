@@ -89,7 +89,7 @@ enum SwipeMetrics {
                 let time = await playhead(of: item)
                 if let before = watched, before.item === item {
                     // Seeking to the start position moves the playhead as well, before the player runs
-                    let isRunning = (slot.player?.rate ?? 0) > 0 && slot.player?.isMuted == false
+                    let isRunning = (slot.player?.rate ?? 0) > 0
                     if !isRunning {
                         watched = (item, time)
                     } else if time > before.time + 0.03, time < before.time + 5, !isFrozen(slot) {

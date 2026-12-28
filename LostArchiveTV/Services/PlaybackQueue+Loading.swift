@@ -737,7 +737,7 @@ extension PlaybackQueue {
                 // nothing when the server is only slow. `play()` does not help.
                 slot.nudgedAt = now
                 SwipeMetrics.event("slot_nudged", ["feed": configuration.feedName, "id": slot.identifier, "host": slot.source?.host ?? ""])
-                player.playImmediately(atRate: max(player.rate, 1))
+                player.playImmediately(atRate: player.rate > 0 ? player.rate : player.defaultRate)
             }
         } else {
             stallEnded(slot)

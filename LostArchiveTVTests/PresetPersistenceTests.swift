@@ -94,10 +94,11 @@ struct PresetPersistenceTests {
         for name in (0..<60).map({ "\($0)" }) + ["A", "B"] {
             preferences.addPreset(FeedPreset(id: name, name: name, enabledCollections: [name], savedIdentifiers: videos, isSelected: true))
         }
-        let isDone = OSAllocatedUnfairLock(initialState: false)
+        let isDone = OSAllocatedUnfairLock(initialState: false), started = OSAllocatedUnfairLock(initialState: 0)
         let readers = (0..<3).map { _ in
             Task.detached {
                 var wrong = 0, reads = 0
+                started.withLock { $0 += 1 }
                 while !isDone.withLock({ $0 }) {
                     let selected = preferences.getAllPresets().filter(\.isSelected)
                     if selected.count != 1 || preferences.getSelectedPreset()?.savedIdentifiers.count != 50 { wrong += 1 }
@@ -106,6 +107,8 @@ struct PresetPersistenceTests {
                 return (wrong: wrong, reads: reads)
             }
         }
+        // The threads can all be busy with other tests
+        #expect(await eventually { started.withLock { $0 } == 3 })
         for step in 0..<300 {
             preferences.selectPreset(withId: step.isMultiple(of: 2) ? "A" : "B")
             preferences.addPreset(FeedPreset(id: "C", name: "C", enabledCollections: [], savedIdentifiers: videos, isSelected: true))
@@ -114,7 +117,8 @@ struct PresetPersistenceTests {
         isDone.withLock { $0 = true }
         for reader in readers {
             let result = await reader.value
-            #expect(result.wrong == 0 && result.reads > 0)
+            #expect(result.wrong == 0)
+            #expect(result.reads > 0)
         }
     }
 }

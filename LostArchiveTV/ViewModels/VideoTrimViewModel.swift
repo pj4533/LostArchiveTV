@@ -30,37 +30,30 @@ class VideoTrimViewModel: ObservableObject {
     let logger = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "trimming")
     let player = AVPlayer()
     
-    // Timer to update the playhead position
-    var playheadUpdateTimer: Timer?
-    
     /// The downloaded file. Deleted by `prepareForDismissal()`.
     let assetURL: URL
     /// What the player on screen said until the file is open, then what the file says.
     @Published private(set) var assetDuration: CMTime
     
-    // Trimming properties
+    /// The selection, the playhead and what the strip shows. Changed only through `change`.
+    @Published var timeline: TrimTimeline
+    /// The pictures of the strip, once the file is open
+    @Published private(set) var pictures: FilmStripCache?
     @Published var isPlaying = false
-    @Published var shouldShowPlayButton = true
-    @Published var currentTime: CMTime
-    @Published var startTrimTime: CMTime
-    @Published var endTrimTime: CMTime
     @Published private(set) var isSaving = false
     @Published private(set) var isSaved = false
     @Published private(set) var isLoading = true
     @Published var failure: Failure?
     
-    /// Pictures of the visible part of the timeline, in equal steps. Nil where there is none yet.
-    @Published var thumbnails: [UIImage?] = []
-    
-    // Handle dragging state 
-    @Published var isDraggingLeftHandle = false
-    @Published var isDraggingRightHandle = false
-    
-    // Track which handle was last dragged
-    var lastDraggedRightHandle = false
-    
-    var timelineManager: TimelineManager
-    var thumbnailTask: Task<Void, Never>?
+    let seeker: FrameSeeker
+    let haptics = TrimHaptics()
+    /// Runs while a finger is on the strip
+    var clock: Task<Void, Never>?
+    var pictureTask: Task<Void, Never>?
+    /// How many times playing began somewhere else, and how many of these the player has reached
+    var seeks = 0
+    var arrivals = 0
+    private var timeObserver: Any?
     private let playbackTime: CMTime
     private let audioSessionManager = AudioSessionManager()
     private let save: Save
@@ -76,13 +69,14 @@ class VideoTrimViewModel: ObservableObject {
         playbackTime = currentPlaybackTime
         assetDuration = duration
         let selection = Self.initialSelection(at: currentPlaybackTime, duration: duration)
-        startTrimTime = selection.start
-        endTrimTime = selection.end
-        currentTime = selection.start
-        timelineManager = TimelineManager(startTrimTime: selection.start, endTrimTime: selection.end,
-                                          currentTime: selection.start, assetDuration: duration)
-        connectTimeline()
+        timeline = TrimTimeline(duration: duration.seconds, selection: selection.start.seconds...selection.end.seconds)
+        seeker = FrameSeeker(player: player)
     }
+    
+    // For saving
+    var startTrimTime: CMTime { CMTime(seconds: timeline.start, preferredTimescale: 600) }
+    var endTrimTime: CMTime { CMTime(seconds: timeline.end, preferredTimescale: 600) }
+    var currentTime: CMTime { CMTime(seconds: timeline.playhead, preferredTimescale: 600) }
     
     /// A minute from the place where the user was, or what is left of the video. Near the end that is moved back,
     /// so that there is something to choose from.
@@ -95,12 +89,6 @@ class VideoTrimViewModel: ObservableObject {
     }
     
     private static let shortestSelection = 10.0
-    
-    private func connectTimeline() {
-        timelineManager.onUpdateStartTime = { [weak self] in self?.startTrimTime = $0 }
-        timelineManager.onUpdateEndTime = { [weak self] in self?.endTrimTime = $0 }
-        timelineManager.onSeekToTime = { [weak self] in self?.seekToTime($0, fromHandleDrag: $1) }
-    }
     
     // MARK: - Opening
     
@@ -127,12 +115,7 @@ class VideoTrimViewModel: ObservableObject {
         // The file knows best: a stream can promise more than there is
         assetDuration = duration
         let selection = Self.initialSelection(at: playbackTime, duration: duration)
-        startTrimTime = selection.start
-        endTrimTime = selection.end
-        currentTime = selection.start
-        timelineManager = TimelineManager(startTrimTime: selection.start, endTrimTime: selection.end,
-                                          currentTime: selection.start, assetDuration: duration)
-        connectTimeline()
+        timeline = TrimTimeline(duration: duration.seconds, selection: selection.start.seconds...selection.end.seconds, width: timeline.width)
         
         let item = AVPlayerItem(asset: asset)
         player.actionAtItemEnd = .pause
@@ -146,11 +129,16 @@ class VideoTrimViewModel: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.pause() }
             .store(in: &subscriptions)
+        // When it is paused and started again at once, as by a pinch, iOS 26 tells of the pause late. Only what lasts counts.
         player.publisher(for: \.rate)
-            .receive(on: DispatchQueue.main)
+            .debounce(for: .milliseconds(200), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in self?.followPlayer() }
             .store(in: &subscriptions)
-        generateThumbnails(from: asset)
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
+            MainActor.assumeIsolated { self?.followPlayhead(time) }
+        }
+        pictures = FilmStripCache(asset: asset, duration: duration.seconds)
+        loadPictures(after: .zero)
     }
     
     // MARK: - Saving
@@ -158,6 +146,7 @@ class VideoTrimViewModel: ObservableObject {
     /// Saves the selected part to Photos. `isSaved` or `failure` tell how it ended.
     func saveTrimmedVideo() async {
         guard !isSaving, !isLoading, !isDismissed else { return }
+        letGo()
         pause()
         failure = nil
         isSaving = true
@@ -186,12 +175,15 @@ class VideoTrimViewModel: ObservableObject {
         guard !isDismissed else { return }
         isDismissed = true
         pause()
-        thumbnailTask?.cancel()
+        clock?.cancel()
+        pictureTask?.cancel()
         subscriptions = []
+        seeker.stop()
+        if let timeObserver { player.removeTimeObserver(timeObserver) }
+        timeObserver = nil
         player.replaceCurrentItem(with: nil)
-        thumbnails = []
+        pictures?.close()
+        pictures = nil
         try? FileManager.default.removeItem(at: assetURL)
     }
-    
-    deinit { playheadUpdateTimer?.invalidate() }
 }

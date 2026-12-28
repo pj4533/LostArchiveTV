@@ -19,7 +19,8 @@ struct FixedFeed: Sendable {
     /// connections and trouble by host and port. With one port for all, a single bad server would slow every film down.
     static let hostsArgument = "-FixedHosts"
     /// Set when the app was launched with `-FixedFeed http://127.0.0.1:1234`.
-    static let active = FixedFeed(arguments: ProcessInfo.processInfo.arguments)
+    /// Task-local so that a test can set another one.
+    @TaskLocal static var active = FixedFeed(arguments: ProcessInfo.processInfo.arguments)
 
     let server: URL
     let ports: [String: Int]

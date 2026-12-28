@@ -45,7 +45,7 @@ struct StoredTrimTests {
         }
         await trim.prepareForTrimming()
         #expect(trim.failure == nil)
-        #expect(await eventually { !trim.thumbnails.isEmpty && trim.thumbnails.allSatisfy { $0 != nil } })
+        #expect(await eventually { trim.pictures?.hasWholeVideo == true && trim.pictures?.failed.isEmpty == true })
         await trim.saveTrimmedVideo()
         trim.prepareForDismissal()
 

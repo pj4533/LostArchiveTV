@@ -1,6 +1,5 @@
 import SwiftUI
 import AVFoundation
-import AVKit
 
 /// The screen for choosing and saving a clip.
 struct VideoTrimView: View {
@@ -9,14 +8,15 @@ struct VideoTrimView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @State private var isAskingToDiscard = false
+    @State private var link = TrimGestureLink()
     
     init(videoURL: URL, currentTime: CMTime, duration: CMTime) {
         _viewModel = StateObject(wrappedValue: VideoTrimViewModel(
             assetURL: videoURL, currentPlaybackTime: currentTime, duration: duration
         ))
     }
-    
-    private let thumbnailHeight: CGFloat = 50
     
     var body: some View {
         ZStack {
@@ -60,99 +60,12 @@ struct VideoTrimView: View {
                             .font(.caption)
                     }
                 } else {
-                    VStack(spacing: 0) {
-                        // Top toolbar
-                        HStack {
-                            Button("Cancel") {
-                                dismiss()
-                            }
-                            .foregroundColor(.white)
-                            
-                            Spacer()
-                            
-                            Text("Adjust clip")
-                                .foregroundColor(.white)
-                                .fontWeight(.semibold)
-                            
-                            Spacer()
-                            
-                            Button("Save") {
-                                save()
-                            }
-                            .foregroundColor(.white)
-                            .disabled(viewModel.failure?.step == .opening)
-                        }
-                        .lineLimit(1)
-                        // Like the bars of the system. Larger letters would cut off the words.
-                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                        .padding()
-                        
-                        Spacer()
-                        
-                        // Simple video player with ZStack for stable layout
-                        ZStack {
-                            VideoPlayer(player: viewModel.player)
-
-                            // Play button overlay with opacity change to prevent layout shifts
-                            Button(action: {
-                                viewModel.togglePlayback()
-                            }) {
-                                ZStack {
-                                    Circle()
-                                        .fill(Color.black.opacity(0.3))
-                                        .frame(width: 80, height: 80)
-
-                                    Image(systemName: viewModel.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                                        .font(.system(size: 50))
-                                        .foregroundColor(.white)
-                                        .shadow(radius: 3)
-                                }
-                            }
-                            .accessibilityLabel(viewModel.isPlaying ? "Pause" : "Play")
-                            .opacity(viewModel.shouldShowPlayButton ? 1.0 : 0.0)
-                            .animation(.easeInOut(duration: 0.2), value: viewModel.shouldShowPlayButton)
-                        }
-                        // Before the empty space around it, which is scarce when the phone is on its side
-                        .layoutPriority(1)
-                        
-                        Spacer()
-                        
-                        // Duration text
-                        HStack {
-                            Text(formatTime(viewModel.startTrimTime.seconds))
-                                .font(.caption)
-                                .foregroundColor(.white)
-                            
-                            Spacer()
-                            
-                            Text("\(formatDuration(from: viewModel.startTrimTime, to: viewModel.endTrimTime)) selected")
-                                .font(.footnote)
-                                .foregroundColor(.white)
-                            
-                            Spacer()
-                            
-                            Text(formatTime(viewModel.endTrimTime.seconds))
-                                .font(.caption)
-                                .foregroundColor(.white)
-                        }
-                        .lineLimit(1)
-                        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                        .padding(.horizontal)
-                        .padding(.bottom, 4)
-                        
-                        // Timeline view
-                        GeometryReader { geo in
-                            TimelineView(viewModel: viewModel, timelineWidth: geo.size.width)
-                        }
-                        .frame(height: thumbnailHeight)
-                        .padding(.horizontal)
-                        .padding(.bottom, 30)
-                        .padding(.top, 10)
+                    Group {
+                        if verticalSizeClass == .compact { wideLayout } else { tallLayout }
                     }
                     .contentShape(Rectangle())
-                    .onTapGesture {
-                        viewModel.shouldShowPlayButton = true
-                    }
+                    .trimStripGestures(link)
+                    .onAppear { link.viewModel = viewModel }
                 }
             }
         }
@@ -181,8 +94,8 @@ struct VideoTrimView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { viewModel.pause() }
         }
-        // A clip that is being saved still needs the file
-        .interactiveDismissDisabled(viewModel.isSaving)
+        // A clip that is being saved still needs the file, and a selection is easily lost by a swipe that was meant for the strip
+        .interactiveDismissDisabled(viewModel.isSaving || viewModel.timeline.hasChanges)
         // The sheet can also be swiped away
         .onDisappear { viewModel.prepareForDismissal() }
     }
@@ -195,15 +108,145 @@ struct VideoTrimView: View {
         Task { await viewModel.saveTrimmedVideo() }
     }
     
-    // Formatter utilities
-    private func formatTime(_ seconds: Double) -> String {
-        let minutes = Int(seconds) / 60
-        let secs = Int(seconds) % 60
-        return String(format: "%d:%02d", minutes, secs)
+    // MARK: - Layouts
+    
+    private var tallLayout: some View {
+        VStack(spacing: 0) {
+            HStack {
+                cancelButton
+                Spacer()
+                Text("Adjust clip")
+                    .foregroundStyle(.white)
+                    .fontWeight(.semibold)
+                Spacer()
+                saveButton
+            }
+            .lineLimit(1)
+            // Like the bars of the system. Larger letters would cut off the words.
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            
+            video
+            
+            TrimInfoRow(timeline: viewModel.timeline)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 6)
+            TrimTimelineView(viewModel: viewModel, reach: 16, link: link)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 6)
+            HStack {
+                Color.clear.frame(width: 44, height: 44)
+                Spacer()
+                playButton
+                Spacer()
+                zoomButton
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+        }
     }
     
-    private func formatDuration(from start: CMTime, to end: CMTime) -> String {
-        let durationSeconds = end.seconds - start.seconds
-        return "\(String(format: "%.1f", durationSeconds))s"
+    /// On its side a phone has little height, and the video gets nearly all of it.
+    private var wideLayout: some View {
+        VStack(spacing: 0) {
+            video
+                .overlay(alignment: .topLeading) { cancelButton.buttonStyle(OverVideoStyle()).padding(6) }
+                .overlay(alignment: .topTrailing) { saveButton.buttonStyle(OverVideoStyle()).padding(6) }
+            TrimInfoRow(timeline: viewModel.timeline)
+                .padding(.horizontal, 52)
+                .padding(.vertical, 4)
+            HStack(alignment: .top, spacing: 8) {
+                playButton
+                TrimTimelineView(viewModel: viewModel, reach: 4, link: link)
+                zoomButton
+            }
+            .padding(.bottom, 6)
+        }
+    }
+    
+    private struct OverVideoStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .lineLimit(1)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .padding(.horizontal, 12)
+                .frame(height: 32)
+                .background(.ultraThinMaterial, in: Capsule())
+                .padding(6)
+                .contentShape(Rectangle())
+                .opacity(configuration.isPressed ? 0.5 : 1)
+        }
+    }
+    
+    // MARK: - Parts
+    
+    private var video: some View {
+        TrimVideoView(player: viewModel.player) { [viewModel] in viewModel.togglePlayback() }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The play button does the same
+            .accessibilityHidden(true)
+            .layoutPriority(1)
+    }
+    
+    private var cancelButton: some View {
+        Button {
+            if viewModel.timeline.hasChanges { isAskingToDiscard = true } else { dismiss() }
+        } label: {
+            barLabel("Cancel")
+        }
+        .foregroundStyle(.white)
+        // Not a confirmation dialog: iOS leaves "Keep Editing" out of that
+        .alert("Discard Changes?", isPresented: $isAskingToDiscard) {
+            Button("Discard", role: .destructive) { dismiss() }
+            Button("Keep Editing", role: .cancel) {}
+        } message: {
+            Text("Your selection will be lost.")
+        }
+    }
+    
+    private var saveButton: some View {
+        Button { save() } label: { barLabel("Save") }
+            .fontWeight(.semibold)
+            .foregroundStyle(viewModel.failure?.step == .opening ? .gray : .yellow)
+            .disabled(viewModel.failure?.step == .opening)
+    }
+    
+    /// The words alone are a small thing to hit.
+    private func barLabel(_ name: LocalizedStringKey) -> some View {
+        Text(name)
+            .frame(minWidth: 44, minHeight: verticalSizeClass == .compact ? nil : 44)
+            .contentShape(Rectangle())
+    }
+    
+    private var playButton: some View {
+        iconButton(viewModel.isPlaying ? "Pause" : "Play", icon: viewModel.isPlaying ? "pause.fill" : "play.fill") { viewModel.togglePlayback() }
+            .accessibilityIdentifier("trim.play")
+    }
+    
+    private var zoomButton: some View {
+        let timeline = viewModel.timeline
+        return iconButton(timeline.isWhole ? "Zoom In" : "Show Whole Video",
+                          icon: timeline.isWhole ? "plus.magnifyingglass" : "minus.magnifyingglass") { viewModel.toggleZoom() }
+            .accessibilityIdentifier("trim.zoom")
+            // A very short video is always shown as a whole. The room stays, so that nothing moves.
+            .opacity(timeline.canZoom ? 1 : 0)
+            .disabled(!timeline.canZoom)
+    }
+    
+    private func iconButton(_ name: LocalizedStringKey, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 22))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(name)
+        .accessibilityShowsLargeContentViewer {
+            Image(systemName: icon)
+            Text(name)
+        }
     }
 }

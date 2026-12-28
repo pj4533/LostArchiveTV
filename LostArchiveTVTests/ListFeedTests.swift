@@ -361,7 +361,7 @@ struct ListFeedTests {
         await trim.prepareForTrimming()
         #expect(trim.failure == nil && trim.player !== feedPlayer && trim.player.currentItem != nil)
         trim.togglePlayback()
-        await eventually("thumbnails") { trim.thumbnails.contains { $0 != nil } }
+        await eventually("pictures") { trim.pictures?.keys.isEmpty == false }
         #expect(!model.feedQueue.isPlayingCurrent && feedPlayer.currentTime() == settings.2)
         trim.prepareForDismissal()
         #expect(feedPlayer.automaticallyWaitsToMinimizeStalling == settings.0 && feedPlayer.actionAtItemEnd == settings.1)

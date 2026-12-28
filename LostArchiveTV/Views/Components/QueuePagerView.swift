@@ -15,12 +15,17 @@ import SwiftUI
 ///
 /// While the strip moves, the main thread has only that to do: the strip is one layer, only `StripMover` observes its
 /// position, and pages and controls that take several frames to build wait until it is at rest, see `PagerPages`.
-struct QueuePagerView<Page: View>: View {
+struct QueuePagerView<Page: View, Fixed: View>: View {
     @ObservedObject var queue: PlaybackQueue
     /// Called just before a swipe moves the queue.
     var willMove: () -> Void = {}
+    /// Only on the pages: a finger that rests on what is fixed is not on the video.
+    let doubleSpeed: DoubleSpeedGesture
     /// `mayBuild` is false for a page that is not needed soon, while the pages move.
     @ViewBuilder let page: (_ slot: QueueSlot, _ isCurrent: Bool, _ controls: PageControls, _ mayBuild: Bool) -> Page
+    /// Lies on top and stays in place. Swipes can begin on it too. It gets the video on screen, a new one only once the
+    /// pages are at rest: a landing has to be quick.
+    @ViewBuilder let fixed: (_ slot: QueueSlot?) -> Fixed
 
     /// Kept but not observed here. Otherwise every move of the finger would go through all pages.
     @State private var strip = StripPosition()
@@ -30,37 +35,54 @@ struct QueuePagerView<Page: View>: View {
     @State private var drag: PagerDrag?
     @State private var settling = 0
     @GestureState private var isTouching = false
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     var body: some View {
         GeometryReader { geometry in
             // From one page to the next: the whole screen, so that nothing of a neighbour shows behind the tab bar
-            let stride = geometry.size.height + geometry.safeAreaInsets.top + geometry.safeAreaInsets.bottom
-            ZStack {
-                ForEach(pages) { item in
-                    // No page is current until the feed has started
-                    let isCurrent = item.slot === queue.current
-                    page(item.slot, isCurrent, controls(of: item.slot), heldPages == nil || abs(item.place - queue.deck.place) <= 1)
-                        .accessibilityElement(children: isCurrent ? .contain : .ignore)
-                        .accessibilityHidden(!isCurrent)
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                        .offset(y: CGFloat(item.place) * stride)
-                        .allowsHitTesting(isCurrent)
-                        .transition(.identity)
+            let insets = geometry.safeAreaInsets
+            let stride = geometry.size.height + insets.top + insets.bottom
+            // On its side, the video has the whole screen, whichever bars are there. So nothing moves when they go.
+            let isWide = PlayerLayout.isWide(verticalSizeClass)
+            let page = isWide ? CGSize(width: geometry.size.width + insets.leading + insets.trailing, height: stride) : geometry.size
+            let origin = isWide ? CGSize(width: -insets.leading, height: -insets.top) : .zero
+            ZStack(alignment: .topLeading) {
+                ZStack {
+                    ForEach(pages) { item in
+                        // No page is current until the feed has started
+                        let isCurrent = item.slot === queue.current
+                        self.page(item.slot, isCurrent, controls(of: item.slot), heldPages == nil || abs(item.place - queue.deck.place) <= 1)
+                            .accessibilityElement(children: isCurrent ? .contain : .ignore)
+                            .accessibilityHidden(!isCurrent)
+                            .frame(width: page.width, height: page.height)
+                            .offset(y: CGFloat(item.place) * stride)
+                            .allowsHitTesting(isCurrent)
+                            .transition(.identity)
+                    }
                 }
+                // Only the strip moves. A page that changes its place does so off screen.
+                .transaction { $0.animation = nil }
+                .modifier(StripMover(strip: strip, stride: stride))
+                .frame(width: page.width, height: page.height)
+                // While the phone turns, the screen is still higher than the new pages. The next one would show below.
+                .clipShape(Rectangle().inset(by: isWide ? 0 : -stride))
+                .contentShape(Rectangle())
+                .modifier(doubleSpeed)
+                .offset(origin)
+                .accessibilityScrollAction { edge in
+                    if edge == .bottom { move(.forward, speed: 0) } else if edge == .top { move(.backward, speed: 0) }
+                }
+
+                fixed(heldControls.map(\.slot) ?? queue.current)
+                    .frame(width: geometry.size.width, height: geometry.size.height)
             }
-            // Only the strip moves. A page that changes its place does so off screen.
-            .transaction { $0.animation = nil }
-            .modifier(StripMover(strip: strip, stride: stride))
-            .frame(width: geometry.size.width, height: geometry.size.height)
-            .contentShape(Rectangle())
             .simultaneousGesture(dragGesture(stride: stride))
-            .accessibilityScrollAction { edge in
-                if edge == .bottom { move(.forward, speed: 0) } else if edge == .top { move(.backward, speed: 0) }
-            }
             .onChange(of: isTouching) { _, isTouching in
                 // The system can take the touch away, and then the gesture never ends
                 if !isTouching { DispatchQueue.main.async { cancelDrag() } }
             }
+            // The phone turned under the finger: its way is no longer the same part of a page
+            .onChange(of: stride) { cancelDrag() }
         }
         .onAppear { jump(to: queue.deck.place) }
         .onChange(of: queue.deck.place) { _, place in

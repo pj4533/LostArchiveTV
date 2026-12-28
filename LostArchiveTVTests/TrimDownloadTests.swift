@@ -33,6 +33,29 @@ struct TrimDownloadTests {
         try FileManager.default.removeItem(at: file)
     }
     
+    /// The trim screen could not be opened with `-FixedFeed`: the download still went to archive.org.
+    @Test
+    func download_comesFromTheServerOfTheFixedFeed() async throws {
+        // Arrange
+        let server = try await LocalServer { request in
+            request.target == "/archive.org/download/a/b.mp4" ? .init(body: Self.video) : .init(status: 404)
+        }
+        let feed = FixedFeed(server: server.url)
+        let viewModel = TrimDownloadViewModel()
+        var delivered: URL?
+        
+        // Act
+        let source = try #require(ArchiveAddress.download(identifier: "a", file: "b.mp4"))
+        FixedFeed.$active.withValue(feed) {
+            viewModel.start(identifier: "a", source: .file(source)) { delivered = $0.url }
+        }
+        
+        // Assert
+        #expect(await eventually { delivered != nil || viewModel.errorMessage != nil })
+        #expect(try Data(contentsOf: try #require(delivered)) == Self.video)
+        if let delivered { try FileManager.default.removeItem(at: delivered) }
+    }
+    
     @Test
     func failedDownload_showsAnError() async throws {
         let server = try await LocalServer { _ in LocalServer.Response(status: 404) }

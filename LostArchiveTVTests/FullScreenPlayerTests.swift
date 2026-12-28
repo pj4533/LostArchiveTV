@@ -1,0 +1,293 @@
+//
+//  FullScreenPlayerTests.swift
+//  LostArchiveTVTests
+//
+
+import AVKit
+import SwiftUI
+import Testing
+import UIKit
+@testable import LATV
+
+/// Issue #212: a phone on its side, with the whole app around the player.
+extension QueueSuites.PlayerAccessibilityTests {
+    private static let wide = CGSize(width: 874, height: 402)
+
+    /// Turns the phone without turning the simulator.
+    private func openWindow(_ view: some View, isWide: Bool = true) throws -> UIWindow {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        if isWide {
+            window.frame = CGRect(origin: .zero, size: Self.wide)
+            window.traitOverrides.verticalSizeClass = .compact
+        }
+        window.rootViewController = UIHostingController(rootView: view)
+        window.makeKeyAndVisible()
+        return window
+    }
+
+    private func close(_ window: UIWindow) {
+        window.isHidden = true
+        window.rootViewController = nil
+    }
+
+    private func labels(_ window: UIWindow) -> [String] { elements(in: window).compactMap(\.accessibilityLabel) }
+
+    private func tap(_ window: UIWindow) {
+        #expect(elements(in: window).first { $0.accessibilityLabel == Self.tapLayer }?.accessibilityActivate() == true)
+    }
+
+    /// Which parts of the screen beside a 4:3 picture are lit: the first pixels at the left edge, and all the others.
+    private func light(_ window: UIWindow) throws -> (edge: Int, rest: Int) {
+        let size = window.bounds.size
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let picture = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+        }
+        let image = try #require(picture.cgImage)
+        var gray = [UInt8](repeating: 0, count: image.width * image.height)
+        let context = try #require(CGContext(data: &gray, width: image.width, height: image.height, bitsPerComponent: 8,
+                                             bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(),
+                                             bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.draw(image, in: CGRect(origin: .zero, size: size))
+        let film = AVMakeRect(aspectRatio: CGSize(width: 4, height: 3), insideRect: window.bounds).insetBy(dx: -2, dy: 0)
+        let lit = gray.indices.filter { gray[$0] > 24 }.map { $0 % image.width }.filter { CGFloat($0) < film.minX || CGFloat($0) >= film.maxX }
+        return (lit.filter { $0 < 6 }.count, lit.filter { $0 >= 6 }.count)
+    }
+
+    private func hidesHomeIndicator(_ window: UIWindow) -> Bool {
+        var controller = window.rootViewController
+        while let next = controller?.presentedViewController ?? controller?.childForHomeIndicatorAutoHidden { controller = next }
+        return controller?.prefersHomeIndicatorAutoHidden == true
+    }
+
+    /// One tap leaves nothing but the picture, and another brings everything back.
+    private func checkTaps(_ window: UIWindow, needs: [String]) async throws {
+        await eventually("all there") { needs.allSatisfy(labels(window).contains) }
+        var light = try light(window)
+        await eventually("fades in") { light = (try? self.light(window)) ?? light; return light.edge > 100 && light.rest > 500 }
+        let before = labels(window)
+
+        tap(window)
+        await eventually("nothing else") { Set(labels(window)) == [Self.tapLayer, "Video"] }
+        await eventually("dark") { light = (try? self.light(window)) ?? light; return light == (0, 0) }
+        await eventually("no home indicator") { hidesHomeIndicator(window) }
+
+        tap(window)
+        await eventually("everything is back") { labels(window) == before }
+        let missing = Set(before).subtracting(labels(window)), new = Set(labels(window)).subtracting(before)
+        #expect(missing.isEmpty && new.isEmpty, "missing \(missing), new \(new)")
+        await eventually("lit again") { light = (try? self.light(window)) ?? light; return light.edge > 100 && light.rest > 500 }
+    }
+
+    @Test
+    func home_oneTapLeavesOnlyThePicture() async throws {
+        try await withAccessibility {
+            let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30))
+            let queue = makeQueue(countingSource(), library)
+            let window = try openWindow(ContentView(homeQueue: queue))
+            defer {
+                close(window)
+                queue.endSession()
+            }
+            await eventually("playing") { queue.isPlayingCurrent && queue.readyAhead(2) }
+            try await checkTaps(window, needs: ["Home", "Search", "Favorites", "Settings", "Pause"])
+        }
+    }
+
+    private struct List: View {
+        let model: ListFeedViewModel
+        @State var isPresented = false
+
+        var body: some View {
+            Color.black
+                .listPlayer(isPresented: $isPresented, viewModel: model)
+                .onAppear { isPresented = true }
+        }
+    }
+
+    @Test
+    func list_oneTapLeavesOnlyThePicture_alsoWithANotice() async throws {
+        try await withAccessibility {
+            let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30))
+            let model = ListFeedViewModel(feedName: "test", source: ListFeedSource(items: { identifiers(["a", "b", "c"]) }),
+                                          favoritesManager: try .isolated(), configuration: .quick,
+                                          connectivity: AsyncStream { $0.yield(NetworkConditions()) }) { try await library.resolve($0) }
+            model.play(at: 0)
+            let window = try openWindow(List(model: model))
+            defer {
+                close(window)
+                model.close()
+                PreloadingIndicatorManager.shared.showHome()
+            }
+            await eventually("playing") { model.feedQueue.isPlayingCurrent && model.feedQueue.readyAhead(2) }
+            try await checkTaps(window, needs: ["Back", "Pause", "Open on Archive.org"])
+
+            // Saved to a preset, and tapped before the notice has gone by itself
+            NotificationCenter.default.post(name: .identifierSaved, object: nil,
+                                            userInfo: ["title": "A film", "presetName": String?.some("Mine") as Any, "isDuplicate": false])
+            await eventually("the notice is there") { labels(window).contains("Dismiss") }
+            tap(window)
+            await eventually("not even that", within: 1) { Set(labels(window)) == [Self.tapLayer, "Video"] }
+        }
+    }
+
+    /// The new screen for a phone on its side had put the clock there.
+    @Test
+    func upright_homeHasNoStatusBar() async throws {
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30))
+        let queue = makeQueue(countingSource(), library)
+        let window = try openWindow(ContentView(homeQueue: queue), isWide: false)
+        defer {
+            close(window)
+            queue.endSession()
+        }
+        await eventually("playing") { queue.isPlayingCurrent }
+        await eventually("no clock") { window.windowScene?.statusBarManager?.isStatusBarHidden == true }
+        await always("still none", for: 0.5) { window.windowScene?.statusBarManager?.isStatusBarHidden == true }
+    }
+
+    // MARK: - Controls
+
+    /// After a swipe away and back, before the pages were at rest, the time stood still.
+    @Test
+    func timeLine_goesOnAfterASwipeAwayAndBack() async throws {
+        try await withAccessibility {
+            let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30))
+            let model = VideoPlayerViewModel(favoritesManager: try .isolated(), queue: makeQueue(countingSource(), library))
+            let queue = model.feedQueue
+            defer { queue.endSession() }
+            queue.start()
+            await eventually("playing") { queue.isPlayingCurrent && queue.readyAhead(1) && model.playbackManager.videoDuration > 0 }
+            // The pager leaves the controls with the video that they had
+            let window = try openWindow(WidePlayerControls(viewModel: model, slot: try #require(queue.current)))
+            defer { close(window) }
+            @MainActor func time() -> String? { elements(in: window).first { $0.accessibilityLabel == "Position" }?.accessibilityValue }
+            await eventually("there") { time() != nil }
+
+            queue.advance()
+            try await Task.sleep(for: .milliseconds(200))
+            queue.goBack()
+            await eventually("on screen again") { queue.isPlayingCurrent }
+            try await Task.sleep(for: .milliseconds(200))
+
+            let before = time()
+            await eventually("goes on from \(before ?? "nothing")", within: 4) { time() != before }
+        }
+    }
+
+    /// A favorite knows where it should start. The row said "0:05" of "0:00".
+    @Test
+    func timeLine_ofAVideoThatCannotPlay_isEmpty() async throws {
+        try await withAccessibility {
+            let queue = makeQueue(countingSource(), Library(good: URL(fileURLWithPath: "/none")))
+            let slot = QueueSlot(descriptor: FeedDescriptor(identifier: ArchiveIdentifier(identifier: "odd", collection: "test")))
+            slot.resumeTime = 5
+            slot.state = .setAside(.memory)
+            let window = try openWindow(WidePlayerControls(viewModel: VideoPlayerViewModel(favoritesManager: try .isolated(), queue: queue), slot: slot))
+            defer {
+                close(window)
+                queue.endSession()
+            }
+            @MainActor func time() -> String? { elements(in: window).first { $0.accessibilityLabel == "Position" }?.accessibilityValue }
+            await eventually("there") { time() != nil }
+            #expect(time() == "0:00 of 0:00")
+        }
+    }
+
+    // MARK: - Touches
+
+    /// Is told about every touch that what lies on it lets through.
+    private struct Below: UIViewRepresentable {
+        let view: UIView
+        func makeUIView(context: Context) -> UIView { view }
+        func updateUIView(_ view: UIView, context: Context) {}
+    }
+
+    /// Where a view does not take touches, of a window of 400 by 400.
+    /// - Parameter isEnough: looks again until this is so, for some seconds. A view needs a moment to appear.
+    private func openPlaces(_ view: some View, wait: Double = 0, until isEnough: (Int, Int) -> Bool = { _, _ in true }) async throws -> (Int, of: Int) {
+        let below = UIView()
+        let window = try openWindow(ZStack { Below(view: below); view }.ignoresSafeArea())
+        defer { close(window) }
+        window.frame = CGRect(x: 0, y: 0, width: 400, height: 400)
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .seconds(0.2 + wait))
+        let places = stride(from: 5, to: 400, by: 10).flatMap { x in stride(from: 5, to: 400, by: 10).map { CGPoint(x: x, y: $0) } }
+        var open = 0
+        for _ in 0..<50 {
+            open = places.filter { window.hitTest($0, with: nil) === below }.count
+            if isEnough(open, places.count) { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        return (open, places.count)
+    }
+
+    /// In the middle of the screen, where people tap to hide the UI.
+    @Test
+    func whyAVideoCannotPlay_isNotInTheWayOfATap() async throws {
+        // Before iOS 27 a hit test does not tell of SwiftUI's buttons. Real taps were tried there by hand.
+        guard #available(iOS 27.0, *) else { return }
+        let slot = QueueSlot(descriptor: FeedDescriptor(identifier: ArchiveIdentifier(identifier: "gone", collection: "test")))
+        slot.state = .setAside(.memory)
+        let text = try await openPlaces(SlotStatusView(slot: slot, isOffline: false, tryAnother: nil), wait: 0.6)
+        #expect(text.0 == text.of)
+        let button = try await openPlaces(SlotStatusView(slot: slot, isOffline: false, tryAnother: {}), until: { $0 < $1 })
+        #expect(button.0 < button.of && button.0 > button.of * 9 / 10, "only the button")
+    }
+
+    @Test
+    func whatNobodySees_takesNoTouches() async throws {
+        // Before iOS 27 a hit test does not tell of SwiftUI's buttons. Real taps were tried there by hand.
+        guard #available(iOS 27.0, *) else { return }
+        let ui = PlayerUIState()
+        let part = Button { } label: { Color.white }.hidesWithPlayerUI().environment(ui)
+        #expect(try await openPlaces(part, until: { open, _ in open == 0 }).0 == 0)
+        ui.canHide = true
+        ui.toggle()
+        let hidden = try await openPlaces(part)
+        #expect(hidden.0 == hidden.of)
+        ui.toggle()
+        // The phone is being turned. For longer than it takes to look, also on a busy Mac.
+        ui.beginTurn(for: .seconds(60))
+        let turning = try await openPlaces(part)
+        #expect(ui.isTurning && turning.0 == turning.of)
+    }
+
+    // MARK: - The system's own full screen
+
+    /// Stands in for UIKit, which gives no way to break off an animation.
+    private final class Transition: NSObject, UIViewControllerTransitionCoordinator {
+        let isCancelled: Bool
+        init(isCancelled: Bool) { self.isCancelled = isCancelled }
+
+        let isAnimated = true, presentationStyle = UIModalPresentationStyle.fullScreen, initiallyInteractive = true
+        let isInterruptible = true, isInteractive = false, transitionDuration = 0.3, percentComplete: CGFloat = 0
+        let completionVelocity: CGFloat = 1, completionCurve = UIView.AnimationCurve.linear
+        let containerView = UIView(), targetTransform = CGAffineTransform.identity
+        func viewController(forKey key: UITransitionContextViewControllerKey) -> UIViewController? { nil }
+        func view(forKey key: UITransitionContextViewKey) -> UIView? { nil }
+        func animate(alongsideTransition animation: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?,
+                     completion: ((any UIViewControllerTransitionCoordinatorContext) -> Void)? = nil) -> Bool {
+            completion?(self)
+            return true
+        }
+        func animateAlongsideTransition(in view: UIView?, animation: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?,
+                                        completion: ((any UIViewControllerTransitionCoordinatorContext) -> Void)? = nil) -> Bool { false }
+        func notifyWhenInteractionEnds(_ handler: @escaping (any UIViewControllerTransitionCoordinatorContext) -> Void) {}
+        func notifyWhenInteractionChanges(_ handler: @escaping (any UIViewControllerTransitionCoordinatorContext) -> Void) {}
+    }
+
+    /// Sideways, the system's controls stay for its own full screen, but not when that was never reached.
+    @Test(arguments: [false, true])
+    func fullScreenBrokenOff_isNone(isCancelled: Bool) {
+        let controller = AVPlayerViewController()
+        let coordinator = PlayerSurface.Coordinator(PlayerSurface(player: AVPlayer(), controls: .active, isWide: true) {})
+        coordinator.playerViewController(controller, willBeginFullScreenPresentationWithAnimationCoordinator: Transition(isCancelled: isCancelled))
+        coordinator.update(controller)
+        #expect(controller.showsPlaybackControls == !isCancelled)
+        coordinator.playerViewController(controller, willEndFullScreenPresentationWithAnimationCoordinator: Transition(isCancelled: false))
+        #expect(!controller.showsPlaybackControls)
+    }
+}

@@ -51,31 +51,16 @@ extension VideoPlaybackManager {
         }
     }
     
-    /// Sets a temporary playback rate, storing the current rate for later restoration
+    /// Sets a temporary playback rate. The one that the user chose is the player's default rate, and stays that.
     func setTemporaryPlaybackRate(rate: Float) {
         Logger.videoPlayback.debug("⚡ VP_MANAGER: Setting temporary playback rate to \(rate)")
-        guard let player = player else { return }
-        
-        // Store the current rate before changing it (if we haven't already)
-        if normalPlaybackRate == 1.0 && player.rate != rate {
-            normalPlaybackRate = player.rate > 0 ? player.rate : 1.0
-        }
-        
-        // Set the new playback rate
-        player.rate = rate
+        player?.rate = rate
     }
     
-    /// Resets the playback rate to the previously stored normal rate
+    /// Goes back to the playback rate that the user chose
     func resetPlaybackRate() {
-        Logger.videoPlayback.debug("⚡ VP_MANAGER: Resetting playback rate to \(self.normalPlaybackRate)")
-        guard let player = player else { return }
-        
-        // Only reset if we're not already at the normal rate
-        if player.rate != self.normalPlaybackRate {
-            player.rate = self.normalPlaybackRate
-        }
-        
-        // Reset the stored normal rate
-        self.normalPlaybackRate = 1.0
+        guard let player else { return }
+        Logger.videoPlayback.debug("⚡ VP_MANAGER: Resetting playback rate to \(player.defaultRate)")
+        if player.rate != player.defaultRate { player.rate = player.defaultRate }
     }
 }

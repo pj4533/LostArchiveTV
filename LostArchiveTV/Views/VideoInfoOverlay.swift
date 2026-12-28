@@ -11,6 +11,8 @@ struct VideoInfoOverlay: View {
     let canAdvance: Bool
     let canGoBack: Bool
     let isOffline: Bool
+    /// For a phone on its side.
+    var insets = PlayerInsets()
     
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var downloadedVideoURL: URL? = nil
@@ -48,6 +50,8 @@ struct VideoInfoOverlay: View {
         )
     }
     
+    private var isWide: Bool { PlayerLayout.isWide(verticalSizeClass) }
+    
     private func focusTitle() {
         guard UIAccessibility.isVoiceOverRunning else { return }
         Task {
@@ -55,20 +59,6 @@ struct VideoInfoOverlay: View {
             try? await Task.sleep(for: .milliseconds(400))
             if viewModel.feedQueue.current === slot { isTitleFocused = true }
         }
-    }
-    
-    /// Read by the text that shows it, and not in `body`: the clock runs only for the video on screen.
-    private var time: VideoTime? {
-        let clock = viewModel.playbackManager
-        let current = isCurrent && clock.player != nil && clock.currentTime > 0 ? clock.currentTime
-            : slot.lastReading?.time ?? slot.resumeTime ?? slot.video?.startPosition
-        return current.map { VideoTime(current: $0, duration: duration.isFinite ? duration : 0) }
-    }
-    
-    private var duration: Double {
-        if isCurrent, viewModel.playbackManager.videoDuration > 0 { return viewModel.playbackManager.videoDuration }
-        if let reading = slot.lastReading, let remaining = reading.remaining { return reading.time + remaining }
-        return slot.video?.mp4File.duration ?? 0
     }
     
     var body: some View {
@@ -81,11 +71,14 @@ struct VideoInfoOverlay: View {
                 description: text.description,
                 identifier: slot.identifier,
                 filename: slot.video?.mp4File.name,
-                time: { time },
+                time: { viewModel.time(of: slot) },
                 totalFiles: slot.video?.totalFiles,
                 queue: viewModel.feedQueue,
                 accessibility: accessibility,
-                isTitleFocused: $isTitleFocused
+                isTitleFocused: $isTitleFocused,
+                insets: insets,
+                hasBackButton: !showsSettings,
+                isBesideStatus: SlotStatusView.hasText(slot, isOffline: isOffline)
             )
             // Read as a whole, before the buttons beside it
             .accessibilityElement(children: .contain)
@@ -104,8 +97,11 @@ struct VideoInfoOverlay: View {
                 startTrimFlow: startTrimFlow
             )
             .accessibilityElement(children: .contain)
-            .padding(.trailing, showsSettings || PlayerLayout.isWide(verticalSizeClass) ? 0 : 8)
+            .padding(.trailing, isWide ? insets.trailing : showsSettings ? 0 : 8)
+            .padding(.top, isWide ? PlayerLayout.gap : 0)
+            .padding(.bottom, isWide ? insets.bottom + PlayerLayout.bottomGap : 0)
         }
+        .hidesWithPlayerUI()
         .onChange(of: isCurrent) { _, isCurrent in
             if isCurrent { focusTitle() }
         }
@@ -165,6 +161,8 @@ struct VideoInfoOverlay: View {
                         duration: trimStart.duration
                     )
                 }
+                // As large as an iPad allows
+                .presentationSizing(.page)
             } else {
                 // Fallback view (should never be seen)
                 Text("Preparing...")

@@ -10,7 +10,7 @@ struct VideoMetadataView: View {
     let filename: String?
     let time: () -> VideoTime?
     var totalFiles: Int? = nil
-    /// In a narrow panel beside the video: more lines, and no buttons to keep clear of.
+    /// On a phone on its side: no buttons to keep clear of, and the time is beside the time line.
     var isInPanel = false
     var details = VideoDetails.all
     let accessibility: VideoAccessibility
@@ -21,7 +21,7 @@ struct VideoMetadataView: View {
             Text(title ?? identifier ?? "Unknown Title")
                 .font(.headline)
                 .foregroundColor(.white)
-                .lineLimit(isInPanel ? 3 : 1)
+                .lineLimit(isInPanel ? 2 : 1)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityValue(accessibility.state())
                 // VoiceOver's own gesture for the next or previous of something: swipe up or down on it
@@ -59,14 +59,14 @@ struct VideoMetadataView: View {
                 }
             }
             
-            if details >= .time { VideoTimeText(time: time) }
+            if details >= .time, !isInPanel { VideoTimeText(time: time) }
             
             if details.descriptionLines > 0 {
                 Text(description ?? "Internet Archive random video clip")
                     .font(.subheadline)
-                    .foregroundColor(.gray)
-                    .lineLimit(isInPanel ? nil : details.descriptionLines)
-                    .fixedSize(horizontal: false, vertical: !isInPanel)
+                    .foregroundColor(isInPanel ? .white.opacity(0.7) : .gray)
+                    .lineLimit(details.descriptionLines)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.horizontal, isInPanel ? 0 : 20)
@@ -79,26 +79,8 @@ struct VideoMetadataView: View {
 struct VideoTime {
     let current: Double
     let duration: Double
-}
 
-/// The only text that changes while a video plays. A view of its own, so that nothing else is laid out again for it.
-private struct VideoTimeText: View {
-    let time: () -> VideoTime?
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    var body: some View {
-        if let time = time() {
-            Text("Time: \(formatTime(time.current)) / \(formatTime(time.duration))")
-                .font(.footnote)
-                .foregroundColor(.white.opacity(0.8))
-                .lineLimit(1)
-                .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 0.6 : 1)
-                // Smaller only when it is too wide
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func formatTime(_ seconds: Double) -> String {
+    static func text(_ seconds: Double) -> String {
         // Check for invalid values (NaN or infinity)
         guard !seconds.isNaN && !seconds.isInfinite else {
             return "0:00"
@@ -114,6 +96,24 @@ private struct VideoTimeText: View {
             return String(format: "%d:%02d:%02d", hours, minutes, seconds)
         } else {
             return String(format: "%d:%02d", minutes, seconds)
+        }
+    }
+}
+
+/// The only text that changes while a video plays. A view of its own, so that nothing else is laid out again for it.
+private struct VideoTimeText: View {
+    let time: () -> VideoTime?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        if let time = time() {
+            Text("Time: \(VideoTime.text(time.current)) / \(VideoTime.text(time.duration))")
+                .font(.footnote)
+                .foregroundColor(.white.opacity(0.8))
+                .lineLimit(1)
+                .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 0.6 : 1)
+                // Smaller only when it is too wide
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
