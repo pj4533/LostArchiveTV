@@ -29,6 +29,10 @@ enum PlayerLayout {
         return window.width > window.height ? .broad : .tall
     }
 
+    /// How far down the buttons reach that close or resize an iPad window. No safe area tells of them.
+    /// - Parameter corner: what the system takes of the corner. It is as wide as high when only its rounding does.
+    static func windowButtons(_ corner: CGSize) -> CGFloat { corner.width == corner.height ? 0 : corner.height }
+
     /// The place of the video on a page.
     /// - Parameter sideMargin: see `PlayerInsets`. Only for a wide page, which is as large as the window.
     static func videoFrame(in size: CGSize, isWide: Bool, sideMargin: CGFloat = 0) -> CGRect {

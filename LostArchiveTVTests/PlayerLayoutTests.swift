@@ -150,6 +150,13 @@ struct PlayerLayoutTests {
         #expect(PlayerLayout.coversThePicture(in: CGSize(width: 605, height: 834), insets: insets))
     }
 
+    /// As the system gave them for a window on the desktop of an iPad, and for one that fills the screen.
+    @Test
+    func windowButtons_areNotTheRoundingOfTheCorner() {
+        #expect(PlayerLayout.windowButtons(CGSize(width: 66, height: 53)) == 53)
+        #expect(PlayerLayout.windowButtons(CGSize(width: 30, height: 30)) == 0 && PlayerLayout.windowButtons(.zero) == 0)
+    }
+
     @MainActor
     @Test(arguments: [DynamicTypeSize.large, .accessibility5], Pad.all)
     func iPad_theDetailsStayInTheirPlace(letters: DynamicTypeSize, pad: Pad) throws {

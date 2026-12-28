@@ -37,7 +37,8 @@ struct SwipeablePlayerView: View {
             let window = CGSize(width: geometry.size.width + safe.leading + safe.trailing,
                                 height: geometry.size.height + safe.top + safe.bottom)
             let shape = PlayerLayout.shape(of: window)
-            let insets = PlayerInsets(top: shown.top, leading: safe.leading, trailing: safe.trailing, bottom: shown.bottom)
+            let insets = PlayerInsets(top: max(shown.top, PlayerLayout.windowButtons(geometry.containerCornerInsets.topLeading)),
+                                      leading: safe.leading, trailing: safe.trailing, bottom: shown.bottom)
             ZStack {
                 Color.black.ignoresSafeArea()
 
