@@ -24,6 +24,8 @@ struct SearchFeedView: View {
             }
             .listPlayer(isPresented: $viewModel.showingPlayer, viewModel: viewModel.searchViewModel)
         }
+        // On an iPad, it would otherwise be a narrow list beside an empty screen
+        .navigationViewStyle(.stack)
     }
     
     private var searchBar: some View {

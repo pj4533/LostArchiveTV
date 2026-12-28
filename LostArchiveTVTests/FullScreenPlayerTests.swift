@@ -208,6 +208,20 @@ extension QueueSuites.PlayerAccessibilityTests {
         await always("still none", for: 0.5) { window.windowScene?.statusBarManager?.isStatusBarHidden == true }
     }
 
+    /// On an iPad, the list had 320 points of 1210, and a button that made it go away.
+    @Test
+    func favorites_haveTheWholeWidth() async throws {
+        let favorites = try FavoritesManager.isolated()
+        favorites.addFavorite(.test("a"))
+        let model = FavoritesFeedViewModel(favoritesManager: favorites, favoritesViewModel: FavoritesViewModel(favoritesManager: favorites))
+        let window = try openWindow(FavoritesFeedView(viewModel: model), size: Wide.iPadOnItsSide.size)
+        window.traitOverrides.horizontalSizeClass = .regular
+        defer { close(window) }
+        @MainActor func list(in view: UIView) -> UIView? { view is UICollectionView ? view : view.subviews.lazy.compactMap { list(in: $0) }.first }
+        await eventually("the list is there") { list(in: window)?.bounds.width == 1210 }
+        await always("and nothing beside it", for: 0.5) { list(in: window)?.bounds.width == 1210 }
+    }
+
     // MARK: - Controls
 
     /// After a swipe away and back, before the pages were at rest, the time stood still.

@@ -12,6 +12,8 @@ struct SwipeablePlayerView: View {
     @ObservedObject var viewModel: QueueFeedViewModel
     @ObservedObject private var queue: PlaybackQueue
     @Environment(PlayerUIState.self) private var ui: PlayerUIState?
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @StateObject private var viewState = PlayerViewState()
     /// What the system took of the window when the UI was last shown.
     @State private var shownInsets: EdgeInsets?
@@ -24,6 +26,9 @@ struct SwipeablePlayerView: View {
         queue = viewModel.feedQueue
         self.isPresented = isPresented
     }
+
+    /// In a window that is not narrow. The layout of the player does not depend on it, see `PlayerShape`.
+    private var isOnIPad: Bool { horizontalSizeClass == .regular && verticalSizeClass == .regular }
 
     var body: some View {
         GeometryReader { geometry in
@@ -85,6 +90,8 @@ struct SwipeablePlayerView: View {
                 )
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
+                // On an iPad the sheet lies on the picture, and it is see-through
+                .background { if isOnIPad { Color.clear.presentationBackground(Color(.systemGroupedBackground)) } }
             }
         }
         .onAppear { viewState.setupNotificationObserver() }
