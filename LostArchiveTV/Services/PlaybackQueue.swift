@@ -544,7 +544,10 @@ final class PlaybackQueue: ObservableObject {
         let wasPaused = isPaused
         if paused { noticeUserPause() }
         if paused { pauseReasons.insert(reason) } else { pauseReasons.remove(reason) }
-        if paused, reason == .trim { current?.observer?.handOver() }
+        if paused, reason == .trim {
+            current?.observer?.handOver()
+            current?.watch?.end()
+        }
         guard isPaused != wasPaused else { return }
         if isPaused {
             pausedAt = now
@@ -915,6 +918,8 @@ final class PlaybackQueue: ObservableObject {
         // Not only once the user stops swiping. Until then it would download without limit, at the cost of the next ones.
         for slot in behind + ahead where now - slot.leftAt > (isInteracting ? 1.5 : 0.5) {
             limitForwardBuffer(slot, to: configuration.neighbourBuffer)
+            // It starts faster without, and needs less memory
+            slot.watch?.end()
         }
     }
 

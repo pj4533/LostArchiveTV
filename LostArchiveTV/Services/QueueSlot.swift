@@ -57,11 +57,29 @@ final class QueueSlot: ObservableObject, Identifiable {
 
     /// The very picture that the video starts with, for while it has no player.
     @Published var picture: Data? {
-        didSet { if let picture { measure(picture) } }
+        didSet {
+            pictureFile = borrowedFrom ?? video?.mp4File.name
+            if let picture, borrowedFrom == nil { measure(picture) }
+        }
     }
+    /// The copy of the video that `picture` is from.
+    private var pictureFile: String?
+    private var borrowedFrom: String?
+    /// The bars of another copy can be others, so its picture is no reason not to look at this one.
+    var lacksOwnPicture: Bool { picture == nil || pictureFile != video?.mp4File.name }
+
+    /// Shows a picture that was taken before the slot went on to another copy, maybe.
+    func show(_ picture: Data, of file: String?) {
+        borrowedFrom = file == video?.mp4File.name ? nil : file
+        self.picture = picture
+        borrowedFrom = nil
+    }
+
     /// Where the picture is in the file of `video`, when that is proven to have black bars. Stays when the player goes.
     @Published private(set) var crop: PictureCrop?
     private let shapes: PictureShapes
+    /// Looks at the film while it plays, when its bars are cut off.
+    var watch: PictureWatch?
 
     /// The asset holds the first seconds from the place where the video starts. With a player it is ready in a
     /// few tenths of a second, without waiting for the server. Stays true while it gets that player.
@@ -108,12 +126,14 @@ final class QueueSlot: ObservableObject, Identifiable {
 
     /// Order of planning, across the whole session.
     let number: Int
+    /// 0 on screen, then the next ones, and then those before. The bars of the nearest films are looked for first.
+    var distance = Int.max
     /// The user has seen this slot, so its place in the feed is fixed.
     var isVisited = false
     /// The place where the user left has been pictured, or cannot be.
     var isPictured = false
     /// The picture that the film on screen stands still at while it waits for bytes, for when it gets another player there.
-    var standing: (time: Double, picture: Data?)?
+    var standing: (time: Double, picture: Data?, file: String?)?
     /// Where the user left the video. Nil until the first landing: play from the video's start position.
     var resumeTime: Double?
     /// Where the current player has to start, and whether its playhead is there.
@@ -250,6 +270,11 @@ final class QueueSlot: ObservableObject, Identifiable {
         if let video { shapes.note(picture, of: video) }
     }
 
+    /// The same for bars that were found while the film plays.
+    func measured(_ bars: PictureBars) {
+        if let video { shapes.note(bars, of: video) }
+    }
+
     /// For `PictureShapes`, when it knows more about a file.
     func updateCrop() {
         let new = shapes.crop(of: video)
@@ -353,6 +378,8 @@ final class QueueSlot: ObservableObject, Identifiable {
         hadRival = false
         isTimed = false
         progressBytes = 0
+        watch?.end()
+        watch = nil
         observer?.invalidate()
         observer = nil
         forwardBuffer = 0

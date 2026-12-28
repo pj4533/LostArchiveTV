@@ -100,6 +100,7 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - **VideoPlaybackManager**: Playback controls and clock for the player on screen
 - **PreloadingIndicatorManager**: Colours the screen edge from the queue on screen
 - **PictureShapes**: Finds the black bars that are part of a file, and proves them before anything is cut off. See `docs/black_bars.md`
+- **PictureWatch**: Looks at a film without its bars while it plays, a little ahead of the screen, and brings the whole file back when something is in a bar
 - **MemoryBudget**, **MemoryLedger**: How much video data the queues may hold, from the memory of the device and the app. Whoever needs memory for a while reserves it there
 - **MethodRouter**, **PlaybackSwitches**: Which ways a video is tried in, and which are switched on
 - **FilmSessions**: One `FilmSession` for each file and method, see `PlaybackQueue+Films`

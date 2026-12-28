@@ -173,6 +173,13 @@ final class RowPreparer {
         since[identifier.identifier] = now
         failed.remove(identifier.identifier)
         schedule()
+        lookForBars(identifier.identifier)
+    }
+
+    /// As long as the row is on screen. After that it has to come back, or be tapped.
+    private func lookForBars(_ name: String) {
+        guard let entry = entries[name], let picture = entry.picture, let video = entry.found?.video else { return }
+        shapes.note(picture, of: video) { [weak self] in self?.isVisible(name) ?? false }
     }
 
     func rowDisappeared(_ identifier: ArchiveIdentifier) {
@@ -400,7 +407,7 @@ final class RowPreparer {
         let load = RowLoad(found, patience: primerPatience, secondAfter: secondAfter, film: film) { [weak self] picture in
             guard let self, self.entries[name]?.id == id else { return }
             self.entries[name]?.picture = picture
-            self.shapes.note(picture, of: found.video)
+            self.lookForBars(name)
         }
         load.isWanted = { [weak self] in self?.isStillWanted(name) ?? false }
         load.mayAskSecond = { [weak self] in
@@ -437,7 +444,7 @@ final class RowPreparer {
             entries[name]?.primed = primed
             entries[name]?.picture = primed.picture
             // Before the tap, so that the player has it from the start
-            if let picture = primed.picture { shapes.note(picture, of: resolved.video) }
+            lookForBars(name)
             log("row_primed", name, id)
             letGoOfFarRows()
         case .failure(let error):

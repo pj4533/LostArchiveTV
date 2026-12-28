@@ -3,6 +3,7 @@
 //  LostArchiveTVTests
 //
 
+import AVFoundation
 import CoreGraphics
 import Foundation
 import Testing
@@ -155,6 +156,20 @@ struct PictureBarsTests {
         let crop = try evidence([film], three(film) + [scene]).crop
         #expect((crop?.y ?? 0) <= 46.0 / 360, "\(String(describing: crop))")
         #expect(abs(try #require(try evidence([film], three(film)).crop).y - 48.0 / 360) < 1.01 / 360, "the size of their lines alone costs nothing")
+    }
+
+    /// A film that plays gives its brightness as it was stored, where black is 16.
+    @Test
+    func aPlayedPicture_hasTheSameBars() async throws {
+        let film = AVURLAsset(url: try await BarredPicture.letterbox.film()), reader = try AVAssetReader(asset: film)
+        let track = try #require(try await film.loadTracks(withMediaType: .video).first)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange])
+        reader.add(output)
+        #expect(reader.startReading())
+        let buffer = try #require(output.copyNextSampleBuffer().flatMap { CMSampleBufferGetImageBuffer($0) })
+        let bars = try #require(PixelBlock(buffer).flatMap { PictureBars($0) })
+        #expect(abs(bars[.top] - 53.0 / 360) < 2.01 / 360 && abs(bars[.bottom] - 53.0 / 360) < 2.01 / 360 && bars[.left] == 0 && bars.isWitness(.top))
+        #expect(!PictureCrop(aspect: 16 / 9, x: 0, y: 50.0 / 360).cuts(bars) && PictureCrop(aspect: 16 / 9, x: 0, y: 56.0 / 360).cuts(bars))
     }
 
     /// Later pictures can only show more.

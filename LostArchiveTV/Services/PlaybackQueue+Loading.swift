@@ -312,7 +312,7 @@ extension PlaybackQueue {
         slot.startTime = startPlace(of: slot)
         slot.observer = PlayerItemObserver(item: item, start: slot.startTime, isStored: slot.isStored, handler: handler(for: slot, item))
         slot.observer?.mayLoadGap = gapCheck(for: slot)
-        if slot.picture == nil { slot.observer?.onPicture = pictureHandler(for: slot) }
+        if slot.lacksOwnPicture { slot.observer?.onPicture = pictureHandler(for: slot) }
         // Seek before anything is loaded, so that no data is wasted on the beginning of the file
         if slot.startTime > 0 { seek(slot) }
         guard slot === current else { return }
@@ -715,6 +715,7 @@ extension PlaybackQueue {
     private func checkPlayback(_ slot: QueueSlot) {
         guard let player = slot.player else { return }
         slot.observer?.report()
+        watchBars(slot, player)
         guard let reading = slot.lastReading else { return }
         if leavesBrokenFilm(slot) { return }
         // A film that waits for bytes goes on by itself when they come. No nudge, and nothing to hold against it.
@@ -745,6 +746,16 @@ extension PlaybackQueue {
             stallEnded(slot)
             // The source has proven itself
             if slot.attempts > 0, reading.time > slot.startTime + 5 { clearFailures(slot) }
+        }
+    }
+
+    /// A film whose bars are cut off is looked at while it plays: a text in a bar brings the whole file back.
+    private func watchBars(_ slot: QueueSlot, _ player: AVPlayer) {
+        guard slot.crop != nil, player.timeControlStatus == .playing, !isInteracting, let item = player.currentItem else { return }
+        let watch = slot.watch ?? PictureWatch(item)
+        slot.watch = watch
+        watch.look(rate: Double(player.rate)) { [weak slot, file = slot.video?.mp4File.name] bars in
+            if let slot, slot.video?.mp4File.name == file { slot.measured(bars) }
         }
     }
 

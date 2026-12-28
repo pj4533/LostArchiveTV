@@ -42,8 +42,8 @@ struct PictureShapesTests {
             }
         }
 
-        @MainActor func shapes() -> PictureShapes {
-            PictureShapes { [url = server.url] in try await StillFrameLoader.data(from: url.appendingPathComponent($0.lastPathComponent)) }
+        @MainActor func shapes(pauses: [Duration] = []) -> PictureShapes {
+            PictureShapes(pauses: pauses) { [url = server.url] in try await StillFrameLoader.data(from: url.appendingPathComponent($0.lastPathComponent)) }
         }
     }
 
@@ -228,7 +228,7 @@ struct PictureShapesTests {
             return slot
         }
         // Somebody has flicked to the last one
-        slots[7].isVisited = true
+        slots[7].distance = 0
         var order: [(slot: Int, asked: Int)] = []
         let subscriptions = slots.enumerated().map { number, slot in
             slot.$crop.compactMap { $0 }.sink { _ in order.append((number, smalls.asked.withLock { $0.count })) }
@@ -238,6 +238,104 @@ struct PictureShapesTests {
         subscriptions.forEach { $0.cancel() }
         #expect(order.first.map { $0.asked < 160 } == true, "\(order)")
         #expect(order.prefix(4).contains { $0.slot == 7 }, "\(order)")
+    }
+
+    /// Somebody lands on a film while others are in the middle of theirs, from a slow server. And those that left the queue ask for no more.
+    @Test
+    func theFilmOnScreen_doesNotWaitForItsNeighbours() async throws {
+        let asked = OSAllocatedUnfairLock(initialState: [String]()), small = try BarredPicture.letterbox.small()
+        let shapes = PictureShapes { url in
+            asked.withLock { $0.append(url.pathComponents.first { $0.hasPrefix("film") } ?? "") }
+            try await Task.sleep(for: .milliseconds(40))
+            return small
+        }
+        func slot(_ name: String) throws -> QueueSlot {
+            let slot = QueueSlot(descriptor: FeedDescriptor(identifier: ArchiveIdentifier(identifier: name, collection: "test")), shapes: shapes)
+            slot.video = Self.video(name, url: try #require(URL(string: "https://archive.org/download/\(name)/film.mp4")), smalls: 40)
+            return slot
+        }
+        let picture = try BarredPicture.letterbox.jpeg(), near = try slot("film1"), landed = try slot("film0")
+        var gone: QueueSlot? = try slot("film2")
+        near.distance = 1
+        gone?.distance = 2
+        near.picture = picture
+        gone?.picture = picture
+        await eventually("both load") { Set(asked.withLock { $0 }).count == 2 && asked.withLock { $0.count } > 8 }
+        landed.distance = 0
+        landed.picture = picture
+        await eventually("on screen") { landed.crop != nil }
+        #expect(gone?.crop == nil, "before the farther one, which had begun")
+
+        gone = nil
+        await eventually("then the next") { near.crop != nil }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(asked.withLock { $0.count { $0 == "film2" } } < 40, "for nobody")
+    }
+
+    /// One in a hundred requests fails on a weak connection, and a film needs all of its pictures.
+    @Test
+    func aSmallPictureThatFailed_isAskedForAgain() async throws {
+        let failed = OSAllocatedUnfairLock(initialState: Set<URL>()), small = try BarredPicture.letterbox.small()
+        let shapes = PictureShapes(pauses: [.milliseconds(50)]) { url in
+            if url.lastPathComponent.hasSuffix("61.jpg"), failed.withLock({ $0.insert(url).inserted }) { throw URLError(.timedOut) }
+            return small
+        }
+        let slot = try slot(shapes)
+        slot.picture = try BarredPicture.letterbox.jpeg()
+        await eventually("known without another picture") { slot.crop != nil }
+        #expect(!failed.withLock { $0.isEmpty })
+    }
+
+    // MARK: - While it plays
+
+    /// No small picture shows the text. It is found before it is on screen.
+    @Test(arguments: methods)
+    func aTextThatTheSmallPicturesMiss_isNeverCutOff(method: PlaybackMethod) async throws {
+        let smalls = try await Smalls { _ in .letterbox }
+        let scene = try await scene(.letterbox.with { $0.late = .init(mark: BarredPicture.text, from: 13) }, smalls, method: method)
+        defer { scene.end() }
+        let queue = scene.queue
+        queue.start()
+        await eventually("known", within: 40) { queue.current?.crop != nil }
+        let slot = try #require(queue.current)
+        var last = 0.0
+        await eventually("whole", within: 40) {
+            if slot.crop != nil { last = slot.player?.currentTime().seconds ?? last }
+            return slot.crop == nil
+        }
+        #expect(last > 8 && last < 13, "\(last)")
+        #expect(slot.attempts == 0 && slot.player?.timeControlStatus == .playing)
+    }
+
+    @Test
+    func aFilmThatIsWatched_playsToItsEnd() async throws {
+        let smalls = try await Smalls { _ in .letterbox }
+        let scene = try await scene(.letterbox, smalls)
+        defer { scene.end() }
+        scene.queue.start()
+        await eventually("watched", within: 40) { scene.queue.current?.watch?.isOn == true }
+        let slot = try #require(scene.queue.current), player = try #require(slot.player)
+        // Not while it is a neighbour
+        scene.queue.advance()
+        await eventually("not watched") { slot.watch?.isOn != true }
+        scene.queue.goBack()
+        await eventually("watched again") { slot.watch?.isOn == true }
+        await eventually("at the end", within: 40) { player.currentTime().seconds > 19.5 }
+        #expect(slot.crop != nil && slot.attempts == 0 && slot.player === player)
+    }
+
+    /// A film breaks, and the picture that stands on the screen is still that of the copy before.
+    @Test
+    func theStandingPictureOfAnotherCopy_isNotMeasured() async throws {
+        let smalls = try await Smalls { _ in .letterbox }, slot = try slot(smalls.shapes()), old = slot.video?.mp4File.name
+        let copy = ArchiveFile(name: "other.mp4", format: "h.264", size: nil, length: nil), picture = try BarredPicture.letterbox.jpeg()
+        slot.video = Self.video("film", file: copy, url: try #require(URL(string: "https://archive.org/download/film/other.mp4")))
+        slot.show(picture, of: old)
+        #expect(slot.picture == picture && slot.lacksOwnPicture)
+        await always("not measured", for: 0.5) { smalls.asked.withLock { $0.isEmpty } }
+        slot.show(picture, of: copy.name)
+        #expect(!slot.lacksOwnPicture)
+        await eventually("its own is") { slot.crop != nil }
     }
 
     @Test
@@ -543,6 +641,12 @@ struct PictureShapesTests {
             #expect(abs(player.frame.maxY - player.safe.bottom - (square.maxY - 83)) < 1, "\(player)")
             #expect(player.safe.top == 0 && player.safe.left == 0 && player.safe.right == 0)
         }
+    }
+
+    @Test
+    func onItsSide_barsOnAllSidesGoToo() async throws {
+        let large = try await onItsSide(.whole.with { $0.picture = CGRect(x: 80, y: 45, width: 480, height: 270) }, crop: true)
+        #expect(large.height > 394 && abs(large.width / large.height - 16.0 / 9) < 0.03 && abs(large.midX - 437) < 2, "\(large)")
     }
 
     @Test

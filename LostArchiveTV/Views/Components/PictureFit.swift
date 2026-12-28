@@ -7,23 +7,26 @@ import SwiftUI
 
 /// Makes the picture as large as its place allows, and not the file, when the file has black bars.
 ///
-/// The view of the player is never larger than its place, so that the subtitles of the system and its controls stay on screen.
+/// The view of the player is not larger than its place, so that the subtitles of the system and its controls stay on screen.
 /// The video fills that view, which pushes the part of the bars out of it that has no room.
 enum PictureFit {
     /// Less than this is not worth a change.
     private static let leastGain = 1.02
 
-    /// - Returns: where the player's view goes inside `area`, and whether the video fills it.
-    static func place(_ crop: PictureCrop?, in area: CGRect) -> (frame: CGRect, fills: Bool) {
+    /// - Parameter mayStickOut: whether the view may be wider than `area`, when that is the whole width of the screen and the system's
+    ///   controls are off. A view that is filled loses something in one direction only, so a picture with bars on all sides needs that.
+    ///   What sticks out is black.
+    /// - Returns: where the player's view goes, and whether the video fills it.
+    static func place(_ crop: PictureCrop?, in area: CGRect, mayStickOut: Bool = false) -> (frame: CGRect, fills: Bool) {
         guard let crop, crop.aspect > 0, area.width > 0, area.height > 0 else { return (area, false) }
         let atFullHeight = area.height * crop.aspect
         // The width of the file when all of it fits, and when just the picture does
         let whole = min(area.width, atFullHeight)
         var width = min(area.width / (1 - 2 * crop.x), atFullHeight / (1 - 2 * crop.y))
-        // A view that is filled loses something in one direction only
-        width = min(width, max(area.width, atFullHeight))
+        let inOneDirection = max(area.width, atFullHeight), sticksOut = mayStickOut && width > inOneDirection
+        if !sticksOut { width = min(width, inOneDirection) }
         guard width / whole >= leastGain else { return (area, false) }
-        let size = CGSize(width: min(width, area.width), height: min(width / crop.aspect, area.height))
+        let size = CGSize(width: sticksOut ? width : min(width, area.width), height: min(width / crop.aspect, area.height))
         return (CGRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2, width: size.width, height: size.height), true)
     }
 }
@@ -56,6 +59,8 @@ struct PicturePlace<Content: View>: View {
     let isCurrent: Bool
     /// The player shows its picture.
     let hasPicture: Bool
+    /// See `PictureFit.place`.
+    var mayStickOut = false
     /// - Parameter raised: how far the lower edge of the video's view is above that of its place.
     @ViewBuilder let content: (_ fills: Bool, _ raised: CGFloat) -> Content
 
@@ -66,7 +71,7 @@ struct PicturePlace<Content: View>: View {
         GeometryReader { geometry in
             let shown = shown.next(ShownCrop(file: slot.video?.mp4File.name, area: geometry.size, crop: slot.crop), isCurrent: isCurrent,
                                    areStill: pagesAreStill, showsFilm: hasPicture || slot.picture != nil)
-            let place = PictureFit.place(shown.crop, in: CGRect(origin: .zero, size: geometry.size))
+            let place = PictureFit.place(shown.crop, in: CGRect(origin: .zero, size: geometry.size), mayStickOut: mayStickOut)
             ZStack { content(place.fills, geometry.size.height - place.frame.maxY) }
                 .frame(width: place.frame.width, height: place.frame.height)
                 .offset(x: place.frame.minX, y: place.frame.minY)

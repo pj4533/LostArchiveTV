@@ -23,6 +23,9 @@ struct PictureCrop: Equatable, Sendable {
         let least = PictureCrop(aspect: other.aspect, x: min(x, other.x), y: min(y, other.y))
         return least.x > 0 || least.y > 0 ? least : nil
     }
+
+    /// Whether a picture with these bars would lose something.
+    func cuts(_ bars: PictureBars) -> Bool { min(bars[.left], bars[.right]) < x || min(bars[.top], bars[.bottom]) < y }
 }
 
 /// The black bars of one picture, see docs/black_bars.md.

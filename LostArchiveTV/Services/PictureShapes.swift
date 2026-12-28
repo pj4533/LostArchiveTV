@@ -24,43 +24,63 @@ final class PictureShapes {
         /// The small pictures that have not answered: a few, and then the others. Nil before anybody has asked for them.
         var missing: [[URL]]?
         var isLoading = false
+        /// Whether a list row still wants to know.
+        var isWanted: (@MainActor () -> Bool)?
     }
 
     private static let mostFilms = 300
     /// How many small pictures are looked at first, and in all. A text that is there for a twentieth of a film is in one of 60 with
     /// a chance of 95%.
     nonisolated private static let few = 8, mostSmall = 60
-    /// How many small pictures are on their way at once, for one film and for how many films. The queue prepares many films at the
-    /// same time. All together would be done after half a minute, and the next one no sooner than the last.
-    private static let mostAtOnce = 3, mostFilmsAtOnce = 2
+    /// How many small pictures are on their way at once, for one film and in all. The queue prepares many films at the same time. All
+    /// together would be done after half a minute, and the next one no sooner than the last.
+    private static let mostOfOne = 3, mostAtOnce = 6
 
     private let load: Loader
+    /// How long to wait before the small pictures without an answer are asked for again. One that stays away keeps the whole file.
+    private let pauses: [Duration]
     private var films: [VideoKey: Film] = [:]
     /// Oldest first.
     private var order: [VideoKey] = []
     private let slots = NSHashTable<QueueSlot>.weakObjects()
-    private var filmsAtOnce = 0
-    private var waiting: [(key: VideoKey, turn: CheckedContinuation<Void, Never>)] = []
+    private var onTheirWay = 0
+    private var filmsBegun = 0
+    /// Pictures that wait for their turn. False when nobody wants it any more.
+    private var waiting: [(key: VideoKey, began: Int, turn: CheckedContinuation<Bool, Never>)] = []
     /// One picture after the other, because several films can get theirs at the same moment. Not at a lower priority: on a busy
     /// device nothing was measured for half a minute, and the bars stayed.
     nonisolated private static let measuring = DispatchQueue(label: "PictureShapes", qos: .userInitiated)
 
-    init(load: @escaping Loader = { try await StillFrameLoader.data(from: $0) }) { self.load = load }
+    init(pauses: [Duration] = [.seconds(1), .seconds(4), .seconds(15), .seconds(60)], load: @escaping Loader = { try await StillFrameLoader.data(from: $0) }) {
+        self.pauses = pauses
+        self.load = load
+    }
 
     /// The slot is told whenever the crop of its file changes.
     func register(_ slot: QueueSlot) { slots.add(slot) }
 
     func crop(of video: CachedVideo?) -> PictureCrop? { video.flatMap { films[$0.pictureKey]?.crop } }
 
-    /// - Parameter picture: decoded from this very file, whole and in its shape.
-    func note(_ picture: Data, of video: CachedVideo) {
+    /// - Parameters:
+    ///   - picture: decoded from this very file, whole and in its shape.
+    ///   - isWanted: whether to go on, when no slot has the file.
+    func note(_ picture: Data, of video: CachedVideo, isWanted: (@MainActor () -> Bool)? = nil) {
         Task {
             guard let found = await Self.measured({ PictureBars.decoded(picture) }) else { return }
             let key = video.pictureKey
             remember(key)
+            if let isWanted { films[key]?.isWanted = isWanted }
             films[key]?.evidence.add(decoded: found.bars, aspect: found.aspect)
             await lookFurther(key, video)
         }
+    }
+
+    /// Of a picture that is about to be shown. It can only end a crop.
+    func note(_ bars: PictureBars, of video: CachedVideo) {
+        let key = video.pictureKey
+        guard let film = films[key], film.crop?.cuts(bars) == true else { return }
+        films[key]?.evidence.add(decoded: bars, aspect: film.evidence.aspect)
+        decide(key)
     }
 
     /// Loads what is missing for a proof, and then decides.
@@ -68,53 +88,85 @@ final class PictureShapes {
         guard let film = films[key], !film.isLoading else { return }
         guard film.evidence.mayHaveBars, film.missing?.isEmpty != true else { return decide(key) }
         films[key]?.isLoading = true
-        await waitForTurn(key)
-        defer { endTurn() }
+        filmsBegun += 1
+        let began = filmsBegun
+        var pauses = pauses[...]
         if film.missing == nil {
             let addresses = await Self.measured { Self.smallPictures(of: video) }
             films[key]?.missing = [addresses.few, addresses.others].filter { !$0.isEmpty }
         }
         while films[key]?.evidence.mayHaveBars == true, let addresses = films[key]?.missing?.first {
-            let missing = await load(addresses, for: key, ofShape: film.evidence.aspect)
-            guard missing.isEmpty else {
-                // Without an answer they are asked for again when the film has another picture
-                films[key]?.missing?[0] = missing
-                break
+            let missing = await load(addresses, for: key, began, ofShape: film.evidence.aspect)
+            if missing.isEmpty {
+                films[key]?.missing?.removeFirst()
+                continue
             }
-            films[key]?.missing?.removeFirst()
+            films[key]?.missing?[0] = missing
+            // After the last pause they are asked for again when the film has another picture
+            guard distances()[key] != nil, let pause = pauses.popFirst() else { break }
+            try? await Task.sleep(for: pause)
         }
         films[key]?.isLoading = false
         decide(key)
     }
 
-    private func waitForTurn(_ key: VideoKey) async {
-        if filmsAtOnce < Self.mostFilmsAtOnce { return filmsAtOnce += 1 }
-        await withCheckedContinuation { waiting.append((key, $0)) }
+    // MARK: - Taking turns
+
+    /// How far away the films are that somebody has. A list row counts as the farthest.
+    private func distances() -> [VideoKey: Int] {
+        var distances = films.compactMapValues { $0.isWanted?() == true ? Int.max : nil }
+        for slot in slots.allObjects {
+            guard let key = slot.video?.pictureKey else { continue }
+            distances[key] = min(distances[key] ?? .max, slot.distance)
+        }
+        return distances
     }
 
-    /// The nearest film was prepared first. But one that somebody has landed on comes before all others.
+    /// Every picture waits for itself, so a film that somebody lands on does not wait until others have all of theirs.
+    private func waitForTurn(_ key: VideoKey, _ began: Int) async -> Bool {
+        guard distances()[key] != nil else { return false }
+        if onTheirWay < Self.mostAtOnce {
+            onTheirWay += 1
+            return true
+        }
+        return await withCheckedContinuation { waiting.append((key, began, $0)) }
+    }
+
+    /// The nearest film goes on, and of two at the same distance the one that began first. Those that nobody has any more end.
     private func endTurn() {
-        guard !waiting.isEmpty else { return filmsAtOnce -= 1 }
-        let visited = Set(slots.allObjects.filter(\.isVisited).compactMap { $0.video?.pictureKey })
-        waiting.remove(at: waiting.firstIndex { visited.contains($0.key) } ?? 0).turn.resume()
+        onTheirWay -= 1
+        guard !waiting.isEmpty else { return }
+        let distances = distances(), gone = waiting.filter { distances[$0.key] == nil }
+        waiting.removeAll { distances[$0.key] == nil }
+        gone.forEach { $0.turn.resume(returning: false) }
+        func rank(_ index: Int) -> (Int, Int) { (distances[waiting[index].key] ?? .max, waiting[index].began) }
+        guard let next = waiting.indices.min(by: { rank($0) < rank($1) }) else { return }
+        onTheirWay += 1
+        waiting.remove(at: next).turn.resume(returning: true)
+    }
+
+    private typealias Answer = (url: URL, isAnswered: Bool, bars: PictureBars?)
+
+    private func answer(_ url: URL, for key: VideoKey, _ began: Int, ofShape aspect: Double) async -> Answer {
+        guard await waitForTurn(key, began) else { return (url, false, nil) }
+        defer { endTurn() }
+        do {
+            guard let data = try await load(url) else { return (url, true, nil) }
+            return (url, true, await Self.measured { PictureBars.small(data, ofShape: aspect) })
+        } catch {
+            return (url, false, nil)
+        }
     }
 
     /// - Returns: those without an answer.
-    private func load(_ addresses: [URL], for key: VideoKey, ofShape aspect: Double) async -> [URL] {
+    private func load(_ addresses: [URL], for key: VideoKey, _ began: Int, ofShape aspect: Double) async -> [URL] {
         var missing = addresses, waiting = addresses[...]
-        await withTaskGroup(of: (url: URL, isAnswered: Bool, bars: PictureBars?).self) { group in
+        await withTaskGroup(of: Answer.self) { group in
             func addNext() {
                 guard let url = waiting.popFirst() else { return }
-                group.addTask { [load] in
-                    do {
-                        guard let data = try await load(url) else { return (url, true, nil) }
-                        return (url, true, await Self.measured { PictureBars.small(data, ofShape: aspect) })
-                    } catch {
-                        return (url, false, nil)
-                    }
-                }
+                group.addTask { await self.answer(url, for: key, began, ofShape: aspect) }
             }
-            for _ in 0..<Self.mostAtOnce { addNext() }
+            for _ in 0..<Self.mostOfOne { addNext() }
             for await result in group {
                 addNext()
                 if result.isAnswered { missing.removeAll { $0 == result.url } }
@@ -123,6 +175,8 @@ final class PictureShapes {
         }
         return missing
     }
+
+    // MARK: - What is known
 
     private func decide(_ key: VideoKey) {
         guard let film = films[key], !film.isLoading else { return }

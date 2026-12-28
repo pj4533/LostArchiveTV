@@ -52,6 +52,17 @@ struct PictureFitTests {
         #expect(picture.minY >= 0 && picture.maxY <= 402)
     }
 
+    /// Bars on all four sides in a 16:9 file. The view is wider than the screen then, where nothing of the system is in it.
+    @Test
+    func aPictureWithBarsOnAllSides_reachesTwoEdges() {
+        for (crop, width) in [(PictureCrop(aspect: 16 / 9, x: 80 / 640, y: 45 / 360), 402 * 16.0 / 9), (PictureCrop(aspect: 16 / 9, x: 80 / 640, y: 53 / 360), 402 * 480.0 / 254)] {
+            let place = PictureFit.place(crop, in: Self.sideways, mayStickOut: true), picture = Self.picture(of: crop, in: place)
+            #expect(abs(picture.height - 402) < 0.1 && abs(picture.width - width) < 0.1 && Self.sideways.insetBy(dx: -0.01, dy: -0.01).contains(picture), "\(picture)")
+            #expect(place.fills && place.frame.width > 874 && place.frame.height == 402)
+            #expect(PictureFit.place(crop, in: Self.sideways).frame.width <= 874, "not with the system's controls")
+        }
+    }
+
     /// Where the picture lies on the screen, with the parts that the view cuts off.
     private static func picture(of crop: PictureCrop, in place: (frame: CGRect, fills: Bool)) -> CGRect {
         let frame = place.frame, whole = min(frame.width, frame.height * crop.aspect), filled = max(frame.width, frame.height * crop.aspect)
@@ -67,8 +78,10 @@ struct PictureFitTests {
             let crop = PictureCrop(aspect: .random(in: 0.4...2.8, using: &random), x: Bool.random() ? 0 : .random(in: 0...0.3, using: &random),
                                    y: Bool.random() ? 0 : .random(in: 0...0.3, using: &random))
             let area = CGRect(x: .random(in: -50...50, using: &random), y: 20, width: .random(in: 50...1400, using: &random), height: .random(in: 50...1400, using: &random))
-            let place = PictureFit.place(crop, in: area), picture = Self.picture(of: crop, in: place)
-            #expect(area.insetBy(dx: -0.01, dy: -0.01).contains(place.frame), "\(crop) \(area)")
+            let mayStickOut = Bool.random()
+            let place = PictureFit.place(crop, in: area, mayStickOut: mayStickOut), picture = Self.picture(of: crop, in: place)
+            #expect(place.frame.minY > area.minY - 0.01 && place.frame.maxY < area.maxY + 0.01, "\(crop) \(area)")
+            #expect(area.insetBy(dx: -0.01, dy: -0.01).contains(mayStickOut ? picture : place.frame), "\(crop) \(area)")
             #expect(place.frame.insetBy(dx: -0.01, dy: -0.01).contains(picture), "\(crop) \(area) loses a part")
             #expect(picture.width >= Self.picture(of: crop, in: (area, false)).width - 0.01, "\(crop) \(area) is smaller")
         }

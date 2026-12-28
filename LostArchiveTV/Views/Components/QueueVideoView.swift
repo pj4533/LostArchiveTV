@@ -38,7 +38,7 @@ struct QueueVideoView: View {
 
             // The whole screen of a phone on its side: a picture that is wide enough reaches both ends of it
             VideoPlacement(isWide: isWide, sideMargin: 0) {
-                PicturePlace(slot: slot, isCurrent: isCurrent, hasPicture: hasPicture) { [slot] fills, raised in
+                PicturePlace(slot: slot, isCurrent: isCurrent, hasPicture: hasPicture, mayStickOut: isWide) { [slot] fills, raised in
                     if let player = slot.player, mayBuild || built == ObjectIdentifier(player) {
                         PlayerSurface(player: player, controls: controls, isWide: isWide, fills: fills,
                                       keepsClear: PlayerSurface.clearance(below: insets.bottom, raised: raised)) { [weak slot] in

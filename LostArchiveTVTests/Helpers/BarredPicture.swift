@@ -24,6 +24,12 @@ struct BarredPicture: Sendable {
     var marks: [CGRect] = []
     /// Single pixels up to so bright, all over the bars.
     var noise = 0
+    /// A mark that a film has from this second on.
+    var late: Late?
+
+    struct Late: Sendable {
+        var mark: CGRect, from: Int
+    }
 
     /// BlackWidow1954 of the Archive.
     static let letterbox = BarredPicture()
@@ -133,12 +139,14 @@ struct BarredPicture: Sendable {
                 data: CVPixelBufferGetBaseAddress(pixels), width: Int(file.width), height: Int(file.height), bitsPerComponent: 8,
                 bytesPerRow: CVPixelBufferGetBytesPerRow(pixels), space: CGColorSpaceCreateDeviceRGB(),
                 bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue))
-            draw(in: context, turn: frame)
+            var picture = self
+            if let late, frame >= late.from * 10 { picture.marks.append(late.mark) }
+            picture.draw(in: context, turn: frame)
             // Like the grain of a film, so that there is something to load
             if let base = CVPixelBufferGetBaseAddress(pixels) {
                 let row = CVPixelBufferGetBytesPerRow(pixels)
-                for line in Int(picture.minY)..<Int(picture.maxY) {
-                    for at in stride(from: Int(picture.minX) * 4, to: Int(picture.maxX) * 4, by: 9) {
+                for line in Int(self.picture.minY)..<Int(self.picture.maxY) {
+                    for at in stride(from: Int(self.picture.minX) * 4, to: Int(self.picture.maxX) * 4, by: 9) {
                         base.storeBytes(of: UInt8.random(in: 120...255), toByteOffset: line * row + at, as: UInt8.self)
                     }
                 }
