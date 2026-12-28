@@ -39,6 +39,7 @@ The rules it follows:
 | `RowPreparer`, `RowLoad`, `AssetPrimer` | Look up and prime the videos of the list rows on screen, before one is tapped |
 | `PlaybackQueue+RowLoad` | Goes on with what the tapped row was loading |
 | `VideoPicture` | The first picture of a video as a small JPEG, shown while it has no player |
+| `PictureShapes` | Where the picture is in a file with black bars, see [black_bars.md](black_bars.md) |
 | `ConnectivityMonitor` | Network conditions as a stream, so tests can supply their own |
 | `QueueFeedViewModel` | Connects a queue to the app. Subclasses: `VideoPlayerViewModel`, `ListFeedViewModel` |
 | `QueuePagerView` | The pages and the swipe gesture |
@@ -60,7 +61,8 @@ behind the keyframe and the random place, and loads the rest of the file, up to 
 and seeks to the same place once more, which closes the gap (`loadGap()`, `EVT gap_loaded`). Only while the video loads off screen.
 
 A primed slot also keeps the picture it will start with (`picture`), or the one where the user left it. Its page shows that
-instead of the small blurred still, so nobody sees whether a page has a player.
+instead of the small blurred still, so nobody sees whether a page has a player. The picture is also measured for black bars, which
+gives the slot its `crop`, see [black_bars.md](black_bars.md).
 
 - `waiting`: every source failed, and another round follows.
 - `unavailable(Proof)`: proven unplayable, for example removed from the Archive. Home drops it. A list shows a message.

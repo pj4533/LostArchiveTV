@@ -127,6 +127,8 @@ final class RowPreparer {
 
     private let lookUp: PlaybackQueue.Resolver
     private let films: FilmSessions
+    /// Learns about the black bars of the videos.
+    var shapes = PictureShapes.shared
     private var visible: [ArchiveIdentifier] = []
     /// When a row came onto the screen.
     private var since: [String: Double] = [:]
@@ -398,6 +400,7 @@ final class RowPreparer {
         let load = RowLoad(found, patience: primerPatience, secondAfter: secondAfter, film: film) { [weak self] picture in
             guard let self, self.entries[name]?.id == id else { return }
             self.entries[name]?.picture = picture
+            self.shapes.note(picture, of: found.video)
         }
         load.isWanted = { [weak self] in self?.isStillWanted(name) ?? false }
         load.mayAskSecond = { [weak self] in
@@ -433,6 +436,8 @@ final class RowPreparer {
         case .success(let primed):
             entries[name]?.primed = primed
             entries[name]?.picture = primed.picture
+            // Before the tap, so that the player has it from the start
+            if let picture = primed.picture { shapes.note(picture, of: resolved.video) }
             log("row_primed", name, id)
             letGoOfFarRows()
         case .failure(let error):

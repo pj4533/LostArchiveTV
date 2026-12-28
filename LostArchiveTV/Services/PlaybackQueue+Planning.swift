@@ -105,14 +105,14 @@ extension PlaybackQueue {
         }
         while planHold == nil, !isEnough(ahead),
               let descriptor = source.descriptor(after: (ahead.last ?? current)?.descriptor.position, context: context) {
-            ahead.append(QueueSlot(descriptor: descriptor))
+            ahead.append(QueueSlot(descriptor: descriptor, shapes: configuration.shapes))
             if source.isUnordered { remember(descriptor.identifier.identifier) }
         }
         // During a hold only one, so that there is always a page to swipe to. It is not looked up before the hold ends or the user
         // lands on it: when everything is gone, that would be one lookup after the other without a pause.
         if let planHold, ahead.isEmpty, current != nil,
            let descriptor = source.descriptor(after: current?.descriptor.position, context: context) {
-            let slot = QueueSlot(descriptor: descriptor)
+            let slot = QueueSlot(descriptor: descriptor, shapes: configuration.shapes)
             slot.state = .waiting
             slot.retryAt = planHold
             ahead.append(slot)
@@ -120,7 +120,7 @@ extension PlaybackQueue {
         }
         while !isEnough(behind), let first = (behind.first ?? current)?.descriptor.position,
               let descriptor = source.descriptor(before: first) {
-            behind.insert(QueueSlot(descriptor: descriptor), at: 0)
+            behind.insert(QueueSlot(descriptor: descriptor, shapes: configuration.shapes), at: 0)
         }
         while behind.count > configuration.historyLimit { discard(behind.removeFirst()) }
         while ahead.count > configuration.historyLimit + wanted * 2 { discard(ahead.removeLast()) }
@@ -144,7 +144,7 @@ extension PlaybackQueue {
             }
             guard let first = source.descriptor(after: nil, context: context) else { return false }
             ahead.forEach(discard)
-            ahead = [QueueSlot(descriptor: first)]
+            ahead = [QueueSlot(descriptor: first, shapes: configuration.shapes)]
             remember(first.identifier.identifier)
             return true
         }
@@ -154,7 +154,7 @@ extension PlaybackQueue {
 
         func take(_ descriptor: FeedDescriptor) -> QueueSlot {
             guard let index = pool.firstIndex(where: { $0.identifier == descriptor.identifier.identifier }) else {
-                return QueueSlot(descriptor: descriptor)
+                return QueueSlot(descriptor: descriptor, shapes: configuration.shapes)
             }
             let slot = pool.remove(at: index)
             slot.descriptor.position = descriptor.position

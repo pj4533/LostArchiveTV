@@ -26,6 +26,7 @@ class ListFeedViewModel: QueueFeedViewModel {
          resolve: @escaping PlaybackQueue.Resolver) {
         self.source = source
         let rows = RowPreparer(lookUp: resolve, films: configuration.films)
+        if let shapes = configuration.shapes { rows.shapes = shapes }
         self.rows = rows
         var configuration = configuration
         configuration.feedName = feedName

@@ -1,0 +1,72 @@
+# Black Bars
+
+Many files of the Archive have black bars in them: a wide film in a 16:9 file, or an old one in 4:3 with black at both sides. The app
+used to fit the *file* to the screen. On a phone on its side a wide film then had black on all four sides, its own bars and those of
+the screen. Now the *picture* is as large as its place allows, where the app can prove where the picture is.
+
+No part of a picture may be lost. Whenever something is in doubt, the whole file is shown.
+
+## The parts
+
+| Part | What it does |
+| --- | --- |
+| `PictureBars`, `PixelBlock` | The bars of one picture, and whether it is lit along its edges |
+| `PictureEvidence` | What is known about one file, and the rule that decides |
+| `PictureShapes` | The store. Measures pictures, loads the Archive's small ones, tells the slots. In memory only, 300 films |
+| `PictureCrop` | The result: how much is black, as fractions of the file. `QueueSlot.crop` has it for the file of the slot |
+| `PictureFit` | Where the player goes in the rectangle that the layout gives |
+| `ShownCrop`, `PicturePlace` | When a page takes a new crop |
+
+## How the bars are found
+
+1. Every way of playing makes `QueueSlot.picture`, and list rows make one before a tap. It is measured off the main thread. A line is
+   black while at most 0.5% of it is brighter than 9 of 255.
+2. Only when this picture shows bars are up to eight of the Archive's small pictures of the film loaded: the first two, the last and
+   others from between. That is about one film in seven, and 40 to 220 kB for each.
+3. The bars are cut off when all of this holds, for the sides and for top and bottom separately:
+   - one decoded picture and three small ones are lit along both edges, at the same place;
+   - no picture has anything in the bar. One that does keeps that part, for good;
+   - every small picture has answered. One that failed is asked for again at the next picture of the film;
+   - both bars are the same within 1% of the file, and together 5 to 60% of it.
+4. Two lines of each bar stay.
+
+Dark openings, text or subtitles in a bar, grey or uneven bars, films without small pictures and turned videos therefore keep the
+whole file. Another copy of a video is another file, and is measured for itself.
+
+Many small pictures are 160 by 110, whatever the shape of the film. Most are squeezed, and fractions stay the same. Others have dark
+grey around the film, which is taken away first.
+
+## Where the video goes
+
+The view of the player is never larger than its place. Inside it the video fills (`resizeAspectFill`), which pushes out the bars that
+have no room. The still picture in front of the player does the same, so both lie exactly on each other. Without a crop, or when
+less than 2% is won, the view has the whole place and the video fits in it.
+
+- On a phone on its side the place is the whole screen. Pictures wider than about 1.87 to 1 reach the rounded corners and the Dynamic Island.
+- An upright phone shows films with bars at the sides larger. Bars at top and bottom make no difference there.
+
+## When the size changes
+
+Not while somebody watches. A page takes a new crop while it is off screen, while it shows nothing of the film yet, when its place
+changes because the phone turns, or when it gets another file. A proof that comes later waits for one of these. The first video of a
+launch often shows its picture before the proof is there, and stays whole until then.
+
+## What shows the whole file
+
+The trim screen, the saved clip and the full screen of the system.
+
+## Known limits
+
+- The proof looks at a few places of the film. A scene between them that is larger than all of them would lose its edge. One film
+  that was tried, `silent-the-burning-question`, loses up to 0.7% of its width in its opening.
+- The system places captions in the view of the player, so they can lie partly on the picture.
+- On an upright phone the time line of the system is higher for a film with bars at the sides, and touches the lower edge of the play button.
+
+## Checking it
+
+`EVT crop` is logged whenever the crop of a file changes. `PictureBarsTests`, `PictureFitTests` and `PictureShapesTests` have the
+rules. For the screen, `scripts/fixedfeed.py` generates films with a green line along the edge of the picture:
+
+```bash
+scripts/swipetest.py run --fixed --kinds bars
+```

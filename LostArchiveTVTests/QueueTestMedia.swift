@@ -95,7 +95,7 @@ actor QueueTestClips {
     }
 
     /// A tenth of a second of sound.
-    private static func silence(from sample: Int) throws -> CMSampleBuffer {
+    static func silence(from sample: Int) throws -> CMSampleBuffer {
         var description = AudioStreamBasicDescription(
             mSampleRate: 22050, mFormatID: kAudioFormatLinearPCM, mFormatFlags: kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
             mBytesPerPacket: 2, mFramesPerPacket: 1, mBytesPerFrame: 2, mChannelsPerFrame: 1, mBitsPerChannel: 16, mReserved: 0)

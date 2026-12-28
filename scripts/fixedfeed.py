@@ -13,8 +13,9 @@ number, so two runs differ only in what the app does. The speeds are those of th
 second for each connection. One entry in twelve is on a first server that hardly sends anything.
 
 With --kinds the list is another one: the named kinds in turn, for films that the app plays from its byte store. They are
-ordinary, soundApart, largeIndex, heavy, relabelled, silentSound and middle, most called like the causes in `MethodRouter`, and transport and
-oldAVI for the packager library. An entry has its kind in its name. The first list never changes for this, so that new builds can still be compared with old ones. The entries of a list of kinds
+ordinary, soundApart, largeIndex, heavy, relabelled, silentSound and middle, most called like the causes in `MethodRouter`, transport and
+oldAVI for the packager library, and bars. That one is a set of short films with and without black bars that are part of the file, each with the
+small pictures that the Archive would have, see docs/black_bars.md. A thin green line runs along the edge of every picture. An entry has its kind in its name. The first list never changes for this, so that new builds can still be compared with old ones. The entries of a list of kinds
 are spread over 21 servers, each with a port of its own, because the byte store counts connections and trouble by host and port.
 soundApart, largeIndex, heavy and middle are recognised by their metadata, relabelled and silentSound only by the app's look into
 the file. So are transport and oldAVI: by their names and metadata they are videos that the app offers today, and cannot play.
@@ -43,7 +44,24 @@ FILMS = {
 }
 # Kinds that are not MP4 inside, and the type in their names
 TYPES = {"oldAVI": "avi"}
-KINDS = ("ordinary", *FILMS)
+KINDS = ("ordinary", *FILMS, "bars")
+# Size of the file, size of the picture in the middle of it, brightness of the bars, size of the small pictures, and what else there is.
+# Small pictures of 160 by 110 keep the shape of the film, with dark grey around it.
+BARS = {
+    "letterbox": ((640, 360), (640, 254), 0, (160, 110), None),
+    "pillarbox": ((854, 480), (640, 480), 0, (720, 404), None),
+    "allsides": ((854, 480), (700, 300), 0, (720, 404), None),
+    "text": ((640, 360), (640, 254), 0, (720, 404), "text"),         # white marks in the lower bar for ten seconds
+    "opening": ((640, 360), (640, 254), 0, (720, 404), "opening"),   # a higher picture in the first 15 seconds
+    "dark": ((640, 360), (640, 254), 0, (720, 404), "dark"),         # begins with black, and stays dark
+    "wide": ((854, 364), (854, 364), 0, (720, 306), None),
+    "plain169": ((640, 360), (640, 360), 0, (720, 404), None),
+    "plain43": ((640, 480), (640, 480), 0, (640, 480), None),
+    "grey": ((640, 360), (640, 254), 30, (720, 404), None),
+    "captions": ((640, 360), (640, 254), 0, (160, 110), "captions"),  # a subtitle track of its own
+}
+BARS_SECONDS = 60
+SMALL_TIMES = range(1, BARS_SECONDS, 5)
 PART = 24  # seconds that are encoded. The rest repeats them, which takes no time.
 
 
@@ -101,6 +119,51 @@ def make(path, n, seconds, rate, gap, kind=None):
     os.rename(whole, path)
 
 
+def small_names(shape):
+    return [f"bars-{shape}.thumbs/bars-{shape}_{at:06d}.jpg" for at in SMALL_TIMES]
+
+
+def make_bars(folder, shape):
+    path = f"{folder}/bars-{shape}.mp4"
+    (width, height), (inner, high), grey, small, extra = BARS[shape]
+    if not os.path.exists(path):
+        whole, captions = f"{path}.tmp.mp4", f"{path}.srt"
+
+        def picture(high, name):
+            dim = "eq=brightness=-0.42:contrast=0.35," if extra == "dark" else ""
+            line = "" if extra == "dark" else f",drawbox=0:0:{inner}:{high}:0x00ff00:2"
+            return (f"testsrc2=size={inner}x{high}:rate=25:duration={BARS_SECONDS},{dim}noise=alls=8:allf=t:all_seed=1,format=yuv444p{line},"
+                    f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:0x{grey:02x}{grey:02x}{grey:02x}[{name}]")
+        graph = picture(high, "film")
+        if extra == "opening":
+            graph += ";" + picture(300, "first") + ";[film][first]overlay=enable='lt(t,15)'[both]"
+        elif extra == "text":
+            marks = ",".join(f"drawbox={x}:322:14:16:white:fill:enable='between(t,20,30)'" for x in range(200, 440, 20))
+            graph += f";[film]{marks}[both]"
+        elif extra == "dark":
+            graph += ";[film]fade=in:st=3:d=1[both]"
+        else:
+            graph += ";[film]null[both]"
+        inputs, words = ["-f", "lavfi", "-i", f"sine=frequency=330:sample_rate=44100:duration={BARS_SECONDS}"], []
+        if extra == "captions":
+            with open(captions, "w") as f:
+                f.write(f"1\n00:00:00,000 --> 00:00:{BARS_SECONDS - 1},000\nOh, please, Peter.\n")
+            inputs += ["-i", captions]
+            words = ["-map", "1:s", "-c:s", "mov_text", "-metadata:s:s:0", "language=eng", "-disposition:s:0", "default"]
+        ff(*inputs, "-filter_complex", graph, "-map", "[both]", "-map", "0:a", *words, "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "veryfast",
+           "-crf", 23, "-g", 50, "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", whole)
+        if words:
+            os.remove(captions)
+        os.rename(whole, path)
+    os.makedirs(f"{folder}/bars-{shape}.thumbs", exist_ok=True)
+    fit = f"scale={small[0]}:{small[1]}"
+    if small == (160, 110):
+        fit += ":force_original_aspect_ratio=decrease,pad=160:110:(ow-iw)/2:(oh-ih)/2:0x101010"
+    for at, picture in zip(SMALL_TIMES, small_names(shape)):
+        if not os.path.exists(f"{folder}/{picture}"):
+            ff("-ss", at, "-i", path, "-frames:v", 1, "-vf", fit, "-q:v", 4, f"{folder}/{picture}")
+
+
 def clips(folder, kinds=()):
     os.makedirs(folder, exist_ok=True)
     if not kinds or "ordinary" in kinds:
@@ -109,6 +172,9 @@ def clips(folder, kinds=()):
     for n, kind in enumerate(FILMS):
         if kind in kinds:
             make(f"{folder}/{film_name(kind)}", n, *FILMS[kind][:3], kind)
+    if "bars" in kinds:
+        for shape in BARS:
+            make_bars(folder, shape)
     if not os.path.exists(f"{folder}/picture.jpg"):
         ff("-f", "lavfi", "-i", "color=gray:size=160x120", "-frames:v", 1, f"{folder}/picture.jpg")
 
@@ -132,8 +198,14 @@ def film_entry(n, kinds):
     """The same for a list of kinds."""
     kind, turn = kinds[n % len(kinds)], n // len(kinds)
     clip = turn % len(CLIPS)
-    file, seconds, form = (name(clip), CLIPS[clip][0], "h.264") if kind == "ordinary" else (film_name(kind), FILMS[kind][0], FILMS[kind][3])
+    if kind == "bars":
+        shape = list(BARS)[turn % len(BARS)]
+        file, seconds, form = f"bars-{shape}.mp4", BARS_SECONDS, "h.264"
+    else:
+        file, seconds, form = (name(clip), CLIPS[clip][0], "h.264") if kind == "ordinary" else (film_name(kind), FILMS[kind][0], FILMS[kind][3])
     e = {"id": f"{kind}-{n:03d}", "file": file, "seconds": seconds, "format": form, **servers(random.Random(f"{KINDS_VERSION}-{kind}-{turn}"))}
+    if kind == "bars":
+        e.update(id=f"bars-{n:03d}-{shape}", small=small_names(shape))
     e["hosts"] = {"us": f"ia8001{n % 10:02d}.us.archive.org", "ca": f"dn7107{turn % 10:02d}.ca.archive.org"}
     if turn % 12 == 11:  # by the turn, so that every kind gets its share of the bad server
         e["us"], e["hosts"]["us"] = {"delay": 2.0, "rate": 0.06}, "ia800199.us.archive.org"
@@ -170,7 +242,8 @@ def metadata(e, folder):
     return {"server": places[0]["server"], "dir": places[0]["dir"], "alternate_locations": {"workable": places},
             "metadata": {"identifier": e["id"], "title": title, "description": "A generated video"},
             "files": [{"name": e["file"], "format": e["format"], "source": "derivative", "size": str(os.path.getsize(f"{folder}/{e['file']}")),
-                       "length": str(e["seconds"])}]}
+                       "length": str(e["seconds"])}]
+            + [{"name": small, "format": "Thumbnail", "source": "derivative", "original": e["file"]} for small in e.get("small", ())]}
 
 
 async def send_file(writer, path, wanted, place, only_head):
@@ -216,10 +289,13 @@ async def answer(folder, known, method, path, headers, writer):
     if rest[0] == "services":
         await asyncio.sleep(0.2)
         return plain(open(f"{folder}/picture.jpg", "rb").read(), "image/jpeg")
-    if rest[-1] != e["file"]:
+    small = next((s for s in e.get("small", ()) if path.endswith("/" + s)), None)
+    if rest[-1] != e["file"] and not small:
         return plain(b"", status="404 Not Found")
     place = e[next((k for k, h in hosts_of(e).items() if h == host), "org")]
     await asyncio.sleep(place["delay"])
+    if small:
+        return plain(open(f"{folder}/{small}", "rb").read(), "image/jpeg")
     await send_file(writer, f"{folder}/{rest[-1]}", headers.get("range"), place, method == "HEAD")
 
 

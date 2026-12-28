@@ -1,0 +1,77 @@
+//
+//  PictureFit.swift
+//  LostArchiveTV
+//
+
+import SwiftUI
+
+/// Makes the picture as large as its place allows, and not the file, when the file has black bars.
+///
+/// The view of the player is never larger than its place, so that the subtitles of the system and its controls stay on screen.
+/// The video fills that view, which pushes the part of the bars out of it that has no room.
+enum PictureFit {
+    /// Less than this is not worth a change.
+    private static let leastGain = 1.02
+
+    /// - Returns: where the player's view goes inside `area`, and whether the video fills it.
+    static func place(_ crop: PictureCrop?, in area: CGRect) -> (frame: CGRect, fills: Bool) {
+        guard let crop, crop.aspect > 0, area.width > 0, area.height > 0 else { return (area, false) }
+        let atFullHeight = area.height * crop.aspect
+        // The width of the file when all of it fits, and when just the picture does
+        let whole = min(area.width, atFullHeight)
+        var width = min(area.width / (1 - 2 * crop.x), atFullHeight / (1 - 2 * crop.y))
+        // A view that is filled loses something in one direction only
+        width = min(width, max(area.width, atFullHeight))
+        guard width / whole >= leastGain else { return (area, false) }
+        let size = CGSize(width: min(width, area.width), height: min(width / crop.aspect, area.height))
+        return (CGRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2, width: size.width, height: size.height), true)
+    }
+}
+
+/// The crop that a page shows, and what it belongs to.
+struct ShownCrop: Equatable {
+    var file: String?
+    var area = CGSize.zero
+    var crop: PictureCrop?
+
+    /// While somebody watches, the video keeps its size. A crop that is found later waits until nobody can see the change.
+    ///
+    /// - Parameters:
+    ///   - offered: what is known now, for the place that the page has now.
+    ///   - areStill: whether the pages are at rest, so that the neighbours are off screen.
+    ///   - showsFilm: whether the page shows a picture of the film itself.
+    func next(_ offered: ShownCrop, isCurrent: Bool, areStill: Bool, showsFilm: Bool) -> ShownCrop {
+        // Another copy of the video can have other bars, and when the phone turns everything changes its size anyway
+        if file != offered.file || area != offered.area { return offered }
+        return (isCurrent ? showsFilm : !areStill) ? self : offered
+    }
+}
+
+/// Puts the video of a page into its place, without its black bars where they are known.
+struct PicturePlace<Content: View>: View {
+    @ObservedObject var slot: QueueSlot
+    let isCurrent: Bool
+    /// The player shows its picture.
+    let hasPicture: Bool
+    @ViewBuilder let content: (_ fills: Bool) -> Content
+
+    @Environment(\.pagesAreStill) private var pagesAreStill
+    @State private var shown = ShownCrop()
+
+    var body: some View {
+        GeometryReader { geometry in
+            let shown = shown.next(ShownCrop(file: slot.video?.mp4File.name, area: geometry.size, crop: slot.crop), isCurrent: isCurrent,
+                                   areStill: pagesAreStill, showsFilm: hasPicture || slot.picture != nil)
+            let place = PictureFit.place(shown.crop, in: CGRect(origin: .zero, size: geometry.size))
+            ZStack { content(place.fills) }
+                .frame(width: place.frame.width, height: place.frame.height)
+                .offset(x: place.frame.minX, y: place.frame.minY)
+                .onChange(of: shown, initial: true) { self.shown = shown }
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// False while the pages of a feed move, when two of them are on screen.
+    @Entry var pagesAreStill = true
+}

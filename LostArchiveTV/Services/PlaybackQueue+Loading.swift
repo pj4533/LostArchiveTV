@@ -339,7 +339,8 @@ extension PlaybackQueue {
     /// The one on screen moves on, so its picture would be the wrong one later.
     func pictureHandler(for slot: QueueSlot) -> @MainActor (Data) -> Void {
         { [weak self, weak slot] picture in
-            if let self, let slot, slot !== self.current { slot.picture = picture }
+            guard let self, let slot else { return }
+            if slot === self.current { slot.measure(picture) } else { slot.picture = picture }
         }
     }
 

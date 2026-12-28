@@ -36,10 +36,11 @@ struct QueueVideoView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            VideoPlacement(isWide: isWide, sideMargin: insets.sideMargin) {
-                ZStack {
+            // The whole screen of a phone on its side: a picture that is wide enough reaches both ends of it
+            VideoPlacement(isWide: isWide, sideMargin: 0) {
+                PicturePlace(slot: slot, isCurrent: isCurrent, hasPicture: hasPicture) { [slot] fills in
                     if let player = slot.player, mayBuild || built == ObjectIdentifier(player) {
-                        PlayerSurface(player: player, controls: controls, isWide: isWide) { [weak slot] in
+                        PlayerSurface(player: player, controls: controls, isWide: isWide, fills: fills) { [weak slot] in
                             // The picture of a player that is still on its way to the start would be the wrong one
                             guard slot?.player === player else { return }
                             pictureOf = ObjectIdentifier(player)
@@ -48,7 +49,7 @@ struct QueueVideoView: View {
                         .id(ObjectIdentifier(player))
                         .onAppear { built = ObjectIdentifier(player) }
                     }
-                    StillFrameView(slot: slot)
+                    StillFrameView(slot: slot, fills: fills)
                         .opacity(hasPicture ? 0 : 1)
                         .animation(.easeOut(duration: 0.15), value: hasPicture)
                         .allowsHitTesting(false)
@@ -107,6 +108,8 @@ struct PlayerSurface: UIViewControllerRepresentable {
     let player: AVPlayer
     let controls: PageControls
     let isWide: Bool
+    /// Whether the edges of the video are cut off to fill the view, see `PictureFit`.
+    var fills = false
     let onPicture: @MainActor () -> Void
 
     final class Coordinator: NSObject, AVPlayerViewControllerDelegate {
@@ -119,6 +122,8 @@ struct PlayerSurface: UIViewControllerRepresentable {
 
         func update(_ controller: AVPlayerViewController) {
             let settings = PlayerSurface.settings(surface.controls, isWide: surface.isWide && !isFullScreen)
+            let gravity: AVLayerVideoGravity = surface.fills ? .resizeAspectFill : .resizeAspect
+            if controller.videoGravity != gravity { controller.videoGravity = gravity }
             if controller.showsPlaybackControls != settings.controls { controller.showsPlaybackControls = settings.controls }
             // Both ask the player for its place whenever it starts or stops, and a player that has just done so takes up to
             // 40 ms to answer. Landing on the next video stops this one, so they end when a finger begins to move the page.
@@ -158,7 +163,6 @@ struct PlayerSurface: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
         controller.delegate = context.coordinator
-        controller.videoGravity = .resizeAspect
         context.coordinator.update(controller)
         controller.view.backgroundColor = .clear
         controller.player = player
@@ -184,6 +188,8 @@ struct PlayerSurface: UIViewControllerRepresentable {
 /// only about 160 points wide.
 private struct StillFrameView: View {
     @ObservedObject var slot: QueueSlot
+    /// As the player does, so that nobody sees the change.
+    let fills: Bool
     @State private var image: UIImage?
     @State private var first: (data: Data, image: UIImage)?
 
@@ -196,9 +202,12 @@ private struct StillFrameView: View {
         ZStack {
             Color.black
             if let first, first.data == slot.picture {
-                Image(uiImage: first.image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
+                Color.clear.overlay {
+                    Image(uiImage: first.image)
+                        .resizable()
+                        .aspectRatio(contentMode: fills ? .fill : .fit)
+                }
+                .clipped()
             } else if let picture {
                 Image(uiImage: picture)
                     .resizable()

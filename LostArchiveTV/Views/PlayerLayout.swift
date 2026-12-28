@@ -64,8 +64,8 @@ struct PlayerInsets: Equatable {
     var trailing: CGFloat = 0
     var bottom: CGFloat = 0
 
-    /// The same on both sides, so that the video is in the middle of the screen and nothing covers a part of it, whichever
-    /// way the phone lies. Only films wider than 1.86 to 1 are smaller for it.
+    /// The same on both sides, so that a text in the middle of the video is in the middle of the screen, whichever way the
+    /// phone lies. The video itself has the whole screen: the camera covers a little of films wider than 1.86 to 1.
     var sideMargin: CGFloat { max(leading, trailing) }
 }
 

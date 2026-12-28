@@ -43,7 +43,9 @@ final class QueueSlot: ObservableObject, Identifiable {
     var identifier: String { descriptor.identifier.identifier }
 
     @Published var state: State = .idle
-    @Published var video: CachedVideo?
+    @Published var video: CachedVideo? {
+        didSet { if video?.mp4File.name != oldValue?.mp4File.name { updateCrop() } }
+    }
     /// Kept from landing to landing, so that going back continues where the user left.
     @Published var player: AVPlayer?
     /// Loaded seconds ahead of the playhead.
@@ -54,7 +56,12 @@ final class QueueSlot: ObservableObject, Identifiable {
     @Published var stillFrames: [URL]
 
     /// The very picture that the video starts with, for while it has no player.
-    @Published var picture: Data?
+    @Published var picture: Data? {
+        didSet { if let picture { measure(picture) } }
+    }
+    /// Where the picture is in the file of `video`, when that is proven to have black bars. Stays when the player goes.
+    @Published private(set) var crop: PictureCrop?
+    private let shapes: PictureShapes
 
     /// The asset holds the first seconds from the place where the video starts. With a player it is ready in a
     /// few tenths of a second, without waiting for the server. Stays true while it gets that player.
@@ -229,11 +236,24 @@ final class QueueSlot: ObservableObject, Identifiable {
 
     private static var count = 0
 
-    init(descriptor: FeedDescriptor) {
+    init(descriptor: FeedDescriptor, shapes: PictureShapes? = nil) {
+        self.shapes = shapes ?? .shared
         Self.count += 1
         number = Self.count
         self.descriptor = descriptor
         stillFrames = [ArchiveAddress.itemPicture(identifier: descriptor.identifier.identifier)].compactMap { $0 }
+        self.shapes.register(self)
+    }
+
+    /// Looks for black bars in a picture of this video, also when it is not kept.
+    func measure(_ picture: Data) {
+        if let video { shapes.note(picture, of: video) }
+    }
+
+    /// For `PictureShapes`, when it knows more about a file.
+    func updateCrop() {
+        let new = shapes.crop(of: video)
+        if new != crop { crop = new }
     }
 
     deinit {

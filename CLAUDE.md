@@ -99,6 +99,7 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - **RowPreparer**: Prepares the videos of list rows before one is tapped
 - **VideoPlaybackManager**: Playback controls and clock for the player on screen
 - **PreloadingIndicatorManager**: Colours the screen edge from the queue on screen
+- **PictureShapes**: Finds the black bars that are part of a file, and proves them before anything is cut off. See `docs/black_bars.md`
 - **MemoryBudget**, **MemoryLedger**: How much video data the queues may hold, from the memory of the device and the app. Whoever needs memory for a while reserves it there
 - **MethodRouter**, **PlaybackSwitches**: Which ways a video is tried in, and which are switched on
 - **FilmSessions**: One `FilmSession` for each file and method, see `PlaybackQueue+Films`
@@ -127,6 +128,7 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - **PlayerUIState**: Whether that UI is shown. One tap on the video hides all of it, and the next brings all of it back. There is one for each `AppContainer`. Whatever is new on the player needs `.hidesWithPlayerUI()`, or it stays on the picture
 - **WidePlayerControls**: The player's controls on a phone on its side, where those of AVKit are off: nobody can tell whether AVKit shows its own. **PlayerRemote** is what they do
 - **QueuePagerView**: The pages and the swipe gesture. **QueueVideoView** is the video of one page
+- **PictureFit**, **PicturePlace**: Make the picture, not the file, as large as the layout allows. The size never changes while somebody watches
 - **SearchFeedView**, **FavoritesFeedView**, **SimilarView**: The lists that open a player
 - **VideoTrimView**: The trim screen. **TrimTimelineView** is its strip with handles, zoom and VoiceOver, **TrimStripGestures** its recognisers
 - **HomeTab**: The home feed under the loading screen
@@ -171,6 +173,7 @@ Never start an endless animation with `withAnimation`: every layout change of th
 - **docs/indexed_films.md** - MP4 fragments made from the index of a file
 - **docs/packaged_films.md** - Films that FFmpeg puts into MP4 pieces for AVPlayer, and converts where iOS has no decoder
 - **docs/clip_types.md** - Kinds of video files that need special care, their tests, and how to add one
+- **docs/black_bars.md** - Black bars in a file: how they are proven, and how the picture is made larger
 - **docs/damaged_films.md** - Uploads without a start, an end or an index, and what can be played of them
 - **docs/updated_trimming_details_051020205.md** - Trimming and saving a clip: the strip, its gestures and pictures
 - **docs/double_speed_playback.md** - Double speed while holding a finger on the video

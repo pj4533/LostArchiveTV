@@ -141,6 +141,8 @@ final class PlaybackQueue: ObservableObject {
         var route = ExternalRoute.shared
         /// The films that are played from the byte store.
         var films = FilmSessions.shared
+        /// Knows the black bars of the files. Nil is the one of the app.
+        var shapes: PictureShapes?
         /// Looks into files whose metadata says too little.
         var probe = FilmProbe.shared
         /// Who asks the servers when a video seems to be gone, and what that takes to be true.
@@ -364,7 +366,7 @@ final class PlaybackQueue: ObservableObject {
         startTicker()
         if !source.isUnordered,
            let first = position.flatMap({ source.descriptor(at: $0) }) ?? source.descriptor(after: nil, context: context) {
-            ahead = [QueueSlot(descriptor: first)]
+            ahead = [QueueSlot(descriptor: first, shapes: configuration.shapes)]
         }
         update()
     }

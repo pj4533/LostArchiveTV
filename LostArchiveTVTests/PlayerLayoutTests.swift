@@ -21,22 +21,15 @@ struct PlayerLayoutTests {
                           Phone(size: CGSize(width: 956, height: 440), side: 62, bottoms: [64, 20])]
     }
 
-    /// Issue #212.
+    /// Issues #212 and #216: one pair of edges is always reached. That `QueueVideoView` asks for it like this is in `PictureShapesTests`.
     @Test(arguments: Phone.all, [4.0 / 3, 16.0 / 9, 2.39])
     func sideways_theVideoIsAsLargeAsTheScreen(phone: Phone, shape: Double) {
-        for bottom in phone.bottoms {
-            // The camera can be on either side, and a phone can tell only one of them
-            for insets in [PlayerInsets(leading: phone.side, trailing: 0, bottom: bottom), PlayerInsets(leading: 0, trailing: phone.side, bottom: bottom)] {
-                let frame = PlayerLayout.videoFrame(in: phone.size, isWide: true, sideMargin: insets.sideMargin)
-                let film = AVMakeRect(aspectRatio: CGSize(width: shape, height: 1), insideRect: frame)
-
-                #expect(film.midX == phone.size.width / 2 && film.midY == phone.size.height / 2)
-                #expect(film.minX >= phone.side - 0.01 && film.maxX <= phone.size.width - phone.side + 0.01, "nothing covers a part of it")
-                let isWhole = abs(film.height - phone.size.height) < 0.01 || abs(film.width - (phone.size.width - 2 * phone.side)) < 0.01
-                #expect(isWhole)
-                if shape < 1.7 { #expect(abs(film.height - phone.size.height) < 0.01, "as high as the screen") }
-            }
-        }
+        let frame = PlayerLayout.videoFrame(in: phone.size, isWide: true, sideMargin: 0)
+        let film = AVMakeRect(aspectRatio: CGSize(width: shape, height: 1), insideRect: frame)
+        #expect(frame == CGRect(origin: .zero, size: phone.size))
+        #expect(abs(film.height - phone.size.height) < 0.01 || abs(film.width - phone.size.width) < 0.01)
+        // Next to the camera, whichever side it is on
+        if shape < 1.8, phone.side > 0 { #expect(film.minX >= phone.side && film.maxX <= phone.size.width - phone.side) }
     }
 
     @Test(arguments: Phone.all, [false, true])

@@ -62,6 +62,7 @@ struct QueuePagerView<Page: View, Fixed: View>: View {
                 }
                 // Only the strip moves. A page that changes its place does so off screen.
                 .transaction { $0.animation = nil }
+                .environment(\.pagesAreStill, heldPages == nil)
                 .modifier(StripMover(strip: strip, stride: stride))
                 .frame(width: page.width, height: page.height)
                 // While the phone turns, the screen is still higher than the new pages. The next one would show below.

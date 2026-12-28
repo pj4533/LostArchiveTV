@@ -44,8 +44,19 @@ final class StillFrameLoader {
     }
 
     nonisolated private static func load(_ url: URL) async -> UIImage? {
-        guard let (data, response) = try? await session.data(from: ArchiveAddress.loadable(url)),
-              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        guard let data = try? await data(from: url) else { return nil }
         return await UIImage(data: data)?.byPreparingForDisplay()
+    }
+
+    /// The file of a small picture, which is not kept.
+    /// - Returns: nil when the server has none.
+    /// - Throws: when asking again later can help.
+    nonisolated static func data(from url: URL) async throws -> Data? {
+        let (data, response) = try await session.data(from: ArchiveAddress.loadable(url))
+        switch (response as? HTTPURLResponse)?.statusCode {
+        case 200: return data
+        case 401, 403, 404, 410: return nil
+        default: throw URLError(.badServerResponse)
+        }
     }
 }
