@@ -8,6 +8,9 @@ import SwiftUI
 /// The home feed, under the loading screen until the first video is there.
 struct HomeTab: View {
     @ObservedObject var viewModel: VideoPlayerViewModel
+    /// Another tab or screen is in front.
+    var isCovered = false
+    @Environment(PlayerUIState.self) private var ui: PlayerUIState?
 
     var body: some View {
         ZStack {
@@ -25,6 +28,7 @@ struct HomeTab: View {
             }
         }
         .hidesTabBarWithPlayerUI()
+        .onChange(of: isCovered) { _, isCovered in ui?.set(.screen, isCovered) }
     }
 
     /// No video has been on screen yet.

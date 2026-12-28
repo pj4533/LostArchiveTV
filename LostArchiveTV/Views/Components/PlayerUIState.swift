@@ -44,6 +44,14 @@ final class PlayerUIState {
         }
     }
 
+    /// What lies on the player and is not a part of it. The keys of a keyboard are for that then.
+    enum Cover { case screen, settings }
+    private(set) var covers: Set<Cover> = []
+
+    func set(_ cover: Cover, _ isThere: Bool) {
+        if isThere { covers.insert(cover) } else { covers.remove(cover) }
+    }
+
     static let fade = Animation.easeOut(duration: 0.2)
 }
 

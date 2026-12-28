@@ -222,6 +222,69 @@ extension QueueSuites.PlayerAccessibilityTests {
         await always("and nothing beside it", for: 0.5) { list(in: window)?.bounds.width == 1210 }
     }
 
+    // MARK: - Keyboard
+
+    @Observable @MainActor
+    fileprivate final class Front { var isCovered = false }
+
+    private struct Home: View {
+        let model: VideoPlayerViewModel
+        let ui: PlayerUIState
+        let front: Front
+        var body: some View { HomeTab(viewModel: model, isCovered: front.isCovered).environment(ui) }
+    }
+
+    @Test
+    func keys_areForWhatIsInFront() async throws {
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30))
+        let model = VideoPlayerViewModel(favoritesManager: try .isolated(), queue: makeQueue(countingSource(), library))
+        let queue = model.feedQueue, ui = PlayerUIState(), front = Front()
+        let window = try openWindow(Home(model: model, ui: ui, front: front), size: Wide.iPadUpright.size)
+        defer {
+            close(window)
+            queue.endSession()
+        }
+        @MainActor func keys() -> [UIKeyCommand] { window.rootViewController?.keyCommands ?? [] }
+        @MainActor func press(_ key: String) {
+            guard let command = keys().first(where: { $0.input == key }), let action = command.action,
+                  let target = window.rootViewController?.view.target(forAction: action, withSender: command) else {
+                Issue.record("no key \(key)")
+                return
+            }
+            #expect(UIApplication.shared.sendAction(action, to: target, from: command, for: nil))
+        }
+        await eventually("playing") { queue.isPlayingCurrent && queue.readyAhead(1) && ui.canHide && keys().count == 6 }
+
+        // They work without the UI, and leave it as it is
+        ui.toggle()
+        press(" ")
+        await eventually("paused") { queue.current?.player?.rate == 0 }
+        press(" ")
+        await eventually("plays on") { queue.isPlayingCurrent }
+        let first = queue.current
+        press(UIKeyCommand.inputDownArrow)
+        await eventually("the next one") { queue.current !== first && queue.isPlayingCurrent }
+        press(UIKeyCommand.inputUpArrow)
+        await eventually("back") { queue.current === first }
+        #expect(ui.isHidden)
+        press(UIKeyCommand.inputEscape)
+        #expect(!ui.isHidden)
+
+        // Space in the list of favorites had started the home feed
+        front.isCovered = true
+        await eventually("no keys") { keys().isEmpty }
+        front.isCovered = false
+        await eventually("keys again") { keys().count == 6 }
+        ui.set(.settings, true)
+        await eventually("no keys") { keys().isEmpty }
+        ui.set(.settings, false)
+        await eventually("keys again") { keys().count == 6 }
+        // A space in the name of a preset
+        model.isShowingPresetSelection = true
+        await eventually("no keys") { keys().isEmpty }
+        model.isShowingPresetSelection = false
+    }
+
     // MARK: - Controls
 
     /// After a swipe away and back, before the pages were at rest, the time stood still.

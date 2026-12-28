@@ -17,6 +17,7 @@ struct VideoInfoOverlay: View {
     @Environment(\.playerShape) private var shape
     @State private var downloadedVideoURL: URL? = nil
     @State private var showSettings = false
+    @Environment(PlayerUIState.self) private var ui: PlayerUIState?
     
     // Logger for debugging
     private static let logger = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "ui")
@@ -104,6 +105,7 @@ struct VideoInfoOverlay: View {
             .frame(minHeight: 0, maxHeight: .infinity, alignment: .bottom)
         }
         .hidesWithPlayerUI()
+        .onChange(of: showSettings) { _, isShown in ui?.set(.settings, isShown) }
         .onChange(of: isCurrent) { _, isCurrent in
             if isCurrent { focusTitle() }
         }

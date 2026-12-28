@@ -54,7 +54,7 @@ struct ContentView: View {
             NavigationStack(path: $similarScreens) {
                 TabView(selection: $selectedTab) {
                     // Home Tab
-                    HomeTab(viewModel: videoPlayerViewModel)
+                    HomeTab(viewModel: videoPlayerViewModel, isCovered: selectedTab != 0 || isAnotherPlayerOpen)
                         .tabItem {
                             Label("Home", systemImage: "house.fill")
                         }

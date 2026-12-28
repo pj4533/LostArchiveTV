@@ -16,6 +16,7 @@ struct WidePlayerControls: View {
     /// Where there is more room, as on an iPad.
     let isLarge: Bool
     @State private var remote: PlayerRemote
+    @Environment(PlayerUIState.self) private var ui: PlayerUIState?
 
     init(viewModel: QueueFeedViewModel, slot: QueueSlot, isLarge: Bool = false) {
         self.viewModel = viewModel
@@ -44,9 +45,34 @@ struct WidePlayerControls: View {
         }
         .foregroundStyle(isEnabled ? .white : .gray)
         .disabled(!isEnabled)
+        // Not only disabled: a player behind another one, or behind a text field, would take the key away
+        .background { if ui?.covers.isEmpty != false, !viewModel.isShowingPresetSelection { keys } }
         // The row has no room for larger ones
         .dynamicTypeSize(.large)
         .onChange(of: slot.player.map(ObjectIdentifier.init), initial: true) { remote.follow(slot.player) }
+    }
+
+    /// What a keyboard does. These buttons are never seen, and work while the UI is hidden.
+    private var keys: some View {
+        Group {
+            key("Play or Pause", .space) { Task { await remote.playOrPause() } }
+            key("Skip Back 10 Seconds", .leftArrow) { remote.skip(-10) }
+            key("Skip Forward 10 Seconds", .rightArrow) { remote.skip(10) }
+            key("Next Video", .downArrow) { viewModel.showNextVideo() }
+            key("Previous Video", .upArrow) { viewModel.showPreviousVideo() }
+            // On top of a list, the system closes the player instead
+            key("Show Controls", .escape) { ui?.show() }
+        }
+        .opacity(0)
+        .accessibilityHidden(true)
+    }
+
+    private func key(_ name: LocalizedStringKey, _ key: KeyEquivalent, action: @escaping () -> Void) -> some View {
+        Button(name) {
+            // Such as while a video is trimmed
+            if !viewModel.feedQueue.isPaused { action() }
+        }
+        .keyboardShortcut(key, modifiers: [])
     }
 
     private func button(_ label: String, icon: String, action: @escaping () -> Void) -> some View {
