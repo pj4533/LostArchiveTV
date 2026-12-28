@@ -23,8 +23,6 @@ final class PlayerRemote {
     private var player: AVPlayer? { followed.flatMap { $0 === viewModel.player ? $0 : nil } }
     @ObservationIgnored private var subscriptions = Set<AnyCancellable>()
     @ObservationIgnored private var seeks = 0
-    /// Starting a video turns its sound on, unless the user had turned it off.
-    @ObservationIgnored private var staysMuted = false
 
     static let speeds = AVPlaybackSpeed.systemDefaultSpeeds
 
@@ -35,38 +33,35 @@ final class PlayerRemote {
         followed = player
         seeks += 1
         target = nil
-        staysMuted = false
         guard let player else { return isPlaying = false }
         // The properties can change on any thread
-        player.publisher(for: \.timeControlStatus).map { $0 != .paused }.removeDuplicates().receive(on: DispatchQueue.main)
-            .sink { [weak self] isPlaying in MainActor.assumeIsolated { self?.isPlaying = isPlaying } }
+        Publishers.Merge3(player.publisher(for: \.timeControlStatus).map { _ in }, player.publisher(for: \.isMuted).map { _ in },
+                          player.publisher(for: \.defaultRate).map { _ in })
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in MainActor.assumeIsolated { self?.refresh() } }
             .store(in: &subscriptions)
-        player.publisher(for: \.isMuted).removeDuplicates().receive(on: DispatchQueue.main)
-            .sink { [weak self] isMuted in MainActor.assumeIsolated { self?.isMuted = isMuted } }
-            .store(in: &subscriptions)
-        player.publisher(for: \.defaultRate).removeDuplicates().receive(on: DispatchQueue.main)
-            .sink { [weak self] speed in MainActor.assumeIsolated { self?.speed = speed } }
-            .store(in: &subscriptions)
+    }
+
+    /// The queue stops and silences a video that is left. The pages still move then, and the controls stay as they are.
+    private func refresh() {
+        guard let player else { return }
+        let isPlaying = player.timeControlStatus != .paused, isMuted = player.isMuted, speed = player.defaultRate
+        if self.isPlaying != isPlaying { self.isPlaying = isPlaying }
+        if self.isMuted != isMuted { self.isMuted = isMuted }
+        if self.speed != speed { self.speed = speed }
     }
 
     /// Through the queue, so that it knows what the user wants.
     func playOrPause() async {
         guard let player else { return }
         if player.timeControlStatus != .paused {
-            staysMuted = player.isMuted
             await viewModel.pausePlayback()
         } else {
             await viewModel.resumePlayback()
-            if staysMuted { player.isMuted = true }
-            if player.rate > 0, player.rate != player.defaultRate { player.rate = player.defaultRate }
         }
     }
 
-    func toggleSound() {
-        guard let player else { return }
-        player.isMuted.toggle()
-        staysMuted = player.isMuted
-    }
+    func toggleSound() { player?.isMuted.toggle() }
 
     func setSpeed(_ speed: Float) {
         guard let player else { return }

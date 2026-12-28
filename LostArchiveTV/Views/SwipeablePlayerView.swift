@@ -42,6 +42,7 @@ struct SwipeablePlayerView: View {
 
                 // Saved identifier notification overlay
                 NotificationOverlayView(viewState: viewState)
+                    .hidesWithPlayerUI()
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
             // Without the tab bar there is more room at the bottom. The UI must not move into it while it fades.

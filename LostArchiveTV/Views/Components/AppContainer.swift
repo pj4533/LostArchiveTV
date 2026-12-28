@@ -33,8 +33,7 @@ struct AppContainer<Content: View>: View {
         .onChange(of: canHideUI, initial: true) { _, canHide in ui.canHide = canHide }
     }
     
-    /// Who uses VoiceOver or Switch Control could not find what is hidden.
     private var canHideUI: Bool {
-        PlayerLayout.isWide(verticalSizeClass) && !isVoiceOverOn && !isSwitchControlOn
+        PlayerUIState.canHide(isWide: PlayerLayout.isWide(verticalSizeClass), isVoiceOverOn: isVoiceOverOn, isSwitchControlOn: isSwitchControlOn)
     }
 }

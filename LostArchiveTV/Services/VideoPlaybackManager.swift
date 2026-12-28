@@ -27,7 +27,6 @@ class VideoPlaybackManager {
 
     // MARK: - Internal Properties
     @ObservationIgnored var timeObserverToken: Any?
-    @ObservationIgnored var normalPlaybackRate: Float = 1.0
 
     /// Once for the whole app. Doing it again interrupts whatever is playing.
     private static let audioSession: Void = AudioSessionManager().configureForPlayback()
@@ -52,7 +51,6 @@ class VideoPlaybackManager {
     func follow(_ player: AVPlayer, url: URL?) {
         guard player !== self.player else { return }
         detach()
-        normalPlaybackRate = 1
         self.player = player
         currentVideoURL = url ?? (player.currentItem?.asset as? AVURLAsset)?.url
         setupTimeObserver()

@@ -130,6 +130,11 @@ struct PlayerSurface: UIViewControllerRepresentable {
         func playerViewController(_ controller: AVPlayerViewController,
                                   willBeginFullScreenPresentationWithAnimationCoordinator coordinator: any UIViewControllerTransitionCoordinator) {
             isFullScreen = true
+            coordinator.animate(alongsideTransition: nil) { context in
+                guard context.isCancelled else { return }
+                self.isFullScreen = false
+                self.update(controller)
+            }
         }
 
         func playerViewController(_ controller: AVPlayerViewController,
@@ -230,10 +235,14 @@ struct SlotStatusView: View {
     var body: some View {
         VStack(spacing: 12) {
             if let explanation = Self.explanation(slot.state) {
-                Image(systemName: "film")
-                    .font(.largeTitle)
-                Text(explanation)
-                    .multilineTextAlignment(.center)
+                // Only the button takes touches. A tap on the rest is one on the video.
+                Group {
+                    Image(systemName: "film")
+                        .font(.largeTitle)
+                    Text(explanation)
+                        .multilineTextAlignment(.center)
+                }
+                .allowsHitTesting(false)
                 if let tryAnother {
                     Button("Try Another Video", action: tryAnother)
                         .buttonStyle(.bordered)

@@ -9,7 +9,7 @@ import SwiftUI
 /// after another.
 ///
 /// There is one for each `AppContainer`, and everything on that screen reads it: details, buttons, player controls, tab bar,
-/// status bar, home indicator and screen edge. So no part can be there without the others.
+/// home indicator and screen edge. So no part can be there without the others.
 @Observable @MainActor
 final class PlayerUIState {
     private(set) var isHidden = false
@@ -17,6 +17,11 @@ final class PlayerUIState {
     /// The phone lies on its side, and nobody needs the UI to stay.
     var canHide = false {
         didSet { if !canHide { show() } }
+    }
+
+    /// Who uses VoiceOver or Switch Control could not find what is hidden.
+    static func canHide(isWide: Bool, isVoiceOverOn: Bool, isSwitchControlOn: Bool) -> Bool {
+        isWide && !isVoiceOverOn && !isSwitchControlOn
     }
 
     func toggle() { isHidden = canHide && !isHidden }
@@ -60,7 +65,9 @@ private struct HidesWithPlayerUI: ViewModifier {
         content
             // Only the opacity: the page can be laid out at the same moment
             .animation(isTurning ? nil : PlayerUIState.fade) { $0.opacity(isHidden || isTurning ? 0 : 1) }
-            .allowsHitTesting(!isHidden)
+            .allowsHitTesting(!isHidden && !isTurning)
+            // Without the first, the player's controls could still be found when the tab bar goes at the same moment
+            .accessibilityElement(children: isHidden ? .ignore : .contain)
             .accessibilityHidden(isHidden)
     }
 }
@@ -79,7 +86,7 @@ private struct HidesSystemUIWithPlayerUI: ViewModifier {
     func body(content: Content) -> some View {
         let isHidden = ui?.isHidden ?? false
         content
-            .statusBarHidden(isHidden)
+            // Nothing about the status bar: it is never there on a phone on its side, and saying so would change it upright.
             // A wish: the system hides the home indicator a moment after the last touch
             .persistentSystemOverlays(isHidden ? .hidden : .automatic)
     }

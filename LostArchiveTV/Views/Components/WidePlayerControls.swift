@@ -85,8 +85,13 @@ private struct TimeLine: View {
     @GestureState private var isTouching = false
 
     var body: some View {
+        // Read in any case, or nothing would bring the clock back after a swipe away and back. While another video is on
+        // screen, the time does not come from the clock.
+        let _ = viewModel.playbackManager.player
         let time = viewModel.time(of: slot) ?? VideoTime(current: 0, duration: 0)
-        let current = drag?.fraction.map { $0 * time.duration } ?? remote.target ?? time.current
+        // A video that cannot be played may have a place to start at, but no length
+        let place = isEnabled || time.duration > 0 ? time.current : 0
+        let current = drag?.fraction.map { $0 * time.duration } ?? remote.target ?? place
         HStack(spacing: 10) {
             Text(VideoTime.text(current))
             bar(time.duration > 0 ? min(max(0, current / time.duration), 1) : 0, duration: time.duration)

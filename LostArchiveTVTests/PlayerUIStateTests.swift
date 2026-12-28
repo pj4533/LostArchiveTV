@@ -41,6 +41,14 @@ struct PlayerUIStateTests {
     }
 
     @Test
+    func whoCouldNotFindIt_keepsIt() {
+        #expect(PlayerUIState.canHide(isWide: true, isVoiceOverOn: false, isSwitchControlOn: false))
+        #expect(!PlayerUIState.canHide(isWide: false, isVoiceOverOn: false, isSwitchControlOn: false))
+        #expect(!PlayerUIState.canHide(isWide: true, isVoiceOverOn: true, isSwitchControlOn: false))
+        #expect(!PlayerUIState.canHide(isWide: true, isVoiceOverOn: false, isSwitchControlOn: true))
+    }
+
+    @Test
     func show_bringsItBack() {
         let ui = PlayerUIState()
         ui.canHide = true

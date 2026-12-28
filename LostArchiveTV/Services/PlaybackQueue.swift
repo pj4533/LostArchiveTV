@@ -453,6 +453,7 @@ final class PlaybackQueue: ObservableObject {
         slot.isPictured = false
         guard let player = slot.player else { return }
         slot.leftAt = now
+        slot.goOffAir()
         player.pause()
         slot.observer?.report()
         player.isMuted = true
@@ -492,20 +493,20 @@ final class PlaybackQueue: ObservableObject {
     func announceCurrentPlayer() {
         guard let slot = current, let player = slot.player else { return }
         stopReason = nil
+        slot.goOnAir()
         onCurrentPlayer?(slot, player)
         playCurrentIfPossible()
     }
 
     func playCurrentIfPossible() {
         guard let slot = current, let player = slot.player, slot.isPositioned, wantsPlayback, !isPaused else { return }
-        player.isMuted = false
         guard player.rate == 0 || player.timeControlStatus == .waitingToPlayAtSpecifiedRate else { return }
         slot.observer?.playbackStarts()
         // A primed one has its first seconds, even though this player has not said so yet
         if slot.isReady || (slot.isPrimed && player.currentItem?.status == .readyToPlay) {
             // `play()` would wait until the player expects to get through the whole video without a pause. On a slow
             // server that takes seconds, with seconds of video already loaded.
-            player.playImmediately(atRate: 1)
+            player.playImmediately(atRate: player.defaultRate)
         } else if player.rate == 0 {
             player.play()
         }
