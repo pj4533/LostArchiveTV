@@ -76,6 +76,8 @@ extension QueueSuites.PlayerAccessibilityTests {
         var light = try light(window)
         await eventually("fades in") { light = (try? self.light(window)) ?? light; return light.edge > 100 && light.rest > 500 }
         let before = labels(window)
+        // What is only there for a keyboard
+        #expect(!before.contains("Show Controls"))
 
         tap(window)
         await eventually("nothing else") { Set(labels(window)) == [Self.tapLayer, "Video"] }
