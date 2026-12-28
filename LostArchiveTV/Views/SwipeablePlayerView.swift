@@ -11,11 +11,10 @@ import SwiftUI
 struct SwipeablePlayerView: View {
     @ObservedObject var viewModel: QueueFeedViewModel
     @ObservedObject private var queue: PlaybackQueue
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(PlayerUIState.self) private var ui: PlayerUIState?
     @StateObject private var viewState = PlayerViewState()
-    /// What the system took of the bottom of the screen when the UI was last shown.
-    @State private var bottomInset: CGFloat?
+    /// What the system took of the window when the UI was last shown.
+    @State private var shownInsets: EdgeInsets?
 
     /// For a player shown on top of a list. Adds a back button.
     private let isPresented: Binding<Bool>?
@@ -28,16 +27,22 @@ struct SwipeablePlayerView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let insets = PlayerInsets(leading: geometry.safeAreaInsets.leading, trailing: geometry.safeAreaInsets.trailing,
-                                      bottom: bottomInset ?? geometry.safeAreaInsets.bottom)
+            // All from one reader, so that size, insets and shape always belong together
+            let safe = geometry.safeAreaInsets, shown = shownInsets ?? safe
+            let window = CGSize(width: geometry.size.width + safe.leading + safe.trailing,
+                                height: geometry.size.height + safe.top + safe.bottom)
+            let shape = PlayerLayout.shape(of: window)
+            let insets = PlayerInsets(top: shown.top, leading: safe.leading, trailing: safe.trailing, bottom: shown.bottom)
             ZStack {
                 Color.black.ignoresSafeArea()
 
-                pager(insets)
+                pager(insets, shape)
 
                 if let isPresented {
-                    backButton { isPresented.wrappedValue = false }
-                        .hidesWithPlayerUI()
+                    backButton(top: shape.isWide ? insets.top - safe.top + 8 : 50, leading: shape.isWide ? 4 : 16) {
+                        isPresented.wrappedValue = false
+                    }
+                    .hidesWithPlayerUI()
                 }
 
                 // Saved identifier notification overlay
@@ -45,11 +50,18 @@ struct SwipeablePlayerView: View {
                     .hidesWithPlayerUI()
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
-            // Without the tab bar there is more room at the bottom. The UI must not move into it while it fades.
-            .onChange(of: geometry.safeAreaInsets.bottom, initial: true) { _, bottom in
-                if ui?.isHidden != true { bottomInset = bottom }
+            .environment(\.playerShape, shape)
+            // Without the tab bar there is more room. The UI must not move into it while it fades.
+            .onChange(of: safe, initial: true) { _, safe in
+                if ui?.isHidden != true { shownInsets = safe }
+            }
+            .onChange(of: shape.isWide, initial: true) { _, isWide in ui?.isWide = isWide }
+            .onChange(of: Turn(isWide: shape.isWide, isOnItsSide: window.width > window.height)) { _, new in
+                if new.isWide { ui?.beginTurn() }
             }
         }
+        // That of a sheet is not for the player behind it
+        .ignoresSafeArea(.keyboard)
         .sheet(isPresented: $viewModel.isShowingPresetSelection, onDismiss: {
             // Opening the sheet paused the video
             Task { await viewModel.resumePlayback() }
@@ -83,9 +95,15 @@ struct SwipeablePlayerView: View {
         }
     }
 
-    private func pager(_ insets: PlayerInsets) -> some View {
+    /// What changes when the device turns, and the places of the UI with it.
+    private struct Turn: Equatable {
+        let isWide: Bool
+        let isOnItsSide: Bool
+    }
+
+    private func pager(_ insets: PlayerInsets, _ shape: PlayerShape) -> some View {
         QueuePagerView(queue: queue, willMove: viewModel.resetPlaybackRate,
-                       doubleSpeed: DoubleSpeedGesture(provider: viewModel, video: queue.current?.id)) { slot, isCurrent, controls, mayBuild in
+                       doubleSpeed: DoubleSpeedGesture(provider: viewModel, video: queue.current?.id, top: insets.top)) { slot, isCurrent, controls, mayBuild in
             // Plain values, so that SwiftUI can tell which pages a landing changes
             ZStack {
                 QueueVideoView(slot: slot, isCurrent: isCurrent, controls: controls, mayBuild: mayBuild,
@@ -96,25 +114,28 @@ struct SwipeablePlayerView: View {
                                  insets: insets, viewModel: viewModel, favoritesManager: viewModel.favoritesManager)
             }
         } fixed: { slot in
-            if PlayerLayout.isWide(verticalSizeClass) {
-                wideControls(slot, insets)
+            if shape.isWide {
+                wideControls(slot, insets, isRoomy: shape.isRoomy)
                     .hidesWithPlayerUI()
             }
         }
     }
 
     /// The player's controls. There is one row for all pages.
-    private func wideControls(_ slot: QueueSlot?, _ insets: PlayerInsets) -> some View {
+    private func wideControls(_ slot: QueueSlot?, _ insets: PlayerInsets, isRoomy: Bool) -> some View {
         GeometryReader { screen in
             let place = PlayerLayout.wide(in: screen.size, insets: insets, hasBackButton: isPresented != nil).controls
-            let scrim = screen.size.height - place.minY + 40
-            LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
-                .frame(height: scrim)
-                .offset(y: screen.size.height - scrim)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+            // It also lies on the lowest buttons. With more room it is below them, see `WideScrims`.
+            if !isRoomy {
+                let scrim = screen.size.height - place.minY + 40
+                LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: scrim)
+                    .offset(y: screen.size.height - scrim)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
             if let slot {
-                WidePlayerControls(viewModel: viewModel, slot: slot)
+                WidePlayerControls(viewModel: viewModel, slot: slot, isLarge: isRoomy)
                     .frame(width: place.width, height: place.height)
                     .offset(x: place.minX, y: place.minY)
             }
@@ -123,7 +144,7 @@ struct SwipeablePlayerView: View {
     }
 
     /// Stays in place while the pages move.
-    private func backButton(action: @escaping () -> Void) -> some View {
+    private func backButton(top: CGFloat, leading: CGFloat, action: @escaping () -> Void) -> some View {
         VStack {
             HStack {
                 Button(action: action) {
@@ -134,8 +155,8 @@ struct SwipeablePlayerView: View {
                         .background(Circle().fill(Color.black.opacity(0.5)))
                 }
                 .accessibilityLabel("Back")
-                .padding(.top, PlayerLayout.isWide(verticalSizeClass) ? 8 : 50)
-                .padding(.leading, PlayerLayout.isWide(verticalSizeClass) ? 4 : 16)
+                .padding(.top, top)
+                .padding(.leading, leading)
 
                 Spacer()
             }

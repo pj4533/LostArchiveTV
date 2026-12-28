@@ -12,17 +12,17 @@ struct BottomInfoPanel: View {
     let queue: PlaybackQueue
     let accessibility: VideoAccessibility
     let isTitleFocused: AccessibilityFocusState<Bool>.Binding
-    /// For a phone on its side.
+    /// For a wide window.
     var insets = PlayerInsets()
     var hasBackButton = false
     /// The middle of the picture has a text about the video, which the details must not cover.
     var isBesideStatus = false
 
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.playerShape) private var shape
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     
     var body: some View {
-        if PlayerLayout.isWide(verticalSizeClass) { widePanel } else { bottomPanel }
+        if shape.isWide { widePanel } else { bottomPanel }
     }
     
     private func metadata(isInPanel: Bool, details: VideoDetails = .all) -> some View {
@@ -36,6 +36,7 @@ struct BottomInfoPanel: View {
             time: time,
             totalFiles: totalFiles,
             isInPanel: isInPanel,
+            isLarge: shape.isRoomy,
             details: details,
             accessibility: accessibility,
             isTitleFocused: isTitleFocused
@@ -44,9 +45,9 @@ struct BottomInfoPanel: View {
     
     private var swipeHint: some View {
         Text("Swipe up for next video")
-            .font(.caption)
+            .font(shape.isRoomy ? .footnote : .caption)
             .foregroundColor(.white.opacity(0.7))
-            .frame(maxWidth: .infinity, alignment: PlayerLayout.isWide(verticalSizeClass) ? .leading : .center)
+            .frame(maxWidth: .infinity, alignment: shape.isWide ? .leading : .center)
             .accessibilityRepresentation {
                 HStack {
                     Button("Previous Video") { accessibility.previous?() }
@@ -57,7 +58,7 @@ struct BottomInfoPanel: View {
             }
     }
     
-    /// On the video, at the top left.
+    /// On the video: at the top left, or with more room at the bottom left.
     private var widePanel: some View {
         GeometryReader { page in
             let place = PlayerLayout.wide(in: page.size, insets: insets, hasBackButton: hasBackButton, isBesideStatus: isBesideStatus).details
@@ -67,7 +68,7 @@ struct BottomInfoPanel: View {
             }
             // Larger letters would leave a word or two of each line
             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-            .frame(width: place.width, height: place.height, alignment: .topLeading)
+            .frame(width: place.width, height: place.height, alignment: shape.isRoomy ? .bottomLeading : .topLeading)
             .offset(x: place.minX, y: place.minY)
             // A tap on a text counts as one on the video. VoiceOver does not need this for its actions.
             .allowsHitTesting(false)

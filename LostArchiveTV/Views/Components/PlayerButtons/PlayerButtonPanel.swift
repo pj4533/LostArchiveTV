@@ -12,13 +12,13 @@ struct PlayerButtonPanel<Provider: VideoControlProvider>: View {
     let identifier: String?
     let isFavorite: Bool
     let canFavorite: Bool
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.playerShape) private var shape
     
     var body: some View {
         HStack {
             Spacer() // This pushes the VStack to the right edge
             
-            VStack(spacing: PlayerLayout.isWide(verticalSizeClass) ? 0 : 12) {
+            VStack(spacing: shape == .low || shape == .tall ? 0 : 12) {
                 // Top button - either Settings or placeholder
                 if showSettingsButton, let settingsAction = settingsAction {
                     SettingsButton(

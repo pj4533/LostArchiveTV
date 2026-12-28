@@ -7,9 +7,9 @@ import SwiftUI
 
 /// Where things go in the full-screen player.
 ///
-/// An upright phone has the video in the middle, with the details below it. On its side the video has the whole screen, and
-/// the details, the buttons and the player's controls lie on top of it. A tap hides them, see `PlayerUIState`, and the video
-/// stays where it is.
+/// An upright phone has the video in the middle, with the details below it. In a wide window, such as that of a phone on its side
+/// or of an iPad, the video has the whole window, and the details, the buttons and the player's controls lie on top of it. A tap
+/// hides them, see `PlayerUIState`, and the video stays where it is.
 enum PlayerLayout {
     /// The column of buttons on the right.
     static let buttonColumnWidth: CGFloat = 56
@@ -20,10 +20,17 @@ enum PlayerLayout {
     /// Between the UI and what the system has at the bottom.
     static let bottomGap: CGFloat = 4
 
-    static func isWide(_ verticalSizeClass: UserInterfaceSizeClass?) -> Bool { verticalSizeClass == .compact }
+    /// The row of controls needs this width, so that the time line is long enough to be used.
+    static let roomySide: CGFloat = 520
+
+    static func shape(of window: CGSize) -> PlayerShape {
+        guard window.width > window.height || window.width >= roomySide else { return .upright }
+        if min(window.width, window.height) < roomySide { return .low }
+        return window.width > window.height ? .broad : .tall
+    }
 
     /// The place of the video on a page.
-    /// - Parameter sideMargin: see `PlayerInsets`. Only for a wide page, which is as large as the screen.
+    /// - Parameter sideMargin: see `PlayerInsets`. Only for a wide page, which is as large as the window.
     static func videoFrame(in size: CGSize, isWide: Bool, sideMargin: CGFloat = 0) -> CGRect {
         if isWide {
             return CGRect(x: sideMargin, y: 0, width: max(0, size.width - 2 * sideMargin), height: size.height)
@@ -41,25 +48,65 @@ enum PlayerLayout {
         return max(0, size.height - (video.midY + video.width * 3 / 8))
     }
 
-    /// The places of the UI on a wide page. They have nothing in common, whatever the phone.
+    /// The places of the UI on a wide page. They have nothing in common, whatever the window.
     /// - Parameter isBesideStatus: whether a text stands in the middle of the picture, see `SlotStatusView`.
     static func wide(in size: CGSize, insets: PlayerInsets, hasBackButton: Bool,
                      isBesideStatus: Bool = false) -> (details: CGRect, buttons: CGRect, controls: CGRect) {
-        let bottom = size.height - insets.bottom - bottomGap
-        let buttons = CGRect(x: size.width - insets.trailing - buttonColumnWidth, y: gap,
-                             width: buttonColumnWidth, height: max(0, bottom - gap))
+        let top = insets.top + gap, bottom = size.height - insets.bottom - bottomGap
+        let buttons = CGRect(x: size.width - insets.trailing - buttonColumnWidth, y: top,
+                             width: buttonColumnWidth, height: max(0, bottom - top))
         let left = insets.leading + 12
         let controls = CGRect(x: left, y: bottom - 44, width: max(0, buttons.minX - gap - left), height: 44)
         // The text in the middle is about 90 points high
-        let end = isBesideStatus ? min(controls.minY, size.height / 2 - 48) : controls.minY
-        let details = CGRect(x: left + (hasBackButton ? backButtonWidth : 0), y: gap,
-                             width: min(320, size.width * 0.4), height: max(0, end - 2 * gap))
+        let status = size.height / 2 - 48 ... size.height / 2 + 48
+        if shape(of: size).isRoomy {
+            // At the bottom, where an upright iPad has a free band below the picture
+            let x = left + 8, end = controls.minY - gap
+            let y = max(min(end - 200, pictureEnd(in: size) + gap), isBesideStatus ? status.upperBound : top)
+            let details = CGRect(x: x, y: y, width: max(0, min(480, buttons.minX - gap - x)), height: max(0, end - y))
+            return (details, buttons, controls)
+        }
+        let end = isBesideStatus ? min(controls.minY, status.lowerBound) : controls.minY
+        let details = CGRect(x: left + (hasBackButton ? backButtonWidth : 0), y: top,
+                             width: min(320, size.width * 0.4), height: max(0, end - gap - top))
         return (details, buttons, controls)
+    }
+
+    /// The lower edge of a 4:3 picture that is as wide as the page.
+    private static func pictureEnd(in size: CGSize) -> CGFloat { size.height / 2 + size.width * 3 / 8 }
+
+    /// Whether the UI lies on a 4:3 picture. On an upright iPad, the details and the buttons of the video fit below it.
+    static func coversThePicture(in size: CGSize, insets: PlayerInsets) -> Bool {
+        guard shape(of: size) == .tall else { return true }
+        return size.height - insets.bottom - bottomGap - 6 * 44 < pictureEnd(in: size) - gap
     }
 }
 
-/// What the UI of a wide page keeps clear of at the edges of the screen: the camera, the tab bar and the home indicator.
+/// How the player is laid out. The size of the window decides it, and nothing else: an iPad can give it any size.
+enum PlayerShape {
+    /// The video in the middle, with the UI around it. Every upright phone, and narrow windows.
+    case upright
+    /// Wide, but not high. Every phone on its side.
+    case low
+    /// An iPad on its side.
+    case broad
+    /// An upright iPad, or half of one on its side.
+    case tall
+
+    /// The video has the whole window, and the UI lies on top of it.
+    var isWide: Bool { self != .upright }
+    /// There is room for larger texts.
+    var isRoomy: Bool { self == .broad || self == .tall }
+}
+
+extension EnvironmentValues {
+    /// Set by `SwipeablePlayerView`, for everything in the player.
+    @Entry var playerShape = PlayerShape.upright
+}
+
+/// What the UI of a wide page keeps clear of at the edges of the window: the camera, the tab bar and the home indicator.
 struct PlayerInsets: Equatable {
+    var top: CGFloat = 0
     var leading: CGFloat = 0
     var trailing: CGFloat = 0
     var bottom: CGFloat = 0
@@ -79,7 +126,7 @@ enum VideoDetails: Int, CaseIterable, Comparable {
     var descriptionLines: Int { max(0, rawValue - Self.file.rawValue) }
 }
 
-/// Puts the video in its place. One layout for both orientations, so that the player stays as it is when the phone turns.
+/// Puts the video in its place. One layout for every window, so that the player stays as it is when the device turns.
 struct VideoPlacement: Layout {
     let isWide: Bool
     let sideMargin: CGFloat

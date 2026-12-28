@@ -5,8 +5,8 @@
 
 import SwiftUI
 
-/// Whether the player's UI is shown. On its side, the phone shows nothing but the video after one tap, and everything again
-/// after another.
+/// Whether the player's UI is shown. In a wide window, see `PlayerShape`, one tap leaves nothing but the video, and another brings
+/// everything back.
 ///
 /// There is one for each `AppContainer`, and everything on that screen reads it: details, buttons, player controls, tab bar,
 /// home indicator and screen edge. So no part can be there without the others.
@@ -14,21 +14,24 @@ import SwiftUI
 final class PlayerUIState {
     private(set) var isHidden = false
 
-    /// The phone lies on its side, and nobody needs the UI to stay.
-    var canHide = false {
+    /// The video has the whole window. Set by the player.
+    var isWide = false {
         didSet { if !canHide { show() } }
     }
 
-    /// Who uses VoiceOver or Switch Control could not find what is hidden.
-    static func canHide(isWide: Bool, isVoiceOverOn: Bool, isSwitchControlOn: Bool) -> Bool {
-        isWide && !isVoiceOverOn && !isSwitchControlOn
+    /// Who uses VoiceOver or Switch Control could not find what is hidden. Set by `AppContainer`.
+    var needsUI = false {
+        didSet { if !canHide { show() } }
     }
+
+    var canHide: Bool { isWide && !needsUI }
 
     func toggle() { isHidden = canHide && !isHidden }
 
     func show() { if isHidden { isHidden = false } }
 
-    /// The phone is being laid on its side. The UI has its new places at once and the screen has not, so it waits until they fit.
+    /// The phone is being laid on its side, or an iPad turned. The UI has its new places at once and the screen has not, so it
+    /// waits until they fit.
     private(set) var isTurning = false
     @ObservationIgnored private var turn: Task<Void, Never>?
 
@@ -86,7 +89,9 @@ private struct HidesSystemUIWithPlayerUI: ViewModifier {
     func body(content: Content) -> some View {
         let isHidden = ui?.isHidden ?? false
         content
-            // Nothing about the status bar: it is never there on a phone on its side, and saying so would change it upright.
+            // Only an iPad has a status bar here. Nothing is said about it while the UI is shown: "not hidden" would put the
+            // clock on the home feed of a phone.
+            .background { if isHidden { Color.clear.statusBarHidden() } }
             // A wish: the system hides the home indicator a moment after the last touch
             .persistentSystemOverlays(isHidden ? .hidden : .automatic)
     }
@@ -95,15 +100,15 @@ private struct HidesSystemUIWithPlayerUI: ViewModifier {
 /// Takes the taps on the page of a video, below its buttons.
 struct PlayerTapLayer: View {
     @Environment(PlayerUIState.self) private var ui: PlayerUIState?
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.playerShape) private var shape
 
     var body: some View {
         Color.clear
             .contentShape(Rectangle())
             // A drag comes first and does nothing here. Otherwise a short flick would swipe and count as a tap too.
             .gesture(DragGesture(minimumDistance: 8).exclusively(before: TapGesture().onEnded { ui?.toggle() }))
-            // Upright, the taps are for the system's controls
-            .allowsHitTesting(PlayerLayout.isWide(verticalSizeClass))
+            // Otherwise, the taps are for the system's controls
+            .allowsHitTesting(shape.isWide)
             .accessibilityElement()
             .accessibilityLabel("Show or Hide Controls")
             .accessibilityAddTraits(.isButton)

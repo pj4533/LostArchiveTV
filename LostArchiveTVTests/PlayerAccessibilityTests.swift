@@ -96,10 +96,8 @@ struct PlayerAccessibilityTests {
 
     // MARK: - A phone on its side
 
-    /// Turns the phone without turning the simulator.
     @Observable @MainActor
     fileprivate final class Turn {
-        var isWide = true
         /// Not when the error screen has taken its place.
         var hasPlayer = true
     }
@@ -113,7 +111,6 @@ struct PlayerAccessibilityTests {
             if turn.hasPlayer {
                 SwipeablePlayerView(viewModel: model)
                     .environment(ui)
-                    .environment(\.verticalSizeClass, turn.isWide ? .compact : .regular)
             }
         }
     }
@@ -130,7 +127,6 @@ struct PlayerAccessibilityTests {
             let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30))
             let model = VideoPlayerViewModel(favoritesManager: try .isolated(), queue: makeQueue(countingSource(), library))
             let queue = model.feedQueue, ui = PlayerUIState(), turn = Turn()
-            ui.canHide = true
             let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
             let window = UIWindow(windowScene: scene)
             window.frame = CGRect(x: 0, y: 0, width: 874, height: 402)
@@ -179,12 +175,14 @@ struct PlayerAccessibilityTests {
             await eventually("everything is back") { labels() == before }
 
             // Act and assert - upright, with the controls of the system
-            turn.isWide = false
+            window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
             await eventually("upright") { controller.showsPlaybackControls }
             #expect(surface() === controller && controller.player === player && queue.isPlayingCurrent)
             #expect(element("Position") == nil && element("Settings") != nil)
 
             // Act and assert - the error screen needs the tab bar
+            window.frame = CGRect(x: 0, y: 0, width: 874, height: 402)
+            await eventually("on its side again") { ui.canHide }
             ui.toggle()
             #expect(ui.isHidden)
             turn.hasPlayer = false

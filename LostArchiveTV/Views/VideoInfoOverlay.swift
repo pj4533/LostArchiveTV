@@ -11,10 +11,10 @@ struct VideoInfoOverlay: View {
     let canAdvance: Bool
     let canGoBack: Bool
     let isOffline: Bool
-    /// For a phone on its side.
+    /// For a wide window.
     var insets = PlayerInsets()
     
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.playerShape) private var shape
     @State private var downloadedVideoURL: URL? = nil
     @State private var showSettings = false
     
@@ -50,7 +50,7 @@ struct VideoInfoOverlay: View {
         )
     }
     
-    private var isWide: Bool { PlayerLayout.isWide(verticalSizeClass) }
+    private var isWide: Bool { shape.isWide }
     
     private func focusTitle() {
         guard UIAccessibility.isVoiceOverRunning else { return }
@@ -98,8 +98,10 @@ struct VideoInfoOverlay: View {
             )
             .accessibilityElement(children: .contain)
             .padding(.trailing, isWide ? insets.trailing : showsSettings ? 0 : 8)
-            .padding(.top, isWide ? PlayerLayout.gap : 0)
+            .padding(.top, isWide ? insets.top + PlayerLayout.gap : 0)
             .padding(.bottom, isWide ? insets.bottom + PlayerLayout.bottomGap : 0)
+            // In a very low window they do not fit. That must not make the page higher, or the video would move.
+            .frame(minHeight: 0, maxHeight: .infinity, alignment: .bottom)
         }
         .hidesWithPlayerUI()
         .onChange(of: isCurrent) { _, isCurrent in

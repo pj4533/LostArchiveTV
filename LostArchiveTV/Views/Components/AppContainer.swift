@@ -4,7 +4,6 @@ import SwiftUI
 struct AppContainer<Content: View>: View {
     @StateObject private var preloadingIndicatorManager = PreloadingIndicatorManager.shared
     @State private var ui = PlayerUIState()
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverOn
     @Environment(\.accessibilitySwitchControlEnabled) private var isSwitchControlOn
     let content: Content
@@ -27,13 +26,6 @@ struct AppContainer<Content: View>: View {
         }
         .hidesSystemUIWithPlayerUI()
         .environment(ui)
-        .onChange(of: PlayerLayout.isWide(verticalSizeClass)) { _, isWide in
-            if isWide { ui.beginTurn() }
-        }
-        .onChange(of: canHideUI, initial: true) { _, canHide in ui.canHide = canHide }
-    }
-    
-    private var canHideUI: Bool {
-        PlayerUIState.canHide(isWide: PlayerLayout.isWide(verticalSizeClass), isVoiceOverOn: isVoiceOverOn, isSwitchControlOn: isSwitchControlOn)
+        .onChange(of: isVoiceOverOn || isSwitchControlOn, initial: true) { _, needsUI in ui.needsUI = needsUI }
     }
 }

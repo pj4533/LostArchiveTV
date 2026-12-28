@@ -9,18 +9,25 @@ import Testing
 import UIKit
 @testable import LATV
 
-/// Issue #212: a phone on its side, with the whole app around the player.
+/// Issues #212 and #215: a phone on its side and an iPad, with the whole app around the player.
 extension QueueSuites.PlayerAccessibilityTests {
-    private static let wide = CGSize(width: 874, height: 402)
+    /// Windows in which one tap leaves only the picture: a phone on its side, and an iPad both ways.
+    enum Wide: CaseIterable {
+        case iPadOnItsSide, iPadUpright, phone
+        var size: CGSize {
+            switch self {
+            case .phone: CGSize(width: 874, height: 402)
+            case .iPadOnItsSide: CGSize(width: 1210, height: 834)
+            case .iPadUpright: CGSize(width: 834, height: 1210)
+            }
+        }
+    }
 
-    /// Turns the phone without turning the simulator.
-    private func openWindow(_ view: some View, isWide: Bool = true) throws -> UIWindow {
+    /// Turns the phone without turning the simulator. Nil leaves the window as large as its screen.
+    private func openWindow(_ view: some View, size: CGSize? = Wide.phone.size) throws -> UIWindow {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
-        if isWide {
-            window.frame = CGRect(origin: .zero, size: Self.wide)
-            window.traitOverrides.verticalSizeClass = .compact
-        }
+        if let size { window.frame = CGRect(origin: .zero, size: size) }
         window.rootViewController = UIHostingController(rootView: view)
         window.makeKeyAndVisible()
         return window
@@ -51,9 +58,9 @@ extension QueueSuites.PlayerAccessibilityTests {
                                              bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(),
                                              bitmapInfo: CGImageAlphaInfo.none.rawValue))
         context.draw(image, in: CGRect(origin: .zero, size: size))
-        let film = AVMakeRect(aspectRatio: CGSize(width: 4, height: 3), insideRect: window.bounds).insetBy(dx: -2, dy: 0)
-        let lit = gray.indices.filter { gray[$0] > 24 }.map { $0 % image.width }.filter { CGFloat($0) < film.minX || CGFloat($0) >= film.maxX }
-        return (lit.filter { $0 < 6 }.count, lit.filter { $0 >= 6 }.count)
+        let film = AVMakeRect(aspectRatio: CGSize(width: 4, height: 3), insideRect: window.bounds).insetBy(dx: -2, dy: -2)
+        let lit = gray.indices.filter { gray[$0] > 24 }.map { CGPoint(x: $0 % image.width, y: $0 / image.width) }.filter { !film.contains($0) }
+        return (lit.filter { $0.x < 6 }.count, lit.filter { $0.x >= 6 }.count)
     }
 
     private func hidesHomeIndicator(_ window: UIWindow) -> Bool {
@@ -82,12 +89,12 @@ extension QueueSuites.PlayerAccessibilityTests {
         await eventually("lit again") { light = (try? self.light(window)) ?? light; return light.edge > 100 && light.rest > 500 }
     }
 
-    @Test
-    func home_oneTapLeavesOnlyThePicture() async throws {
+    @Test(arguments: Wide.allCases)
+    func home_oneTapLeavesOnlyThePicture(wide: Wide) async throws {
         try await withAccessibility {
             let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30))
             let queue = makeQueue(countingSource(), library)
-            let window = try openWindow(ContentView(homeQueue: queue))
+            let window = try openWindow(ContentView(homeQueue: queue), size: wide.size)
             defer {
                 close(window)
                 queue.endSession()
@@ -95,6 +102,58 @@ extension QueueSuites.PlayerAccessibilityTests {
             await eventually("playing") { queue.isPlayingCurrent && queue.readyAhead(2) }
             try await checkTaps(window, needs: ["Home", "Search", "Favorites", "Settings", "Pause"])
         }
+    }
+
+    /// An iPad turns, or its window gets another size, while the UI is hidden.
+    @Test
+    func anotherSize_keepsThePlayer() async throws {
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30))
+        let model = VideoPlayerViewModel(favoritesManager: try .isolated(), queue: makeQueue(countingSource(), library))
+        let queue = model.feedQueue, ui = PlayerUIState()
+        let window = try openWindow(SwipeablePlayerView(viewModel: model).environment(ui), size: Wide.iPadOnItsSide.size)
+        defer {
+            close(window)
+            queue.endSession()
+        }
+        @MainActor func surface() -> AVPlayerViewController? {
+            Self.players(in: window.rootViewController).first { $0.player != nil && $0.player === queue.current?.player }
+        }
+        await eventually("playing") { queue.isPlayingCurrent && queue.readyAhead(1) && surface() != nil && ui.canHide }
+        let controller = try #require(surface()), player = try #require(controller.player)
+        ui.toggle()
+
+        for size in [Wide.iPadUpright.size, CGSize(width: 600, height: 800), CGSize(width: 792, height: 486), Wide.iPadOnItsSide.size] {
+            window.frame.size = size
+            await eventually("as large as the window") { controller.view.convert(controller.view.bounds, to: window) == window.bounds }
+            #expect(surface() === controller && controller.player === player && queue.isPlayingCurrent)
+            #expect(ui.isHidden && !controller.showsPlaybackControls, "who only watches goes on only watching")
+        }
+
+        // Too narrow for the UI to lie on the picture
+        window.frame.size = CGSize(width: 400, height: 800)
+        await eventually("the system's controls") { controller.showsPlaybackControls && !ui.isHidden }
+        window.frame.size = Wide.iPadOnItsSide.size
+        await eventually("wide again") { ui.canHide && !controller.showsPlaybackControls }
+        #expect(!ui.isHidden && surface() === controller && controller.player === player && queue.isPlayingCurrent)
+    }
+
+    /// The bar of an iPad goes with the rest. Nothing is said about it otherwise: that would put it on the home feed of a phone.
+    @Test
+    func statusBar_goesWithTheUI() async throws {
+        let ui = PlayerUIState()
+        ui.isWide = true
+        let window = try openWindow(Color.black.hidesSystemUIWithPlayerUI().environment(ui), size: Wide.iPadUpright.size)
+        defer { close(window) }
+        @MainActor func isHidden() -> Bool {
+            var controller = window.rootViewController
+            while let next = controller?.childForStatusBarHidden { controller = next }
+            return controller?.prefersStatusBarHidden == true
+        }
+        await always("there", for: 0.3) { !isHidden() }
+        ui.toggle()
+        await eventually("gone") { isHidden() }
+        ui.toggle()
+        await eventually("there again") { !isHidden() }
     }
 
     private struct List: View {
@@ -108,15 +167,15 @@ extension QueueSuites.PlayerAccessibilityTests {
         }
     }
 
-    @Test
-    func list_oneTapLeavesOnlyThePicture_alsoWithANotice() async throws {
+    @Test(arguments: Wide.allCases)
+    func list_oneTapLeavesOnlyThePicture_alsoWithANotice(wide: Wide) async throws {
         try await withAccessibility {
             let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30))
             let model = ListFeedViewModel(feedName: "test", source: ListFeedSource(items: { identifiers(["a", "b", "c"]) }),
                                           favoritesManager: try .isolated(), configuration: .quick,
                                           connectivity: AsyncStream { $0.yield(NetworkConditions()) }) { try await library.resolve($0) }
             model.play(at: 0)
-            let window = try openWindow(List(model: model))
+            let window = try openWindow(List(model: model), size: wide.size)
             defer {
                 close(window)
                 model.close()
@@ -139,7 +198,7 @@ extension QueueSuites.PlayerAccessibilityTests {
     func upright_homeHasNoStatusBar() async throws {
         let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30))
         let queue = makeQueue(countingSource(), library)
-        let window = try openWindow(ContentView(homeQueue: queue), isWide: false)
+        let window = try openWindow(ContentView(homeQueue: queue), size: nil)
         defer {
             close(window)
             queue.endSession()
@@ -245,7 +304,7 @@ extension QueueSuites.PlayerAccessibilityTests {
         let ui = PlayerUIState()
         let part = Button { } label: { Color.white }.hidesWithPlayerUI().environment(ui)
         #expect(try await openPlaces(part, until: { open, _ in open == 0 }).0 == 0)
-        ui.canHide = true
+        ui.isWide = true
         ui.toggle()
         let hidden = try await openPlaces(part)
         #expect(hidden.0 == hidden.of)
