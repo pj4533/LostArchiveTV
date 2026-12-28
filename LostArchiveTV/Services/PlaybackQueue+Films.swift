@@ -213,6 +213,8 @@ extension PlaybackQueue {
     /// After every plan and from `checkDeadlines`: a swipe brings a film nearer or takes it away, whatever state it is in. A film that was
     /// left and still counted as the one on screen would take the converter and the connections from the one that is there now.
     func tellPriorities() {
+        current?.distance = 0
+        for (index, slot) in (ahead + behind.reversed()).enumerated() { slot.distance = index + 1 }
         let told = allSlots.filter { $0.session != nil }
         // Two slots with the same video share its film, and the more urgent one decides
         let highest = Dictionary(told.compactMap { slot in slot.session.map { (ObjectIdentifier($0), priority(of: slot)) } }, uniquingKeysWith: max)
@@ -308,7 +310,7 @@ extension PlaybackQueue {
     func keepStandingPicture(_ slot: QueueSlot, _ reading: SlotReadiness.Snapshot, _ player: AVPlayer) {
         guard slot === current, slot.isPositioned, player.timeControlStatus != .playing, let observer = slot.observer,
               slot.standing.map({ abs($0.time - reading.time) > 0.05 }) ?? true else { return }
-        slot.standing = (reading.time, nil)
+        slot.standing = (reading.time, nil, slot.video?.mp4File.name)
         observer.onPicture = { [weak slot] picture in
             guard let slot, slot.standing?.time == reading.time else { return }
             slot.standing?.picture = picture
@@ -319,7 +321,7 @@ extension PlaybackQueue {
     private func showStandingPicture(_ slot: QueueSlot) {
         guard slot === current, let standing = slot.standing, let picture = standing.picture,
               let place = slot.resumeTime, abs(standing.time - place) < 0.2 else { return }
-        slot.picture = picture
+        slot.show(picture, of: standing.file)
     }
 
     /// How long after a film has waited for bytes its item may stand still before it counts as dead. Such an item says nothing.

@@ -141,6 +141,8 @@ final class PlaybackQueue: ObservableObject {
         var route = ExternalRoute.shared
         /// The films that are played from the byte store.
         var films = FilmSessions.shared
+        /// Knows the black bars of the files. Nil is the one of the app.
+        var shapes: PictureShapes?
         /// Looks into files whose metadata says too little.
         var probe = FilmProbe.shared
         /// Who asks the servers when a video seems to be gone, and what that takes to be true.
@@ -364,7 +366,7 @@ final class PlaybackQueue: ObservableObject {
         startTicker()
         if !source.isUnordered,
            let first = position.flatMap({ source.descriptor(at: $0) }) ?? source.descriptor(after: nil, context: context) {
-            ahead = [QueueSlot(descriptor: first)]
+            ahead = [QueueSlot(descriptor: first, shapes: configuration.shapes)]
         }
         update()
     }
@@ -542,7 +544,10 @@ final class PlaybackQueue: ObservableObject {
         let wasPaused = isPaused
         if paused { noticeUserPause() }
         if paused { pauseReasons.insert(reason) } else { pauseReasons.remove(reason) }
-        if paused, reason == .trim { current?.observer?.handOver() }
+        if paused, reason == .trim {
+            current?.observer?.handOver()
+            current?.watch?.end()
+        }
         guard isPaused != wasPaused else { return }
         if isPaused {
             pausedAt = now
@@ -913,6 +918,8 @@ final class PlaybackQueue: ObservableObject {
         // Not only once the user stops swiping. Until then it would download without limit, at the cost of the next ones.
         for slot in behind + ahead where now - slot.leftAt > (isInteracting ? 1.5 : 0.5) {
             limitForwardBuffer(slot, to: configuration.neighbourBuffer)
+            // It starts faster without, and needs less memory
+            slot.watch?.end()
         }
     }
 

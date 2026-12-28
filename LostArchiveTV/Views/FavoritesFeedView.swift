@@ -17,6 +17,8 @@ struct FavoritesFeedView: View {
             .navigationBarTitleDisplayMode(.large)
             .listPlayer(isPresented: $viewModel.showPlayer, viewModel: viewModel.favoritesViewModel)
         }
+        // On an iPad, it would otherwise be a narrow list beside an empty screen
+        .navigationViewStyle(.stack)
         .onAppear {
             Task {
                 await viewModel.loadInitialItems()

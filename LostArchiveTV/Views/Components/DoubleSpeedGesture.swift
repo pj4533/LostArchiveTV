@@ -11,9 +11,11 @@ struct DoubleSpeedGesture: ViewModifier {
     let provider: any VideoControlProvider
     /// Double speed ends when this changes: the feed moved to another video.
     let video: AnyHashable?
+    /// What the system takes at the top of a wide window.
+    var top: CGFloat = 0
 
     @State private var isActive = false
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.playerShape) private var shape
 
     func body(content: Content) -> some View {
         ZStack {
@@ -22,7 +24,7 @@ struct DoubleSpeedGesture: ViewModifier {
             if isActive {
                 VStack {
                     FastForwardIndicator()
-                        .padding(.top, PlayerLayout.isWide(verticalSizeClass) ? 0 : 50) // Below the status bar
+                        .padding(.top, shape.isWide ? top : 50) // Below the status bar
                     Spacer()
                 }
                 .frame(maxWidth: .infinity)

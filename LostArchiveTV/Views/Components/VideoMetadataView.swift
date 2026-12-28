@@ -10,8 +10,10 @@ struct VideoMetadataView: View {
     let filename: String?
     let time: () -> VideoTime?
     var totalFiles: Int? = nil
-    /// On a phone on its side: no buttons to keep clear of, and the time is beside the time line.
+    /// In a wide window: no buttons to keep clear of, and the time is beside the time line.
     var isInPanel = false
+    /// Where there is more room, as on an iPad.
+    var isLarge = false
     var details = VideoDetails.all
     let accessibility: VideoAccessibility
     let isTitleFocused: AccessibilityFocusState<Bool>.Binding
@@ -19,7 +21,7 @@ struct VideoMetadataView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title ?? identifier ?? "Unknown Title")
-                .font(.headline)
+                .font(isLarge ? .title3.weight(.semibold) : .headline)
                 .foregroundColor(.white)
                 .lineLimit(isInPanel ? 2 : 1)
                 .accessibilityAddTraits(.isHeader)
@@ -36,7 +38,7 @@ struct VideoMetadataView: View {
             
             if let collection = collection, details >= .collection {
                 Text("Collection: \(collection)")
-                    .font(.footnote)
+                    .font(isLarge ? .subheadline : .footnote)
                     .foregroundColor(.white.opacity(0.8))
                     .lineLimit(1)
             }
@@ -44,14 +46,14 @@ struct VideoMetadataView: View {
             if let filename = filename, details >= .file {
                 if let totalFiles = totalFiles, totalFiles > 1 {
                     Text("\(totalFiles) Files: \(filename)")
-                        .font(.footnote)
+                        .font(isLarge ? .subheadline : .footnote)
                         .foregroundColor(.white.opacity(0.8))
                         .lineLimit(1)
                         // Removed noisy logging
                         .id("\(totalFiles)_\(filename)") // Force refresh when either totalFiles or filename changes
                 } else {
                     Text("File: \(filename)")
-                        .font(.footnote)
+                        .font(isLarge ? .subheadline : .footnote)
                         .foregroundColor(.white.opacity(0.8))
                         .lineLimit(1)
                         // Removed noisy logging
@@ -63,7 +65,7 @@ struct VideoMetadataView: View {
             
             if details.descriptionLines > 0 {
                 Text(description ?? "Internet Archive random video clip")
-                    .font(.subheadline)
+                    .font(isLarge ? .callout : .subheadline)
                     .foregroundColor(isInPanel ? .white.opacity(0.7) : .gray)
                     .lineLimit(details.descriptionLines)
                     .fixedSize(horizontal: false, vertical: true)

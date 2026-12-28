@@ -14,18 +14,18 @@ struct QueueVideoView: View {
     /// Whether the view of a new player may be built now. It takes about two frames, which the moving pages need.
     var mayBuild = true
     var isOffline = false
-    /// For a phone on its side.
+    /// For a wide window.
     var insets = PlayerInsets()
     var hasBackButton = false
     let queue: PlaybackQueue
     /// Offered when the video cannot be played.
     let canTryAnother: Bool
 
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.playerShape) private var shape
     @State private var pictureOf: ObjectIdentifier?
     @State private var built: ObjectIdentifier?
 
-    private var isWide: Bool { PlayerLayout.isWide(verticalSizeClass) }
+    private var isWide: Bool { shape.isWide }
 
     private var hasPicture: Bool {
         guard let player = slot.player else { return false }
@@ -36,19 +36,22 @@ struct QueueVideoView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            VideoPlacement(isWide: isWide, sideMargin: insets.sideMargin) {
-                ZStack {
+            // The whole screen of a phone on its side: a picture that is wide enough reaches both ends of it
+            VideoPlacement(isWide: isWide, sideMargin: 0) {
+                PicturePlace(slot: slot, isCurrent: isCurrent, hasPicture: hasPicture, mayStickOut: isWide) { [slot] fills, raised in
                     if let player = slot.player, mayBuild || built == ObjectIdentifier(player) {
-                        PlayerSurface(player: player, controls: controls, isWide: isWide) { [weak slot] in
+                        PlayerSurface(player: player, controls: controls, isWide: isWide, fills: fills,
+                                      keepsClear: PlayerSurface.clearance(below: insets.systemControls, raised: raised)) { [weak slot] in
                             // The picture of a player that is still on its way to the start would be the wrong one
                             guard slot?.player === player else { return }
                             pictureOf = ObjectIdentifier(player)
                             if let slot { SwipeMetrics.event("displayed", ["id": slot.identifier, "slot": "\(slot.number)"]) }
                         }
+                        .padding(.vertical, -PlayerSurface.margin(isWide: isWide))
                         .id(ObjectIdentifier(player))
                         .onAppear { built = ObjectIdentifier(player) }
                     }
-                    StillFrameView(slot: slot)
+                    StillFrameView(slot: slot, fills: fills)
                         .opacity(hasPicture ? 0 : 1)
                         .animation(.easeOut(duration: 0.15), value: hasPicture)
                         .allowsHitTesting(false)
@@ -77,36 +80,59 @@ struct QueueVideoView: View {
 private struct WideScrims: View {
     let insets: PlayerInsets
     let hasBackButton: Bool
+    @Environment(\.playerShape) private var shape
 
     var body: some View {
         GeometryReader { page in
             let place = PlayerLayout.wide(in: page.size, insets: insets, hasBackButton: hasBackButton)
+            let isOnPicture = PlayerLayout.coversThePicture(in: page.size, insets: insets)
             HStack(spacing: 0) {
-                scrim(from: .leading, to: .trailing)
-                    .frame(width: place.details.maxX + 64)
+                if !shape.isRoomy {
+                    scrim(from: .leading, to: .trailing)
+                        .frame(width: place.details.maxX + 64)
+                }
                 Spacer(minLength: 0)
-                scrim(from: .trailing, to: .leading)
-                    .frame(width: page.size.width - place.buttons.minX + 48)
+                if isOnPicture {
+                    scrim(from: .trailing, to: .leading)
+                        .frame(width: page.size.width - place.buttons.minX + 48)
+                }
+            }
+            if shape.isRoomy {
+                // Only the corner with the details, and a low one for the controls. Where the details are below most pictures, it
+                // hardly reaches into them.
+                let fade: CGFloat = isOnPicture ? 120 : 24, height = page.size.height - place.details.minY + fade
+                scrim(from: .bottom, to: .top, until: 1 - fade / height)
+                    .mask { scrim(from: .leading, to: .trailing, darkest: 1) }
+                    .frame(width: place.details.maxX * 1.5, height: height)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: page.size.height - place.controls.minY + 40)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
             }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
-    private func scrim(from start: UnitPoint, to end: UnitPoint) -> some View {
-        LinearGradient(stops: [.init(color: .black.opacity(0.7), location: 0), .init(color: .black.opacity(0.6), location: 0.6),
+    /// - Parameter fade: where it begins to end.
+    private func scrim(from start: UnitPoint, to end: UnitPoint, darkest: Double = 0.7, until fade: Double = 0.6) -> some View {
+        LinearGradient(stops: [.init(color: .black.opacity(darkest), location: 0), .init(color: .black.opacity(darkest * 6 / 7), location: fade),
                                .init(color: .clear, location: 1)], startPoint: start, endPoint: end)
     }
 }
 
 /// The system player with its controls, which reports when it has a picture.
 ///
-/// The controls come and go as they like, and nobody can tell whether they are there. When the phone lies on its side, one tap
-/// has to hide everything, so there `WidePlayerControls` takes their place.
+/// The controls come and go as they like, and nobody can tell whether they are there. In a wide window, one tap has to hide
+/// everything, so there `WidePlayerControls` takes their place.
 struct PlayerSurface: UIViewControllerRepresentable {
     let player: AVPlayer
     let controls: PageControls
     let isWide: Bool
+    /// Whether the edges of the video are cut off to fill the view, see `PictureFit`.
+    var fills = false
+    /// What the system's controls keep clear of at the edges of the player's view, upright.
+    var keepsClear = UIEdgeInsets.zero
     let onPicture: @MainActor () -> Void
 
     final class Coordinator: NSObject, AVPlayerViewControllerDelegate {
@@ -114,11 +140,18 @@ struct PlayerSurface: UIViewControllerRepresentable {
         var surface: PlayerSurface
         /// The system's own full screen, opened from its controls. It needs them for the way back.
         private var isFullScreen = false
+        weak var host: PlayerHost?
 
         init(_ surface: PlayerSurface) { self.surface = surface }
 
         func update(_ controller: AVPlayerViewController) {
             let settings = PlayerSurface.settings(surface.controls, isWide: surface.isWide && !isFullScreen)
+            // The system's full screen has another shape than the view, and would cut the picture itself off
+            let gravity: AVLayerVideoGravity = surface.fills && !isFullScreen ? .resizeAspectFill : .resizeAspect
+            if controller.videoGravity != gravity { controller.videoGravity = gravity }
+            host?.margin = PlayerSurface.margin(isWide: surface.isWide)
+            // Sideways the system shows its controls only on its own full screen, which has its own edges
+            host?.keepsClear = surface.isWide || isFullScreen ? .zero : surface.keepsClear
             if controller.showsPlaybackControls != settings.controls { controller.showsPlaybackControls = settings.controls }
             // Both ask the player for its place whenever it starts or stops, and a player that has just done so takes up to
             // 40 ms to answer. Landing on the next video stops this one, so they end when a finger begins to move the page.
@@ -130,6 +163,7 @@ struct PlayerSurface: UIViewControllerRepresentable {
         func playerViewController(_ controller: AVPlayerViewController,
                                   willBeginFullScreenPresentationWithAnimationCoordinator coordinator: any UIViewControllerTransitionCoordinator) {
             isFullScreen = true
+            if controller.videoGravity != .resizeAspect { controller.videoGravity = .resizeAspect }
             coordinator.animate(alongsideTransition: nil) { context in
                 guard context.isCancelled else { return }
                 self.isFullScreen = false
@@ -153,30 +187,42 @@ struct PlayerSurface: UIViewControllerRepresentable {
         (controls != .none && !isWide, controls == .active, controls == .active && !isWide)
     }
 
+    /// The time line of every upright video lies as far above the lower edge of the video's place as the tab bar is high, which
+    /// keeps it off the buttons beside the video. A view whose lower edge is `raised` above that edge is clear by that much already.
+    static func clearance(below: CGFloat, raised: CGFloat) -> UIEdgeInsets {
+        UIEdgeInsets(top: 0, left: 0, bottom: max(0, below - max(0, raised)), right: 0)
+    }
+
+    /// How far the view of `PlayerHost` reaches beyond the player, above and below. The view of this surface is that much larger.
+    /// Sideways the system's controls are off, and the next page would lie on the buttons of this one.
+    static func margin(isWide: Bool) -> CGFloat { isWide ? 0 : 96 }
+
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeUIViewController(context: Context) -> AVPlayerViewController {
-        let controller = AVPlayerViewController()
+    func makeUIViewController(context: Context) -> PlayerHost {
+        let host = PlayerHost()
+        let controller = host.player
+        context.coordinator.host = host
         controller.delegate = context.coordinator
-        controller.videoGravity = .resizeAspect
         context.coordinator.update(controller)
+        host.view.backgroundColor = .clear
         controller.view.backgroundColor = .clear
         controller.player = player
         context.coordinator.observation = controller.observe(\.isReadyForDisplay, options: [.initial, .new]) { controller, _ in
             guard controller.isReadyForDisplay else { return }
             DispatchQueue.main.async { MainActor.assumeIsolated { onPicture() } }
         }
-        return controller
+        return host
     }
 
-    func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+    func updateUIViewController(_ host: PlayerHost, context: Context) {
         context.coordinator.surface = self
-        context.coordinator.update(controller)
+        context.coordinator.update(host.player)
     }
 
-    static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: Coordinator) {
+    static func dismantleUIViewController(_ host: PlayerHost, coordinator: Coordinator) {
         coordinator.observation = nil
-        controller.player = nil
+        host.player.player = nil
     }
 }
 
@@ -184,6 +230,8 @@ struct PlayerSurface: UIViewControllerRepresentable {
 /// only about 160 points wide.
 private struct StillFrameView: View {
     @ObservedObject var slot: QueueSlot
+    /// As the player does, so that nobody sees the change.
+    let fills: Bool
     @State private var image: UIImage?
     @State private var first: (data: Data, image: UIImage)?
 
@@ -196,9 +244,20 @@ private struct StillFrameView: View {
         ZStack {
             Color.black
             if let first, first.data == slot.picture {
-                Image(uiImage: first.image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
+                Color.clear.overlay {
+                    Image(uiImage: first.image)
+                        .resizable()
+                        .aspectRatio(contentMode: fills ? .fill : .fit)
+                }
+                .clipped()
+            } else if fills, let crop = slot.crop, let whole = picture.flatMap({ SmallStill.film(in: $0, ofShape: crop.aspect) }) {
+                Color.clear.overlay {
+                    Image(uiImage: whole)
+                        .resizable()
+                        .aspectRatio(crop.aspect, contentMode: .fill)
+                        .blur(radius: 5)
+                }
+                .clipped()
             } else if let picture {
                 Image(uiImage: picture)
                     .resizable()
@@ -261,7 +320,9 @@ struct SlotStatusView: View {
         }
         .font(.subheadline)
         .foregroundColor(.white)
-        .shadow(radius: 4)
+        // It can lie on a bright picture
+        .shadow(color: .black, radius: 2)
+        .shadow(color: .black.opacity(0.8), radius: 8)
         .padding(.horizontal, 40)
         // Only the opacity: the page can be laid out at the same moment
         .animation(.default) { $0.opacity(isVisible ? 1 : 0) }

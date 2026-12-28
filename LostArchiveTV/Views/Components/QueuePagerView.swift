@@ -35,15 +35,15 @@ struct QueuePagerView<Page: View, Fixed: View>: View {
     @State private var drag: PagerDrag?
     @State private var settling = 0
     @GestureState private var isTouching = false
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.playerShape) private var shape
 
     var body: some View {
         GeometryReader { geometry in
             // From one page to the next: the whole screen, so that nothing of a neighbour shows behind the tab bar
             let insets = geometry.safeAreaInsets
             let stride = geometry.size.height + insets.top + insets.bottom
-            // On its side, the video has the whole screen, whichever bars are there. So nothing moves when they go.
-            let isWide = PlayerLayout.isWide(verticalSizeClass)
+            // In a wide window the video has all of it, whichever bars are there. So nothing moves when they go.
+            let isWide = shape.isWide
             let page = isWide ? CGSize(width: geometry.size.width + insets.leading + insets.trailing, height: stride) : geometry.size
             let origin = isWide ? CGSize(width: -insets.leading, height: -insets.top) : .zero
             ZStack(alignment: .topLeading) {
@@ -62,9 +62,10 @@ struct QueuePagerView<Page: View, Fixed: View>: View {
                 }
                 // Only the strip moves. A page that changes its place does so off screen.
                 .transaction { $0.animation = nil }
+                .environment(\.pagesAreStill, heldPages == nil)
                 .modifier(StripMover(strip: strip, stride: stride))
                 .frame(width: page.width, height: page.height)
-                // While the phone turns, the screen is still higher than the new pages. The next one would show below.
+                // While the device turns, the screen is still higher than the new pages. The next one would show below.
                 .clipShape(Rectangle().inset(by: isWide ? 0 : -stride))
                 .contentShape(Rectangle())
                 .modifier(doubleSpeed)
@@ -81,7 +82,7 @@ struct QueuePagerView<Page: View, Fixed: View>: View {
                 // The system can take the touch away, and then the gesture never ends
                 if !isTouching { DispatchQueue.main.async { cancelDrag() } }
             }
-            // The phone turned under the finger: its way is no longer the same part of a page
+            // The device turned under the finger: its way is no longer the same part of a page
             .onChange(of: stride) { cancelDrag() }
         }
         .onAppear { jump(to: queue.deck.place) }

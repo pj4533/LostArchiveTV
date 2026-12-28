@@ -6,18 +6,22 @@
 import AVKit
 import SwiftUI
 
-/// The player's controls when the phone lies on its side, in one row above the tab bar. They can do what the system's can
-/// upright, and go with the rest of the UI when the user taps the video.
+/// The player's controls in a wide window, such as that of a phone on its side or of an iPad, in one row at the bottom. They can
+/// do what the system's can in a narrow one, and go with the rest of the UI when the user taps the video.
 ///
 /// There is one row for all pages. It stays in place while they move.
 struct WidePlayerControls: View {
     let viewModel: QueueFeedViewModel
     @ObservedObject var slot: QueueSlot
+    /// Where there is more room, as on an iPad.
+    let isLarge: Bool
     @State private var remote: PlayerRemote
+    @Environment(PlayerUIState.self) private var ui: PlayerUIState?
 
-    init(viewModel: QueueFeedViewModel, slot: QueueSlot) {
+    init(viewModel: QueueFeedViewModel, slot: QueueSlot, isLarge: Bool = false) {
         self.viewModel = viewModel
         self.slot = slot
+        self.isLarge = isLarge
         _remote = State(initialValue: PlayerRemote(viewModel))
     }
 
@@ -30,6 +34,7 @@ struct WidePlayerControls: View {
             button("Skip Back 10 Seconds", icon: "10.arrow.trianglehead.counterclockwise") { remote.skip(-10) }
             button("Skip Forward 10 Seconds", icon: "10.arrow.trianglehead.clockwise") { remote.skip(10) }
             TimeLine(viewModel: viewModel, slot: slot, remote: remote)
+                .font(.system(size: isLarge ? 15 : 13).monospacedDigit())
                 .padding(.horizontal, 8)
             button(remote.isMuted ? "Unmute" : "Mute", icon: remote.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill") {
                 remote.toggleSound()
@@ -40,15 +45,40 @@ struct WidePlayerControls: View {
         }
         .foregroundStyle(isEnabled ? .white : .gray)
         .disabled(!isEnabled)
+        // Not only disabled: a player behind another one, or behind a text field, would take the key away
+        .background { if ui?.covers.isEmpty != false, !viewModel.isShowingPresetSelection { keys } }
         // The row has no room for larger ones
         .dynamicTypeSize(.large)
         .onChange(of: slot.player.map(ObjectIdentifier.init), initial: true) { remote.follow(slot.player) }
     }
 
+    /// What a keyboard does. These buttons are never seen, and work while the UI is hidden.
+    private var keys: some View {
+        Group {
+            key("Play or Pause", .space) { Task { await remote.playOrPause() } }
+            key("Skip Back 10 Seconds", .leftArrow) { remote.skip(-10) }
+            key("Skip Forward 10 Seconds", .rightArrow) { remote.skip(10) }
+            key("Next Video", .downArrow) { viewModel.showNextVideo() }
+            key("Previous Video", .upArrow) { viewModel.showPreviousVideo() }
+            // On top of a list, the system closes the player instead
+            key("Show Controls", .escape) { ui?.show() }
+        }
+        .opacity(0)
+        .accessibilityHidden(true)
+    }
+
+    private func key(_ name: LocalizedStringKey, _ key: KeyEquivalent, action: @escaping () -> Void) -> some View {
+        Button(name) {
+            // Such as while a video is trimmed
+            if !viewModel.feedQueue.isPaused { action() }
+        }
+        .keyboardShortcut(key, modifiers: [])
+    }
+
     private func button(_ label: String, icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 20))
+                .font(.system(size: isLarge ? 22 : 20))
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -97,7 +127,6 @@ private struct TimeLine: View {
             bar(time.duration > 0 ? min(max(0, current / time.duration), 1) : 0, duration: time.duration)
             Text(VideoTime.text(time.duration))
         }
-        .font(.system(size: 13).monospacedDigit())
         .lineLimit(1)
         .accessibilityElement()
         .accessibilityLabel("Position")

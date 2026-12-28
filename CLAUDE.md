@@ -14,7 +14,8 @@ It supports the current iOS and one version back, now 27 and 26. When a new iOS 
 - **Favorites**: saved videos, newest first, that play as a feed of their own
 - **Trim**: save a part of a video to Photos
 - **Double speed** while a finger is held on the video
-- **Full screen**: on its side, the phone shows nothing but the video after one tap
+- **Full screen**: on an iPad, and on a phone on its side, one tap leaves nothing but the video
+- **Keyboard**: space, arrows and escape on an iPad
 - **Settings**: presets, starting videos at the beginning, a buffer display
 - Analytics with Mixpanel
 
@@ -99,6 +100,8 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - **RowPreparer**: Prepares the videos of list rows before one is tapped
 - **VideoPlaybackManager**: Playback controls and clock for the player on screen
 - **PreloadingIndicatorManager**: Colours the screen edge from the queue on screen
+- **PictureShapes**: Finds the black bars that are part of a file, and proves them before anything is cut off. See `docs/black_bars.md`
+- **PictureWatch**: Looks at a film without its bars while it plays, a little ahead of the screen, and brings the whole file back when something is in a bar
 - **MemoryBudget**, **MemoryLedger**: How much video data the queues may hold, from the memory of the device and the app. Whoever needs memory for a while reserves it there
 - **MethodRouter**, **PlaybackSwitches**: Which ways a video is tried in, and which are switched on
 - **FilmSessions**: One `FilmSession` for each file and method, see `PlaybackQueue+Films`
@@ -123,10 +126,12 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 ### UI Components
 - **ContentView**: The three tabs, and the Similar screens on top of them
 - **SwipeablePlayerView**: The player of every feed. **SwipeableVideoView** wraps it for Home, with the error screen
-- **PlayerLayout**: Where the video and the UI go. On a phone on its side the video has the whole screen and the UI lies on top of it
-- **PlayerUIState**: Whether that UI is shown. One tap on the video hides all of it, and the next brings all of it back. There is one for each `AppContainer`. Whatever is new on the player needs `.hidesWithPlayerUI()`, or it stays on the picture
-- **WidePlayerControls**: The player's controls on a phone on its side, where those of AVKit are off: nobody can tell whether AVKit shows its own. **PlayerRemote** is what they do
+- **PlayerLayout**: Where the video and the UI go. The size of the window decides, never the device or a size class: see `PlayerShape`. Only in an upright, narrow window the UI has room of its own. In all others the video has the whole window and the UI lies on top of it. `SwipeablePlayerView` measures the window once and passes the shape down as `\.playerShape`
+- **PlayerUIState**: Whether that UI is shown. One tap on the video hides all of it, and the next brings all of it back. There is one for each `AppContainer`. An iPad that turns keeps the UI hidden. With VoiceOver or Switch Control it always stays. Whatever is new on the player needs `.hidesWithPlayerUI()`, or it stays on the picture
+- **WidePlayerControls**: The player's controls wherever the video has the whole window, and the keys of a keyboard. Those of AVKit are off there: nobody can tell whether AVKit shows its own. **PlayerRemote** is what they do. The keys reach the whole window: a screen that covers a player and is not one of its own must say so with `PlayerUIState.set(_:_:)`
 - **QueuePagerView**: The pages and the swipe gesture. **QueueVideoView** is the video of one page
+- **PictureFit**, **PicturePlace**: Make the picture, not the file, as large as the layout allows. The video does not grow while somebody watches
+- **PlayerHost**: Holds the system player of a page and says where its controls go upright. Without it they depend on where the page was built
 - **SearchFeedView**, **FavoritesFeedView**, **SimilarView**: The lists that open a player
 - **VideoTrimView**: The trim screen. **TrimTimelineView** is its strip with handles, zoom and VoiceOver, **TrimStripGestures** its recognisers
 - **HomeTab**: The home feed under the loading screen
@@ -171,6 +176,7 @@ Never start an endless animation with `withAnimation`: every layout change of th
 - **docs/indexed_films.md** - MP4 fragments made from the index of a file
 - **docs/packaged_films.md** - Films that FFmpeg puts into MP4 pieces for AVPlayer, and converts where iOS has no decoder
 - **docs/clip_types.md** - Kinds of video files that need special care, their tests, and how to add one
+- **docs/black_bars.md** - Black bars in a file: how they are proven, and how the picture is made larger
 - **docs/damaged_films.md** - Uploads without a start, an end or an index, and what can be played of them
 - **docs/updated_trimming_details_051020205.md** - Trimming and saving a clip: the strip, its gestures and pictures
 - **docs/double_speed_playback.md** - Double speed while holding a finger on the video

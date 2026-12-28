@@ -374,7 +374,8 @@ struct RowPreparerTests {
         let (rows, resolve) = try await filmRows(films)
         identifiers(["odd", "a"]).forEach(rows.rowAppeared)
         await eventually("primed") { rows.primedRows.contains("odd") && rows.preparedRows.contains("odd") }
-        #expect(films.films.count == 1 && films.films.ports == 1 && rows.primingRows.isEmpty, "no player was needed")
+        // The other row may have begun by now, with a player
+        #expect(films.films.count == 1 && films.films.ports == 1 && rows.primingRows.isSubset(of: ["a"]), "no player was needed")
         let session = try films.session("odd")
         #expect(session.owners == 1 && !session.hasPlayer && session.stretch(from: 8).isEnough)
 
