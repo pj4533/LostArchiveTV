@@ -15,6 +15,8 @@ enum PresetEvent: Equatable {
     case identifierRemoved(id: String, presetId: String)
     case presetChanged(FeedPreset)
     case collectionsUpdated([String], presetId: String)
+    /// Any preset may be another one now, or gone: they came from iCloud or from a copy
+    case presetsReplaced
 }
 
 /// Manager for presets and their identifiers, providing a single interface for all preset operations
@@ -53,14 +55,35 @@ class PresetManager: ObservableObject {
         // Store the preset in UserDefaults
         preferences.selectPreset(withId: preset.id)
         
-        // Update currentPreset
-        currentPreset = preset
+        // Update currentPreset. The one that was passed can be older than the saved one, or gone.
+        guard let selected = preferences.getSelectedPreset(), selected.id == preset.id else { return }
+        currentPreset = selected
         
         // Send presetChanged event
         presetEvents.send(.presetChanged(preset))
         
         // Update identifiers array
         identifiers = loadIdentifiers()
+    }
+    
+    /// Reads the presets again after they were replaced from outside
+    func reload() {
+        let selected = preferences.getSelectedPreset()
+        // The id says nothing about the content
+        if selected.map(SyncLists.PresetContent.init) != currentPreset.map(SyncLists.PresetContent.init) || selected?.id != currentPreset?.id {
+            currentPreset = selected
+            identifiers = loadIdentifiers()
+        }
+        presetEvents.send(.presetsReplaced)
+    }
+    
+    /// The saved version of a preset that has just been changed
+    private func showChange(ofPresetWithId presetId: String) {
+        guard let preset = preferences.getAllPresets().first(where: { $0.id == presetId }) else { return }
+        if preset.isSelected || currentPreset?.id == presetId {
+            currentPreset = preset
+            identifiers = loadIdentifiers()
+        }
     }
     
     // MARK: - Selected Preset Access
@@ -131,27 +154,11 @@ class PresetManager: ObservableObject {
     /// - Returns: True if removed successfully, false otherwise
     @discardableResult
     func removeIdentifier(withId id: String, fromPresetWithId presetId: String) -> Bool {
-        let allPresets = preferences.getAllPresets()
-        guard let presetIndex = allPresets.firstIndex(where: { $0.id == presetId }) else {
-            logger.error("Cannot remove identifier - preset with ID \(presetId) not found")
+        guard let video = getIdentifiers(fromPresetWithId: presetId).first(where: { $0.id == id }),
+              preferences.removeVideo(video.identifier, fromPreset: presetId) else {
             return false
         }
-        
-        var updatedPreset = allPresets[presetIndex]
-        
-        // Check if the identifier exists before trying to remove
-        guard updatedPreset.savedIdentifiers.contains(where: { $0.id == id }) else {
-            return false
-        }
-        
-        updatedPreset.savedIdentifiers.removeAll(where: { $0.id == id })
-        preferences.updatePreset(updatedPreset)
-        
-        // Update current preset if we're removing from the selected preset
-        if updatedPreset.isSelected || currentPreset?.id == presetId {
-            currentPreset = updatedPreset
-            identifiers = loadIdentifiers()
-        }
+        showChange(ofPresetWithId: presetId)
         
         // Send Combine event
         presetEvents.send(.identifierRemoved(id: id, presetId: presetId))
@@ -168,27 +175,9 @@ class PresetManager: ObservableObject {
     /// - Returns: True if added successfully, false otherwise
     @discardableResult
     func addIdentifier(_ identifier: UserSelectedIdentifier, toPresetWithId presetId: String) -> Bool {
-        let allPresets = preferences.getAllPresets()
-        guard let presetIndex = allPresets.firstIndex(where: { $0.id == presetId }) else {
-            logger.error("Cannot add identifier - preset with ID \(presetId) not found")
-            return false
-        }
-        
-        var updatedPreset = allPresets[presetIndex]
-        
-        // Don't add duplicates
-        guard !updatedPreset.savedIdentifiers.contains(where: { $0.identifier == identifier.identifier }) else {
-            return false
-        }
-        
-        updatedPreset.savedIdentifiers.append(identifier)
-        preferences.updatePreset(updatedPreset)
-        
-        // Update current preset if we're adding to the selected preset
-        if updatedPreset.isSelected || currentPreset?.id == presetId {
-            currentPreset = updatedPreset
-            identifiers = loadIdentifiers()
-        }
+        // Not when the preset is gone or has the video already
+        guard preferences.addVideo(identifier, toPreset: presetId) else { return false }
+        showChange(ofPresetWithId: presetId)
         
         // Send Combine event
         presetEvents.send(.identifierAdded(identifier, presetId: presetId))

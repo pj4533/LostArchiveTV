@@ -9,6 +9,7 @@ import Testing
 @testable import LATV
 
 /// Issue #7: descriptions used to show their HTML.
+@MainActor
 struct DisplayTextTests {
     @Test(arguments: [
         (#"<p>This is a &quot;test&quot; description with &amp; HTML tags</p><br><div style="color:red">More content</div>"#,

@@ -20,4 +20,10 @@ struct AppRuntimeTests {
         #expect(UserDefaults.app !== UserDefaults.standard)
         #expect(UserDefaults.standard.object(forKey: key) == nil)
     }
+    
+    /// Nor what the owner has in iCloud.
+    @Test @MainActor
+    func syncDoesNotExistDuringTests() {
+        #expect(ICloudSync.shared == nil)
+    }
 }

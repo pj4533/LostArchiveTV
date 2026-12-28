@@ -41,9 +41,8 @@ struct HomeFeedSettingsViewModelTests {
         switch change {
         case .create: viewModel.createNewPreset(name: "New")
         case .rename, .renameOther:
-            var preset = try #require(harness.savedPreset(change == .rename ? "P" : "Other"))
-            preset.name = "Renamed"
-            viewModel.updatePreset(preset)
+            viewModel.renamePreset(withId: change == .rename ? "P" : "Other", to: "Renamed")
+            #expect(harness.savedPreset(change == .rename ? "P" : "Other")?.name == "Renamed")
         case .deleteOther: viewModel.deletePreset(withId: "Other")
         case .selectAll: viewModel.selectAll()
         case .deselectAll: viewModel.deselectAll()
@@ -61,20 +60,47 @@ struct HomeFeedSettingsViewModelTests {
     
     // MARK: - After the collections have loaded
     
+    /// Another window or device can change a preset while the screen that renames it is open.
     @Test
-    func editingAPreset_savesExactlyWhatTheEditorPassed() async throws {
-        // Arrange - "gone" is no longer in the database, but may come back with an update
+    func renaming_changesOnlyTheName() async throws {
         let harness = try PresetHarness(presets: [.test("P", collections: ["avgeeks"], selected: true)])
         let viewModel = makeViewModel(harness)
-        await viewModel.loadCollections()
+        harness.preferences.updatePreset(.test("P", collections: ["prelinger", "gone"], identifiers: [.test("A")], selected: true))
         
-        // Act
-        viewModel.updatePreset(.test("P", collections: ["prelinger", "gone"], identifiers: [.test("A")], selected: true))
+        viewModel.renamePreset(withId: "P", to: "New")
         
-        // Assert
+        #expect(harness.savedPreset("P")?.name == "New")
         #expect(harness.savedPreset("P")?.enabledCollections == ["prelinger", "gone"])
         #expect(harness.savedPreset("P")?.savedIdentifiers.map(\.id) == ["A"])
-        #expect(viewModel.collections.filter(\.isEnabled).map(\.name) == ["prelinger"])
+    }
+    
+    /// The screen shows the collections of the preset that it was opened for, whatever happens to the presets meanwhile.
+    @Test
+    func collectionsScreen_changesItsOwnPreset_whichEverIsSelected() async throws {
+        let harness = try PresetHarness(presets: [.test("P", collections: ["prelinger"], selected: true), .test("Q", collections: ["classic_tv"])])
+        let viewModel = makeViewModel(harness)
+        await viewModel.loadCollections()
+        viewModel.editedPresetID = "P"
+        
+        // From another device: more collections, and another window selects Q
+        _ = harness.preferences.replacePresets([.test("P", collections: ["prelinger", "computerchronicles"]), .test("Q", collections: ["classic_tv"], selected: true)])
+        harness.manager.reload()
+        await deliverPendingEvents()
+        #expect(Set(viewModel.collections.filter(\.isEnabled).map(\.name)).isSuperset(of: ["prelinger"]))
+        viewModel.toggleCollection("avgeeks")
+        
+        #expect(Set(harness.savedPreset("P")?.enabledCollections ?? []) == ["prelinger", "computerchronicles", "avgeeks"])
+        #expect(harness.savedPreset("Q")?.enabledCollections == ["classic_tv"])
+        
+        // Deleted elsewhere: nothing else may be changed in its place
+        _ = harness.preferences.replacePresets([.test("Q", collections: ["classic_tv"], selected: true)])
+        harness.manager.reload()
+        await deliverPendingEvents()
+        #expect(viewModel.presets.map(\.id) == ["Q"])
+        viewModel.toggleCollection("prelinger")
+        viewModel.deselectAll()
+        #expect(harness.savedPreset("Q")?.enabledCollections == ["classic_tv"])
+        #expect(harness.presetsAfterRelaunch().count == 1)
     }
     
     @Test
@@ -116,7 +142,7 @@ struct HomeFeedSettingsViewModelTests {
         await viewModel.loadCollections()
         await deliverPendingEvents()
         #expect(viewModel.useDefaultCollections)
-        viewModel.updatePreset(.test("P", collections: ["prelinger"], selected: true))
+        viewModel.renamePreset(withId: "P", to: "New")
         harness.manager.addIdentifier(.test("A"))
         await deliverPendingEvents()
         

@@ -94,6 +94,11 @@ xcodebuild -exportArchive -archivePath "$WORK/LATV.xcarchive" -exportPath "$WORK
 [ -d "$WORK/LATV.xcarchive/dSYMs" ] && cp -R "$WORK/LATV.xcarchive/dSYMs" "$OUT/"
 shopt -s nullglob; IPAS=("$WORK"/export/*.ipa)
 [ "${#IPAS[@]}" -eq 1 ] || { echo "expected one IPA, got ${#IPAS[@]}" >&2; exit 1; }
+
+# Without the entitlement the app would run and never sync. The signature in the package is the one that counts.
+mkdir "$WORK/ipa"; unzip -q "${IPAS[0]}" -d "$WORK/ipa"
+"$REPO/scripts/check_icloud.sh" "$WORK"/ipa/Payload/*.app || { echo "Not uploaded." >&2; exit 1; }
+
 if [ "$UPLOAD" -eq 0 ]; then
   cp "${IPAS[0]}" "$OUT/"; echo "Export OK, not uploaded: $OUT"; exit 0
 fi

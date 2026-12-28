@@ -8,6 +8,7 @@
 import Testing
 @testable import LATV
 
+@MainActor
 struct FavoritesManagerTests {
     private let storage: TestDefaults
     

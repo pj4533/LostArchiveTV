@@ -14,7 +14,11 @@ struct SettingsView: View {
             List {
                 // Home Feed Settings section
                 HomeFeedSettingsSection(viewModel: homeFeedViewModel)
-                                
+                
+                if let sync = ICloudSync.shared {
+                    ICloudSyncSection(sync: sync)
+                }
+                
                 // Playback settings section
                 Section(header: Text("Playback")) {
                     HStack(spacing: 12) {

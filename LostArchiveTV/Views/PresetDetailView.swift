@@ -1,5 +1,4 @@
 import SwiftUI
-import Combine
 
 struct PresetDetailView: View {
     @ObservedObject var viewModel: HomeFeedSettingsViewModel
@@ -9,7 +8,6 @@ struct PresetDetailView: View {
     @StateObject private var identifiersViewModel: IdentifiersSettingsViewModel
     @State private var showEditNameAlert = false
     @State private var editingName: String = ""
-    @State private var presetEventsCancellable: AnyCancellable?
     
     private var preset: FeedPreset? {
         viewModel.presets.first { $0.id == presetId }
@@ -29,7 +27,7 @@ struct PresetDetailView: View {
     var body: some View {
         List {
             Section(header: Text("Collections")) {
-                NavigationLink(destination: CollectionsView(viewModel: viewModel)) {
+                NavigationLink(destination: CollectionsView(viewModel: viewModel, presetId: presetId)) {
                     HStack {
                         Text("Collection Settings")
                         Spacer()
@@ -82,27 +80,10 @@ struct PresetDetailView: View {
             
             // Refresh view model to get latest preset data
             viewModel.loadPresets()
-            
-            // Subscribe to preset events for identifier changes
-            presetEventsCancellable = PresetManager.shared.presetEvents
-                .filter { event in
-                    switch event {
-                    case .identifierAdded(_, let eventPresetId),
-                         .identifierRemoved(_, let eventPresetId):
-                        return eventPresetId == presetId
-                    default:
-                        return false
-                    }
-                }
-                .sink { [weak model = identifiersViewModel] _ in
-                    // Reload identifiers when relevant events occur
-                    model?.loadIdentifiers()
-                }
         }
-        .onDisappear {
-            // Cancel the subscription
-            presetEventsCancellable?.cancel()
-            presetEventsCancellable = nil
+        .onChange(of: preset == nil) { _, isGone in
+            // Deleted in another window or on another device
+            if isGone { presentationMode.wrappedValue.dismiss() }
         }
         .alert("Delete Preset", isPresented: $showDeleteConfirmation) {
             Button("Cancel", role: .cancel) {}
@@ -111,7 +92,9 @@ struct PresetDetailView: View {
                 presentationMode.wrappedValue.dismiss()
             }
         } message: {
-            Text("Are you sure you want to delete this preset? This action cannot be undone.")
+            Text(ICloudSync.shared?.isOn == true
+                 ? "Are you sure you want to delete this preset? It will also be deleted from your other devices. This action cannot be undone."
+                 : "Are you sure you want to delete this preset? This action cannot be undone.")
         }
         .alert("Edit Preset Name", isPresented: $showEditNameAlert) {
             TextField("Preset Name", text: $editingName)
@@ -127,9 +110,7 @@ struct PresetDetailView: View {
     private func savePresetName() {
         if let currentPreset = preset,
            !editingName.isEmpty && editingName != currentPreset.name {
-            var updatedPreset = currentPreset
-            updatedPreset.name = editingName
-            viewModel.updatePreset(updatedPreset)
+            viewModel.renamePreset(withId: presetId, to: editingName)
         }
     }
 }

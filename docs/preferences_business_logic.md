@@ -30,6 +30,12 @@ A preset decides what the home feed plays. It has a name, collections, and singl
 
 It is an example that shows what a preset with a single item does. It is added once, and does not come back after the user deletes it.
 
+It has the same id on all devices since iCloud sync exists. It is not added when it has come from another device, or was deleted there.
+
+## With iCloud sync
+
+Presets can come, change and go while a screen is open. `PresetManager.reload()` then sends `.presetsReplaced`. A screen for a preset that is gone closes, and the collections screen changes only the collection that was switched. Which preset is playing and "Use Default" stay on each device. See `icloud_sync.md`.
+
 ## Storage
 
 In `UserDefaults.app`. The keys and formats are shared with released versions, so do not change them.

@@ -30,6 +30,8 @@ final class FakeCloud: CloudStore {
     private var unsent: Set<String> = []
     /// Every write that was asked for, also those that were refused
     private(set) var writes: [String] = []
+    /// Called after each write, to see what a kill at that moment would leave
+    var onWrite: (() -> Void)?
 
     /// While false, writes stay on the device until `send` is called
     var isOnline = true
@@ -59,6 +61,7 @@ final class FakeCloud: CloudStore {
         local = after
         unsent.insert(key)
         if isOnline { send() }
+        onWrite?()
     }
 
     /// True whatever happens, like the real one

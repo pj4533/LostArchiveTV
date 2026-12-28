@@ -6,6 +6,7 @@ import Foundation
 ///
 /// The favorites, presets and legacy identifier fixtures were written by the 1.1 code (commit 01e1159).
 /// Do not edit or regenerate them. If one of these tests fails, an update would lose people's data.
+@MainActor
 struct StoredDataCompatibilityTests {
     private let storage: TestDefaults
     

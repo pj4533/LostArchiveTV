@@ -16,7 +16,8 @@ It supports the current iOS and one version back, now 27 and 26. When a new iOS 
 - **Double speed** while a finger is held on the video
 - **Full screen**: on an iPad, and on a phone on its side, one tap leaves nothing but the video
 - **Keyboard**: space, arrows and escape on an iPad
-- **Settings**: presets, starting videos at the beginning, a buffer display
+- **Settings**: presets, iCloud sync, starting videos at the beginning, a buffer display
+- **iCloud sync** of presets and favorites, off until the user turns it on
 - Analytics with Mixpanel
 
 ## Critical Build Commands
@@ -66,6 +67,7 @@ All of these are in `LostArchiveTV/`:
 - `ViewModels/` - View models using @MainActor
 - `Services/` - Playback queue, networking, storage, export
 - `Services/Media/` - The byte store and the other playback methods
+- `Services/Sync/` - iCloud sync of presets and favorites
 - `Protocols/` - `FeedItem` and `VideoControlProvider`
 
 Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored data of released versions in `Fixtures/`.
@@ -115,6 +117,7 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - **IdentifierSelectionService**: Takes turns between the collections and videos of a preset
 - **PresetManager**, **HomeFeedPreferences**: Presets and the settings of the home feed
 - **FavoritesManager**: Favorite videos
+- **ICloudSync**: Sync of presets and favorites. Whatever lets the user delete a preset, a video in one or a favorite must report it, or it comes back. Only `FolderCloudStore` (debug builds, `-SyncFolder`) and `KeyValueCloudStore` touch a store. See `docs/icloud_sync.md`
 - **BlockedItems**: Items that are never played, whatever leads to them
 - **SearchManager**: Search and similar videos, with **OpenAIService** (embeddings) and **PineconeService** (vector search)
 
@@ -182,6 +185,7 @@ Never start an endless animation with `withAnimation`: every layout change of th
 - **docs/double_speed_playback.md** - Double speed while holding a finger on the video
 - **docs/favorites_business_logic.md** - Rules of the favorites
 - **docs/preferences_business_logic.md** - Presets and the settings of the home feed
+- **docs/icloud_sync.md** - iCloud sync: its rules, the order of the saves, turning on, and trying it without iCloud
 - **docs/pinecone_search.md** - Semantic search, similar videos and the index
 - **docs/archive_org_api_reference.md** - The archive.org addresses the app uses
 - **docs/secure_api_keys.md** - Where the API values come from, in development and in releases

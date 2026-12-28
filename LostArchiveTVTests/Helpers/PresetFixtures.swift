@@ -22,6 +22,19 @@ extension UserSelectedIdentifier {
     }
 }
 
+extension HomeFeedPreferences {
+    /// Puts another version of a preset in its place, as if it had been saved like this. The app itself only changes
+    /// single things of a preset.
+    func updatePreset(_ preset: FeedPreset) {
+        _ = replacePresets(getAllPresets().map { present in
+            if present.id == preset.id { return preset }
+            var present = present
+            if preset.isSelected { present.isSelected = false }
+            return present
+        })
+    }
+}
+
 /// A preset manager with its own storage, plus everything it publishes.
 ///
 /// Events are sent synchronously, so tests can check them without waiting.

@@ -10,6 +10,7 @@ Favorites are videos the user wants to find again while browsing. A common use i
 - The list plays as a feed of its own, and swipes like every other one.
 - A favorite that can no longer be played stays in the list and shows a message. It is never removed or skipped silently.
 - A favorite plays the file that was saved, starting at the saved position.
+- With iCloud sync, all devices have the same favorites. A favorite from another device has no description. See `icloud_sync.md`.
 
 ## Storage
 

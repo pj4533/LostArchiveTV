@@ -24,6 +24,12 @@ final class HomeFeedPreferences: @unchecked Sendable {
     private let lock = NSRecursiveLock()
     private var presets: [FeedPreset] = []
     
+    /// Called on the main thread after the user has changed something that is synced
+    var onUserChange: (@MainActor () -> Void)?
+    /// Called with what the user has removed, after that was saved. Nothing else may be reported here:
+    /// it is then removed from the user's other devices too.
+    var onUserRemoval: (@MainActor ([SyncRemoval]) -> Void)?
+    
     init(defaults: UserDefaults) {
         self.defaults = defaults
         loadPresets()
@@ -96,12 +102,29 @@ final class HomeFeedPreferences: @unchecked Sendable {
     }
     
     // Save all presets to UserDefaults
-    private func savePresets() {
+    @discardableResult
+    private func savePresets() -> Bool {
         do {
             let data = try JSONEncoder().encode(presets)
             defaults.set(data, forKey: Self.presetsKey)
+            return true
         } catch {
             logger.error("Failed to encode presets: \(error.localizedDescription)")
+            return false
+        }
+    }
+    
+    /// Tells sync what the user did. Not while the lock is held.
+    private func report(removing removals: [SyncRemoval] = []) {
+        let tell: @MainActor () -> Void = { [weak self] in
+            if !removals.isEmpty { self?.onUserRemoval?(removals) }
+            self?.onUserChange?()
+        }
+        if Thread.isMainThread {
+            // At once: a removal that is not noted comes back
+            MainActor.assumeIsolated(tell)
+        } else {
+            Task { @MainActor in tell() }
         }
     }
     
@@ -119,10 +142,11 @@ final class HomeFeedPreferences: @unchecked Sendable {
         return presets.first(where: { $0.isSelected })
     }
     
-    // Select a preset
+    // Select a preset. One that is gone changes nothing.
     func selectPreset(withId id: String) {
         lock.lock()
         defer { lock.unlock() }
+        guard presets.contains(where: { $0.id == id }) else { return }
         for i in 0..<presets.count {
             presets[i].isSelected = presets[i].id == id
         }
@@ -131,6 +155,12 @@ final class HomeFeedPreferences: @unchecked Sendable {
     
     // Add a new preset
     func addPreset(_ preset: FeedPreset) {
+        insertPreset(preset)
+        report()
+    }
+    
+    // Presets that the app makes by itself come in here: they are no change by the user
+    private func insertPreset(_ preset: FeedPreset) {
         lock.lock()
         defer { lock.unlock() }
         // Deselect other presets if this one is selected
@@ -147,38 +177,136 @@ final class HomeFeedPreferences: @unchecked Sendable {
         savePresets()
     }
     
-    // Update an existing preset
-    func updatePreset(_ preset: FeedPreset) {
+    // MARK: - Editing a Preset
+    
+    // Each of these changes only what it names, in the preset as it is now. A screen can be older than the preset:
+    // saving the whole preset from there would undo what another window or device has changed.
+    
+    /// Changes one preset and saves it, all under the lock.
+    /// - Returns: False when the preset is gone, or when `change` says that there is nothing to do
+    private func edit(_ id: String, _ change: (inout FeedPreset) -> Bool) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard let index = presets.firstIndex(where: { $0.id == preset.id }) else {
-            return
+        guard let index = presets.firstIndex(where: { $0.id == id }) else {
+            logger.error("Cannot change a preset that is gone")
+            return false
         }
-        
-        // If this preset is becoming selected, deselect others
-        if preset.isSelected && !presets[index].isSelected {
-            for i in 0..<presets.count {
-                if i != index {
-                    presets[i].isSelected = false
-                }
-            }
+        guard change(&presets[index]) else { return false }
+        return savePresets()
+    }
+    
+    /// - Returns: False when the preset is gone or already has the video
+    @MainActor @discardableResult
+    func addVideo(_ video: UserSelectedIdentifier, toPreset id: String) -> Bool {
+        let isAdded = edit(id) { preset in
+            guard !preset.savedIdentifiers.contains(where: { $0.identifier == video.identifier }) else { return false }
+            preset.savedIdentifiers.append(video)
+            return true
         }
-        
-        presets[index] = preset
-        savePresets()
+        if isAdded { report() }
+        return isAdded
+    }
+    
+    @MainActor @discardableResult
+    func removeVideo(_ identifier: String, fromPreset id: String) -> Bool {
+        let isRemoved = edit(id) { preset in
+            let count = preset.savedIdentifiers.count
+            preset.savedIdentifiers.removeAll { $0.identifier == identifier }
+            return preset.savedIdentifiers.count < count
+        }
+        if isRemoved { report(removing: [.video(identifier, preset: id)]) }
+        return isRemoved
+    }
+    
+    @MainActor @discardableResult
+    func setCollection(_ name: String, enabled: Bool, inPreset id: String) -> Bool {
+        setCollections(on: enabled ? [name] : [], off: enabled ? [] : [name], inPreset: id)
+    }
+    
+    /// Collections that are in neither list stay as they are.
+    @MainActor @discardableResult
+    func setCollections(on: [String], off: [String], inPreset id: String) -> Bool {
+        let off = Set(off)
+        var removed: [String] = []
+        let isChanged = edit(id) { preset in
+            let present = Set(preset.enabledCollections)
+            let added = on.filter { !present.contains($0) }
+            removed = present.intersection(off).sorted()
+            guard !added.isEmpty || !removed.isEmpty else { return false }
+            preset.enabledCollections = preset.enabledCollections.filter { !off.contains($0) } + added
+            return true
+        }
+        if isChanged { report(removing: removed.map { .collection($0, preset: id) }) }
+        return isChanged
+    }
+    
+    @MainActor @discardableResult
+    func renamePreset(withId id: String, to name: String) -> Bool {
+        let isRenamed = edit(id) { preset in
+            guard preset.name != name else { return false }
+            preset.name = name
+            return true
+        }
+        if isRenamed { report() }
+        return isRenamed
     }
     
     // Delete a preset
     func deletePreset(withId id: String) {
         lock.lock()
-        defer { lock.unlock() }
+        let count = presets.count
         presets.removeAll(where: { $0.id == id })
+        let isDeleted = presets.count < count
         
         // If the selected preset was deleted, select another one
         ensurePresetSelected()
         
         savePresets()
+        lock.unlock()
+        if isDeleted { report(removing: [.preset(id)]) }
     }
+    
+    // MARK: - Sync
+    
+    /// The bytes as they are stored, with whatever is damaged in them
+    var storedPresets: Data? { defaults.data(forKey: Self.presetsKey) }
+    
+    /// Puts other presets in the place of all present ones. Saves nothing when they are the same, and reports nothing.
+    /// - Returns: False when they could not be saved. Nothing is changed then.
+    func replacePresets(_ new: [FeedPreset]) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let old = presets
+        guard !SyncLists(presets: new, favorites: []).samePresetsStored(as: SyncLists(presets: old, favorites: [])) else { return true }
+        presets = new
+        ensurePresetSelected()
+        guard savePresets() else {
+            presets = old
+            return false
+        }
+        return true
+    }
+    
+    /// Puts back bytes from a copy, exactly as they were
+    func replaceStoredData(_ data: Data?) {
+        lock.lock()
+        defer { lock.unlock() }
+        defaults.set(data, forKey: Self.presetsKey)
+        loadPresets()
+    }
+    
+    /// The user had the ALF preset and has deleted it
+    var alfWasDeleted: Bool {
+        defaults.bool(forKey: Self.hasAddedALFPresetKey) && !getAllPresets().contains(where: SyncSeed.isALF)
+    }
+    
+    /// It was added on some device, so it is not added here again
+    func noteALFPresetIsKnown() {
+        guard !defaults.bool(forKey: Self.hasAddedALFPresetKey) else { return }
+        defaults.set(true, forKey: Self.hasAddedALFPresetKey)
+    }
+    
+    // MARK: - Migration
     
     // Turn what was saved before presets existed into a preset
     private func migrateToPresetsIfNeeded() {
@@ -192,7 +320,7 @@ final class HomeFeedPreferences: @unchecked Sendable {
         
         if presets.isEmpty && !shouldUseDefaultCollections() {
             // The custom feed needs a preset, even an empty one
-            addPreset(FeedPreset(
+            insertPreset(FeedPreset(
                 name: Self.migratedPresetName,
                 enabledCollections: legacyEnabledCollections ?? [],
                 savedIdentifiers: identifiers,
@@ -202,7 +330,7 @@ final class HomeFeedPreferences: @unchecked Sendable {
         } else if !identifiers.isEmpty && !wereMigratedBefore(identifiers) {
             // Versions up to 1.1 left these behind when the default feed was on. Not selected, so that
             // the feed stays the same (without any other preset it does become the selected one).
-            addPreset(FeedPreset(
+            insertPreset(FeedPreset(
                 name: "Saved Videos",
                 enabledCollections: legacyEnabledCollections ?? [],
                 savedIdentifiers: identifiers
@@ -237,6 +365,11 @@ final class HomeFeedPreferences: @unchecked Sendable {
         if defaults.bool(forKey: Self.hasAddedALFPresetKey) {
             return
         }
+        // It has come from another device
+        if presets.contains(where: { $0.id == SyncSeed.alfID }) {
+            noteALFPresetIsKnown()
+            return
+        }
         
         // Create the ALF preset with the specific identifier
         let alfIdentifier = UserSelectedIdentifier(
@@ -250,6 +383,7 @@ final class HomeFeedPreferences: @unchecked Sendable {
         // Create the preset - select it if no other preset is selected
         let shouldSelect = !presets.contains(where: { $0.isSelected })
         let alfPreset = FeedPreset(
+            id: SyncSeed.alfID,
             name: "ALF",
             enabledCollections: [],
             savedIdentifiers: [alfIdentifier],
@@ -257,7 +391,7 @@ final class HomeFeedPreferences: @unchecked Sendable {
         )
         
         // Add the preset to our list
-        addPreset(alfPreset)
+        insertPreset(alfPreset)
         
         // Mark that we've added the ALF preset
         defaults.set(true, forKey: Self.hasAddedALFPresetKey)

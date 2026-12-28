@@ -8,6 +8,7 @@
 import Foundation
 import SwiftUI
 import OSLog
+import Combine
 
 @MainActor
 class IdentifiersSettingsViewModel: ObservableObject {
@@ -16,6 +17,8 @@ class IdentifiersSettingsViewModel: ObservableObject {
     
     private let logger = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "IdentifiersSettings")
     private let presetManager: PresetManager
+    
+    private var changes: AnyCancellable?
     
     // Reference to the preset being viewed
     var preset: FeedPreset?
@@ -35,6 +38,7 @@ class IdentifiersSettingsViewModel: ObservableObject {
     init(presetManager: PresetManager? = nil) {
         self.presetManager = presetManager ?? .shared
         loadIdentifiers()
+        followPreset()
     }
     
     // Init with a specific preset reference
@@ -42,6 +46,21 @@ class IdentifiersSettingsViewModel: ObservableObject {
         self.presetManager = presetManager ?? .shared
         self.preset = preset
         self.identifiers = preset.savedIdentifiers
+        followPreset()
+    }
+    
+    // The + button, another window or another device can change the preset while it is on screen
+    private func followPreset() {
+        changes = presetManager.presetEvents.sink { [weak self] event in
+            switch event {
+            case .presetsReplaced:
+                self?.loadIdentifiers()
+            case .identifierAdded(_, let presetId), .identifierRemoved(_, let presetId):
+                if self?.preset == nil || self?.preset?.id == presetId { self?.loadIdentifiers() }
+            case .presetChanged, .collectionsUpdated:
+                break
+            }
+        }
     }
     
     func loadIdentifiers() {

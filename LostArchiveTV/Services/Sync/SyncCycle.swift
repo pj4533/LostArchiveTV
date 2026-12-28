@@ -58,6 +58,8 @@ struct SyncMemory: Codable, Equatable {
     var hasPublished = false
     var resetSeen: String?
     var pause: SyncPause?
+    /// Since when it is paused with `.waiting`. Only for what the user is told.
+    var waitingSince: Date?
     var window: SyncWindow?
     /// Ids that this installation used before
     var retired: [DeviceID] = []
