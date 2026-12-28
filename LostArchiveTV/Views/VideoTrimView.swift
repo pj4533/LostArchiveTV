@@ -8,7 +8,8 @@ struct VideoTrimView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    /// On a phone on its side, or in a low window of an iPad, where the sheet can have any size.
+    @State private var isLow = false
     @State private var isAskingToDiscard = false
     @State private var link = TrimGestureLink()
     
@@ -61,7 +62,7 @@ struct VideoTrimView: View {
                     }
                 } else {
                     Group {
-                        if verticalSizeClass == .compact { wideLayout } else { tallLayout }
+                        if isLow { wideLayout } else { tallLayout }
                     }
                     .contentShape(Rectangle())
                     .trimStripGestures(link)
@@ -90,6 +91,7 @@ struct VideoTrimView: View {
         } message: {
             Text("Your trimmed video has been successfully saved to Photos!")
         }
+        .onGeometryChange(for: Bool.self) { Self.isLow($0.size.height) } action: { isLow = $0 }
         .task { await viewModel.prepareForTrimming() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { viewModel.pause() }
@@ -99,6 +101,8 @@ struct VideoTrimView: View {
         // The sheet can also be swiped away
         .onDisappear { viewModel.prepareForDismissal() }
     }
+    
+    static func isLow(_ height: CGFloat) -> Bool { height < 500 }
     
     private var isShowingFailure: Binding<Bool> {
         Binding(get: { viewModel.failure != nil }, set: { if !$0 { viewModel.failure = nil } })
@@ -216,7 +220,7 @@ struct VideoTrimView: View {
     /// The words alone are a small thing to hit.
     private func barLabel(_ name: LocalizedStringKey) -> some View {
         Text(name)
-            .frame(minWidth: 44, minHeight: verticalSizeClass == .compact ? nil : 44)
+            .frame(minWidth: 44, minHeight: isLow ? nil : 44)
             .contentShape(Rectangle())
     }
     

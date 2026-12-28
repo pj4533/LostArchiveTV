@@ -11,12 +11,15 @@ struct VideoInfoOverlay: View {
     let canAdvance: Bool
     let canGoBack: Bool
     let isOffline: Bool
-    /// For a phone on its side.
+    /// For a wide window.
     var insets = PlayerInsets()
     
+    @Environment(\.playerShape) private var shape
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var downloadedVideoURL: URL? = nil
     @State private var showSettings = false
+    @Environment(PlayerUIState.self) private var ui: PlayerUIState?
     
     // Logger for debugging
     private static let logger = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "ui")
@@ -50,7 +53,7 @@ struct VideoInfoOverlay: View {
         )
     }
     
-    private var isWide: Bool { PlayerLayout.isWide(verticalSizeClass) }
+    private var isWide: Bool { shape.isWide }
     
     private func focusTitle() {
         guard UIAccessibility.isVoiceOverRunning else { return }
@@ -98,10 +101,13 @@ struct VideoInfoOverlay: View {
             )
             .accessibilityElement(children: .contain)
             .padding(.trailing, isWide ? insets.trailing : showsSettings ? 0 : 8)
-            .padding(.top, isWide ? PlayerLayout.gap : 0)
+            .padding(.top, isWide ? insets.top + PlayerLayout.gap : 0)
             .padding(.bottom, isWide ? insets.bottom + PlayerLayout.bottomGap : 0)
+            // In a very low window they do not fit. That must not make the page higher, or the video would move.
+            .frame(minHeight: 0, maxHeight: .infinity, alignment: .bottom)
         }
         .hidesWithPlayerUI()
+        .onChange(of: showSettings) { _, isShown in ui?.set(.settings, isShown) }
         .onChange(of: isCurrent) { _, isCurrent in
             if isCurrent { focusTitle() }
         }
@@ -161,8 +167,7 @@ struct VideoInfoOverlay: View {
                         duration: trimStart.duration
                     )
                 }
-                // As large as an iPad allows
-                .presentationSizing(.page)
+                .presentationSizing(TrimSheetSize(isWholeWindow: horizontalSizeClass == .regular && verticalSizeClass == .regular))
             } else {
                 // Fallback view (should never be seen)
                 Text("Preparing...")
@@ -182,5 +187,15 @@ struct VideoInfoOverlay: View {
         Self.logger.debug("Current video time: \(start.time.seconds), duration: \(start.duration.seconds)")
         trimStart = start
         trimStep = .downloading
+    }
+}
+
+/// The trim screen of an iPad has the whole window, like the player it was opened from. A page is only as wide as paper.
+struct TrimSheetSize: PresentationSizing {
+    let isWholeWindow: Bool
+
+    func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
+        // The system makes it as small as the window, also when that changes
+        isWholeWindow ? ProposedViewSize(width: 10_000, height: 10_000) : PagePresentationSizing.page.proposedSize(for: root, context: context)
     }
 }

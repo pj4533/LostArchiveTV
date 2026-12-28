@@ -47,6 +47,12 @@ struct VideoTrimViewModelTests {
         #expect(layout.start > 100 && !layout.isStartPinned && !layout.isEndPinned)
     }
     
+    /// The heights of the sheet: phones on their side, low windows of an iPad, then an iPad and upright phones.
+    @Test(arguments: [(375.0, true), (440, true), (462, true), (600, false), (778, false), (1150, false)])
+    func layout_followsTheHeight(height: Double, isLow: Bool) {
+        #expect(VideoTrimView.isLow(height) == isLow)
+    }
+
     /// Issue #166: VoiceOver moves the handles without dragging.
     @Test
     func handles_moveByOneSecond_withinTheVideo() {

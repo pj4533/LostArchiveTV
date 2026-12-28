@@ -14,18 +14,18 @@ struct QueueVideoView: View {
     /// Whether the view of a new player may be built now. It takes about two frames, which the moving pages need.
     var mayBuild = true
     var isOffline = false
-    /// For a phone on its side.
+    /// For a wide window.
     var insets = PlayerInsets()
     var hasBackButton = false
     let queue: PlaybackQueue
     /// Offered when the video cannot be played.
     let canTryAnother: Bool
 
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.playerShape) private var shape
     @State private var pictureOf: ObjectIdentifier?
     @State private var built: ObjectIdentifier?
 
-    private var isWide: Bool { PlayerLayout.isWide(verticalSizeClass) }
+    private var isWide: Bool { shape.isWide }
 
     private var hasPicture: Bool {
         guard let player = slot.player else { return false }
@@ -80,32 +80,51 @@ struct QueueVideoView: View {
 private struct WideScrims: View {
     let insets: PlayerInsets
     let hasBackButton: Bool
+    @Environment(\.playerShape) private var shape
 
     var body: some View {
         GeometryReader { page in
             let place = PlayerLayout.wide(in: page.size, insets: insets, hasBackButton: hasBackButton)
+            let isOnPicture = PlayerLayout.coversThePicture(in: page.size, insets: insets)
             HStack(spacing: 0) {
-                scrim(from: .leading, to: .trailing)
-                    .frame(width: place.details.maxX + 64)
+                if !shape.isRoomy {
+                    scrim(from: .leading, to: .trailing)
+                        .frame(width: place.details.maxX + 64)
+                }
                 Spacer(minLength: 0)
-                scrim(from: .trailing, to: .leading)
-                    .frame(width: page.size.width - place.buttons.minX + 48)
+                if isOnPicture {
+                    scrim(from: .trailing, to: .leading)
+                        .frame(width: page.size.width - place.buttons.minX + 48)
+                }
+            }
+            if shape.isRoomy {
+                // Only the corner with the details, and a low one for the controls. Where the details are below most pictures, it
+                // hardly reaches into them.
+                let fade: CGFloat = isOnPicture ? 120 : 24, height = page.size.height - place.details.minY + fade
+                scrim(from: .bottom, to: .top, until: 1 - fade / height)
+                    .mask { scrim(from: .leading, to: .trailing, darkest: 1) }
+                    .frame(width: place.details.maxX * 1.5, height: height)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: page.size.height - place.controls.minY + 40)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
             }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
-    private func scrim(from start: UnitPoint, to end: UnitPoint) -> some View {
-        LinearGradient(stops: [.init(color: .black.opacity(0.7), location: 0), .init(color: .black.opacity(0.6), location: 0.6),
+    /// - Parameter fade: where it begins to end.
+    private func scrim(from start: UnitPoint, to end: UnitPoint, darkest: Double = 0.7, until fade: Double = 0.6) -> some View {
+        LinearGradient(stops: [.init(color: .black.opacity(darkest), location: 0), .init(color: .black.opacity(darkest * 6 / 7), location: fade),
                                .init(color: .clear, location: 1)], startPoint: start, endPoint: end)
     }
 }
 
 /// The system player with its controls, which reports when it has a picture.
 ///
-/// The controls come and go as they like, and nobody can tell whether they are there. When the phone lies on its side, one tap
-/// has to hide everything, so there `WidePlayerControls` takes their place.
+/// The controls come and go as they like, and nobody can tell whether they are there. In a wide window, one tap has to hide
+/// everything, so there `WidePlayerControls` takes their place.
 struct PlayerSurface: UIViewControllerRepresentable {
     let player: AVPlayer
     let controls: PageControls

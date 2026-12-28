@@ -20,7 +20,7 @@ struct PlayerUIStateTests {
     @Test
     func sideways_everyTapChangesIt() {
         let ui = PlayerUIState()
-        ui.canHide = true
+        ui.isWide = true
         #expect(!ui.isHidden, "shown after a turn")
         ui.toggle()
         #expect(ui.isHidden)
@@ -28,30 +28,36 @@ struct PlayerUIStateTests {
         #expect(!ui.isHidden)
     }
 
-    /// Upright again, or VoiceOver was switched on.
+    /// Upright again, or an iPad window was made narrow.
     @Test
     func whenItMustNotHide_itComesBackAndStays() {
         let ui = PlayerUIState()
-        ui.canHide = true
+        ui.isWide = true
         ui.toggle()
-        ui.canHide = false
+        ui.isWide = false
         #expect(!ui.isHidden)
-        ui.canHide = true
+        ui.isWide = true
         #expect(!ui.isHidden, "the last tap is forgotten")
     }
 
+    /// VoiceOver or Switch Control.
     @Test
     func whoCouldNotFindIt_keepsIt() {
-        #expect(PlayerUIState.canHide(isWide: true, isVoiceOverOn: false, isSwitchControlOn: false))
-        #expect(!PlayerUIState.canHide(isWide: false, isVoiceOverOn: false, isSwitchControlOn: false))
-        #expect(!PlayerUIState.canHide(isWide: true, isVoiceOverOn: true, isSwitchControlOn: false))
-        #expect(!PlayerUIState.canHide(isWide: true, isVoiceOverOn: false, isSwitchControlOn: true))
+        let ui = PlayerUIState()
+        ui.isWide = true
+        ui.toggle()
+        ui.needsUI = true
+        #expect(!ui.isHidden)
+        ui.toggle()
+        #expect(!ui.isHidden && !ui.canHide)
+        ui.needsUI = false
+        #expect(ui.canHide)
     }
 
     @Test
     func show_bringsItBack() {
         let ui = PlayerUIState()
-        ui.canHide = true
+        ui.isWide = true
         ui.toggle()
         ui.show()
         #expect(!ui.isHidden && ui.canHide)
