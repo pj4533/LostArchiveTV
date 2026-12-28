@@ -67,7 +67,7 @@ struct BottomInfoPanel: View {
                 ForEach(VideoDetails.allCases.reversed(), id: \.self) { widePanel($0) }
             }
             // Larger letters would leave a word or two of each line
-            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .dynamicTypeSize(...(shape.isRoomy ? DynamicTypeSize.accessibility1 : .xxLarge))
             .frame(width: place.width, height: place.height, alignment: shape.isRoomy ? .bottomLeading : .topLeading)
             .offset(x: place.minX, y: place.minY)
             // A tap on a text counts as one on the video. VoiceOver does not need this for its actions.

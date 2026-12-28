@@ -97,9 +97,10 @@ private struct HidesSystemUIWithPlayerUI: ViewModifier {
     func body(content: Content) -> some View {
         let isHidden = ui?.isHidden ?? false
         content
-            // Only an iPad has a status bar here. Nothing is said about it while the UI is shown: "not hidden" would put the
-            // clock on the home feed of a phone.
-            .background { if isHidden { Color.clear.statusBarHidden() } }
+            // Only an iPad has a status bar here. The system takes it away as soon as there is a video, which moved everything
+            // up while one was opened, so it is never there. Nothing is said about it otherwise: "not hidden" would put the clock
+            // on the home feed of a phone.
+            .background { if ui?.isWide == true, ui?.covers.contains(.screen) != true { Color.clear.statusBarHidden() } }
             // A wish: the system hides the home indicator a moment after the last touch
             .persistentSystemOverlays(isHidden ? .hidden : .automatic)
     }

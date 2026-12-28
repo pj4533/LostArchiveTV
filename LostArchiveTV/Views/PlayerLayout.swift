@@ -40,16 +40,27 @@ enum PlayerLayout {
             return CGRect(x: sideMargin, y: 0, width: max(0, size.width - 2 * sideMargin), height: size.height)
         }
         // Below the settings button, and above the title and the buttons
+        if let low = lowUprightFrame(in: size) { return low }
         let area = CGRect(x: 0, y: 70, width: size.width, height: max(0, size.height - 70 - 210))
         let side = min(area.width, area.height)
         return CGRect(x: area.midX - side / 2, y: area.midY - side / 2, width: side, height: side)
+    }
+
+    /// In the smallest windows of an iPad, hardly anything would be left between the UI above and below the video. There the video
+    /// is beside the buttons, and only the title and the hint are certain to have a place below it. No phone is that low.
+    private static func lowUprightFrame(in size: CGSize) -> CGRect? {
+        let width = size.width - buttonColumnWidth
+        guard width > 0, min(size.width, size.height - 70 - 210) < width * 3 / 4 else { return nil }
+        // From the bottom, because a list's player has its back button at the top
+        let end = size.height - 125, height = min(width * 3 / 4, end - 44)
+        return height > 0 ? CGRect(x: 0, y: end - height, width: width, height: height) : nil
     }
 
     /// The most that the details below the video may take of an upright page, so that they do not cover the picture.
     /// Nearly all videos are 4:3 or wider.
     static func detailsHeight(in size: CGSize) -> CGFloat {
         let video = videoFrame(in: size, isWide: false)
-        return max(0, size.height - (video.midY + video.width * 3 / 8))
+        return max(0, size.height - (video.midY + min(video.height, video.width * 3 / 4) / 2))
     }
 
     /// The places of the UI on a wide page. They have nothing in common, whatever the window.

@@ -15,6 +15,8 @@ struct VideoInfoOverlay: View {
     var insets = PlayerInsets()
     
     @Environment(\.playerShape) private var shape
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var downloadedVideoURL: URL? = nil
     @State private var showSettings = false
     @Environment(PlayerUIState.self) private var ui: PlayerUIState?
@@ -165,8 +167,7 @@ struct VideoInfoOverlay: View {
                         duration: trimStart.duration
                     )
                 }
-                // As large as an iPad allows
-                .presentationSizing(.page)
+                .presentationSizing(TrimSheetSize(isWholeWindow: horizontalSizeClass == .regular && verticalSizeClass == .regular))
             } else {
                 // Fallback view (should never be seen)
                 Text("Preparing...")
@@ -186,5 +187,15 @@ struct VideoInfoOverlay: View {
         Self.logger.debug("Current video time: \(start.time.seconds), duration: \(start.duration.seconds)")
         trimStart = start
         trimStep = .downloading
+    }
+}
+
+/// The trim screen of an iPad has the whole window, like the player it was opened from. A page is only as wide as paper.
+struct TrimSheetSize: PresentationSizing {
+    let isWholeWindow: Bool
+
+    func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
+        // The system makes it as small as the window, also when that changes
+        isWholeWindow ? ProposedViewSize(width: 10_000, height: 10_000) : PagePresentationSizing.page.proposedSize(for: root, context: context)
     }
 }

@@ -144,7 +144,8 @@ struct PlayerAccessibilityTests {
             }
             await eventually("playing") { queue.isPlayingCurrent && queue.readyAhead(2) && surface() != nil }
             let title = try #require(queue.current?.identifier)
-            await eventually("described, \(labels())") { labels().contains(title) && labels().contains("Pause") }
+            // The system names its AirPlay button later than the rest
+            await eventually("described, \(labels())") { ([title] + Self.playerControls).allSatisfy(labels().contains) }
             let before = labels(), controller = try #require(surface()), player = try #require(controller.player)
             let place = controller.view.convert(controller.view.bounds, to: window)
 

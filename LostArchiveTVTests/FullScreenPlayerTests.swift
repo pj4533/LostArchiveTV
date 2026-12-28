@@ -4,6 +4,7 @@
 //
 
 import AVKit
+import Mixpanel
 import SwiftUI
 import Testing
 import UIKit
@@ -139,11 +140,38 @@ extension QueueSuites.PlayerAccessibilityTests {
         #expect(!ui.isHidden && surface() === controller && controller.player === player && queue.isPlayingCurrent)
     }
 
-    /// The bar of an iPad goes with the rest. Nothing is said about it otherwise: that would put it on the home feed of a phone.
+    /// A list's player has no tab bar that comes back with the UI, so nothing told it of the new window again.
     @Test
-    func statusBar_goesWithTheUI() async throws {
+    func list_resizedWhileHidden_keepsClearOfTheNewEdges() async throws {
+        try await withAccessibility {
+            let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30))
+            let model = VideoPlayerViewModel(favoritesManager: try .isolated(), queue: makeQueue(countingSource(), library))
+            let queue = model.feedQueue, ui = PlayerUIState()
+            let window = try openWindow(SwipeablePlayerView(viewModel: model, isPresented: .constant(true)).environment(ui),
+                                        size: Wide.iPadOnItsSide.size)
+            defer {
+                close(window)
+                queue.endSession()
+            }
+            @MainActor func place(_ label: String) -> CGRect? { elements(in: window).first { $0.accessibilityLabel == label }?.accessibilityFrame }
+            await eventually("playing") { queue.isPlayingCurrent && ui.canHide && place("Pause") != nil && place("Back") != nil }
+            let controls = try #require(place("Pause")), back = try #require(place("Back"))
+
+            ui.toggle()
+            await eventually("hidden") { place("Pause") == nil }
+            window.rootViewController?.additionalSafeAreaInsets = UIEdgeInsets(top: 30, left: 0, bottom: 40, right: 0)
+            window.layoutIfNeeded()
+            ui.toggle()
+            await eventually("above the new edge") { place("Pause").map { abs($0.minY - (controls.minY - 40)) < 1 } == true }
+            #expect(place("Back").map { abs($0.minY - (back.minY + 30)) < 1 } == true)
+        }
+    }
+
+    /// The bar of an iPad is not there from the start, or everything would move up when the system takes it away for the first
+    /// video. Nothing is said about it otherwise: that would put it on the home feed of a phone.
+    @Test
+    func statusBar_isNotOnAWidePlayer() async throws {
         let ui = PlayerUIState()
-        ui.isWide = true
         let window = try openWindow(Color.black.hidesSystemUIWithPlayerUI().environment(ui), size: Wide.iPadUpright.size)
         defer { close(window) }
         @MainActor func isHidden() -> Bool {
@@ -152,10 +180,13 @@ extension QueueSuites.PlayerAccessibilityTests {
             return controller?.prefersStatusBarHidden == true
         }
         await always("there", for: 0.3) { !isHidden() }
-        ui.toggle()
+        ui.isWide = true
         await eventually("gone") { isHidden() }
-        ui.toggle()
+        // The lists of the other tabs have it
+        ui.set(.screen, true)
         await eventually("there again") { !isHidden() }
+        ui.set(.screen, false)
+        await eventually("gone again") { isHidden() }
     }
 
     private struct List: View {
@@ -285,6 +316,113 @@ extension QueueSuites.PlayerAccessibilityTests {
         model.isShowingPresetSelection = true
         await eventually("no keys") { keys().isEmpty }
         model.isShowingPresetSelection = false
+    }
+
+    /// The keys as they come and go with the app's own screens. In the settings, a space is one in the name of a preset.
+    @Test
+    func keys_endWithTheSettingsAndTheOtherTabs() async throws {
+        try await withAccessibility {
+            // The settings button counts its taps. This sends nothing.
+            Mixpanel.initialize(token: "tests", optOutTrackingByDefault: true)
+            let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30)), queue = makeQueue(countingSource(), library)
+            let window = try openWindow(ContentView(homeQueue: queue), size: Wide.iPadUpright.size)
+            defer {
+                close(window)
+                queue.endSession()
+            }
+            @MainActor func keys() -> Int { window.rootViewController?.keyCommands?.count ?? 0 }
+            @MainActor func press(_ label: String) {
+                #expect(elements(in: window).first { $0.accessibilityLabel == label }?.accessibilityActivate() == true)
+            }
+            @MainActor func tabs(_ controller: UIViewController?) -> UITabBarController? {
+                controller as? UITabBarController ?? controller?.children.lazy.compactMap { tabs($0) }.first
+            }
+            /// What UIKit does for a tap.
+            @MainActor func select(_ tab: Int) {
+                guard let bar = tabs(window.rootViewController) else { return _ = Issue.record("no tabs") }
+                if bar.tabs.indices.contains(tab) {
+                    let before = bar.selectedTab
+                    bar.selectedTab = bar.tabs[tab]
+                    bar.delegate?.tabBarController?(bar, didSelectTab: bar.tabs[tab], previousTab: before)
+                } else if let screens = bar.viewControllers, screens.indices.contains(tab) {
+                    bar.selectedIndex = tab
+                    bar.delegate?.tabBarController?(bar, didSelect: screens[tab])
+                }
+            }
+            await eventually("playing") { queue.isPlayingCurrent && queue.readyAhead(1) && keys() == 6 }
+            select(1)
+            await eventually("not in the list") { keys() == 0 }
+            select(0)
+            await eventually("keys again") { keys() == 6 }
+            press("Settings")
+            await eventually("not in the settings") { window.rootViewController?.presentedViewController != nil && keys() == 0 }
+        }
+    }
+
+    /// The first video can arrive behind the settings that were opened from the error screen.
+    @Test
+    func keys_areNotThereBehindTheSettingsOfTheErrorScreen() async throws {
+        try await withAccessibility {
+            let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30))
+            let model = VideoPlayerViewModel(favoritesManager: try .isolated(), queue: makeQueue(countingSource(), library))
+            let queue = model.feedQueue, ui = PlayerUIState()
+            let window = try openWindow(Home(model: model, ui: ui, front: Front()), size: Wide.iPadUpright.size)
+            defer {
+                close(window)
+                queue.endSession()
+            }
+            @MainActor func keys() -> Int { window.rootViewController?.keyCommands?.count ?? 0 }
+            await eventually("the player is there") { queue.isPlayingCurrent && keys() == 6 }
+            model.errorMessage = "Nothing there"
+            await eventually("no player") { labels(window).contains("Try Again") && keys() == 0 }
+            #expect(elements(in: window).first { $0.accessibilityLabel == "Settings" }?.accessibilityActivate() == true)
+            await eventually("open") { window.rootViewController?.presentedViewController != nil }
+
+            model.errorMessage = nil
+            await eventually("the player is there") { ui.canHide && !Self.players(in: window.rootViewController).isEmpty }
+            await always("without keys", for: 0.5) { keys() == 0 }
+            window.rootViewController?.dismiss(animated: false)
+            await eventually("keys") { keys() == 6 }
+        }
+    }
+
+    // MARK: - Trimming
+
+    /// Beside another app, a window of an iPad can be as low as a phone on its side.
+    @Test
+    func trimScreen_isLaidOutForItsHeight() async throws {
+        try await withAccessibility {
+            // The screen deletes what it was given
+            let clip = URL.temporaryDirectory.appending(path: "trim-\(UUID()).mp4")
+            try FileManager.default.copyItem(at: try await QueueTestClips.shared.clip(seconds: 30), to: clip)
+            let trim = VideoTrimView(videoURL: clip, currentTime: .zero, duration: CMTime(seconds: 30, preferredTimescale: 600))
+            let window = try openWindow(trim, size: Wide.iPadUpright.size)
+            defer { close(window) }
+            await eventually("with a title") { labels(window).contains("Adjust clip") && labels(window).contains("Save") }
+            window.frame.size = CGSize(width: 792, height: 440)
+            await eventually("all for the video") { !labels(window).contains("Adjust clip") && labels(window).contains("Save") }
+            window.frame.size = Wide.iPadOnItsSide.size
+            await eventually("with a title again") { labels(window).contains("Adjust clip") }
+        }
+    }
+
+    private struct TrimSheet: View {
+        let isWholeWindow: Bool
+        var body: some View {
+            Color.black.sheet(isPresented: .constant(true)) {
+                Color.red.presentationSizing(TrimSheetSize(isWholeWindow: isWholeWindow))
+            }
+        }
+    }
+
+    /// On an iPad on its side the clip was in the middle, with the player left and right of it.
+    @Test
+    func trimScreen_isAsWideAsAnIPad() async throws {
+        // A phone gives every sheet its whole width
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
+        let window = try openWindow(TrimSheet(isWholeWindow: true), size: Wide.iPadOnItsSide.size)
+        defer { close(window) }
+        await eventually("open") { window.rootViewController?.presentedViewController?.view.bounds.width == 1210 }
     }
 
     // MARK: - Controls

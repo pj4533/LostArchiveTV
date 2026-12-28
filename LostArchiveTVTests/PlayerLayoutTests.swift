@@ -167,6 +167,37 @@ struct PlayerLayoutTests {
         #expect(drawn.height > 100 && drawn.maxY > place.maxY - 12, "just above the controls")
     }
 
+    // MARK: - Small windows
+
+    /// The pages of the smallest window of an iPad, with the tab bar and in a list's player, and of one that is a bit wider.
+    private static let lowPages = [CGSize(width: 372, height: 411), CGSize(width: 372, height: 460), CGSize(width: 500, height: 445)]
+
+    /// The picture was 131 points wide.
+    @Test(arguments: lowPages, [4.0 / 3, 16.0 / 9])
+    func smallestWindow_theVideoIsNearlyAsWide(page: CGSize, shape: Double) {
+        let film = AVMakeRect(aspectRatio: CGSize(width: shape, height: 1), insideRect: PlayerLayout.videoFrame(in: page, isWide: false))
+        #expect(film.width >= page.width * 0.7)
+        #expect(film.minX >= 0 && film.maxX <= page.width - PlayerLayout.buttonColumnWidth, "beside the buttons")
+        #expect(film.minY >= 44, "below the buttons of the window")
+        #expect(film.maxY <= page.height - PlayerLayout.detailsHeight(in: page) + 0.01)
+        #expect(PlayerLayout.detailsHeight(in: page) >= 120)
+    }
+
+    @MainActor
+    @Test(arguments: lowPages, [DynamicTypeSize.large, .accessibility3])
+    func smallestWindow_theDetailsStayBelowThePicture(page: CGSize, letters: DynamicTypeSize) throws {
+        let top = try #require(try Self.topOfDetails(page: page, letters: letters))
+        #expect(top >= page.height - PlayerLayout.detailsHeight(in: page) && top < page.height - 60)
+    }
+
+    /// An iPhone SE, also with its display zoomed, is the lowest phone. There everything is where it was.
+    @Test(arguments: [CGSize(width: 320, height: 499), CGSize(width: 375, height: 598), CGSize(width: 440, height: 800)])
+    func smallestWindow_isNoPhone(page: CGSize) {
+        let side = min(page.width, page.height - 280)
+        #expect(PlayerLayout.videoFrame(in: page, isWide: false)
+                == CGRect(x: (page.width - side) / 2, y: 70 + (page.height - 280 - side) / 2, width: side, height: side))
+    }
+
     // MARK: - Upright phones
 
     /// Upright pages of an iPhone 18 Pro and an iPhone SE, above the tab bar.

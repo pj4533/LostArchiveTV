@@ -57,9 +57,10 @@ struct SwipeablePlayerView: View {
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
             .environment(\.playerShape, shape)
-            // Without the tab bar there is more room. The UI must not move into it while it fades.
+            // Without the tab bar there is more room. The UI must not move into it while it fades. A list's player has no tab bar:
+            // what changes there is the window, and nothing would tell of it again when the UI comes back.
             .onChange(of: safe, initial: true) { _, safe in
-                if ui?.isHidden != true { shownInsets = safe }
+                if ui?.isHidden != true || isPresented != nil { shownInsets = safe }
             }
             .onChange(of: shape.isWide, initial: true) { _, isWide in ui?.isWide = isWide }
             .onChange(of: Turn(isWide: shape.isWide, isOnItsSide: window.width > window.height)) { _, new in

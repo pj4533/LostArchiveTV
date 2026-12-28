@@ -13,6 +13,7 @@ struct SwipeableVideoView: View {
     @ObservedObject var viewModel: VideoPlayerViewModel
     /// Opened from the error screen. Belongs to this view, because a new setting can end the error while it is open.
     @State private var showsSettings = false
+    @Environment(PlayerUIState.self) private var ui: PlayerUIState?
     
     var body: some View {
         ZStack {
@@ -35,6 +36,7 @@ struct SwipeableVideoView: View {
         }) {
             SettingsView()
         }
+        .onChange(of: showsSettings) { _, isShown in ui?.set(.settings, isShown) }
         .onChange(of: viewModel.isInitializing || viewModel.errorMessage != nil) { _, isWithoutVideo in
             // The first video came while the settings are still open. It waits for the user.
             if showsSettings, !isWithoutVideo { Task { await viewModel.pausePlayback() } }
