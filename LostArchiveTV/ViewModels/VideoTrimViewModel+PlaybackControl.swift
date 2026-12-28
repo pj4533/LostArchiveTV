@@ -33,7 +33,8 @@ extension VideoTrimViewModel {
     
     func startPlaying() {
         isPlaying = true
-        if player.rate == 0 { player.play() }
+        // Always: right after a pause, iOS 26 still tells the old rate, and then the pause would win
+        player.play()
     }
     
     /// Headphones and the system start and stop the player themselves.

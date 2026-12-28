@@ -129,8 +129,9 @@ class VideoTrimViewModel: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.pause() }
             .store(in: &subscriptions)
+        // When it is paused and started again at once, as by a pinch, iOS 26 tells of the pause late. Only what lasts counts.
         player.publisher(for: \.rate)
-            .receive(on: DispatchQueue.main)
+            .debounce(for: .milliseconds(200), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in self?.followPlayer() }
             .store(in: &subscriptions)
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in

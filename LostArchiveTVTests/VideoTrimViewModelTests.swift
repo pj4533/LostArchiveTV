@@ -249,7 +249,8 @@ struct VideoTrimViewModelTests {
         // Assert
         #expect(trim.isPlaying)
         await always("near the old place", for: 1) { trim.timeline.playhead > 9 && trim.timeline.playhead < 12 }
-        #expect(trim.timeline.playhead > 9.5)
+        #expect(await eventually { trim.timeline.playhead > 9.5 })
+        #expect(trim.isPlaying)
         trim.prepareForDismissal()
     }
     
