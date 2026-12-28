@@ -33,7 +33,11 @@ final class PlayerRemote {
         followed = player
         seeks += 1
         target = nil
-        guard let player else { return isPlaying = false }
+        guard let player else {
+            // What the last video had says nothing about this one
+            (isPlaying, isMuted, speed) = (false, false, 1)
+            return
+        }
         // The properties can change on any thread
         Publishers.Merge3(player.publisher(for: \.timeControlStatus).map { _ in }, player.publisher(for: \.isMuted).map { _ in },
                           player.publisher(for: \.defaultRate).map { _ in })

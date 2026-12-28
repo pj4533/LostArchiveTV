@@ -32,11 +32,11 @@ final class PlayerUIState {
     private(set) var isTurning = false
     @ObservationIgnored private var turn: Task<Void, Never>?
 
-    func beginTurn() {
+    func beginTurn(for time: Duration = .milliseconds(350)) {
         isTurning = true
         turn?.cancel()
         turn = Task {
-            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+            do { try await Task.sleep(for: time) } catch { return }
             isTurning = false
         }
     }

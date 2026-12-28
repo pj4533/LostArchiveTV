@@ -293,6 +293,9 @@ struct PlayerAccessibilityTests {
         #expect(player.isMuted && player.rate == 0)
         await always("the controls stay as they are", for: 0.3) { remote.isPlaying && remote.speed == 1.5 }
         #expect(queue.current?.player?.rate == 1 && queue.current?.player?.isMuted == false)
+        // One that has no player yet, or never gets one
+        remote.follow(nil)
+        #expect(!remote.isPlaying && !remote.isMuted && remote.speed == 1)
         queue.goBack()
         #expect(isAsChosen())
 

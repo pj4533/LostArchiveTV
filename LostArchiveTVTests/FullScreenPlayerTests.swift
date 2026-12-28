@@ -236,8 +236,8 @@ extension QueueSuites.PlayerAccessibilityTests {
         let hidden = try await openPlaces(part)
         #expect(hidden.0 == hidden.of)
         ui.toggle()
-        // The phone is being turned. For longer than it takes to look.
-        ui.beginTurn()
+        // The phone is being turned. For longer than it takes to look, also on a busy Mac.
+        ui.beginTurn(for: .seconds(60))
         let turning = try await openPlaces(part)
         #expect(ui.isTurning && turning.0 == turning.of)
     }
