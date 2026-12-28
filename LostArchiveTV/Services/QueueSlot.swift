@@ -76,7 +76,12 @@ final class QueueSlot: ObservableObject, Identifiable {
     }
 
     /// Where the picture is in the file of `video`, when that is proven to have black bars. Stays when the player goes.
-    @Published private(set) var crop: PictureCrop?
+    @Published private(set) var crop: PictureCrop? {
+        didSet { if crop != oldValue, isCropSeen { isCropSeen = false } }
+    }
+    /// The film plays, and `watch` has found nothing in the bars that `crop` cuts off, neither now nor a little later. So the picture on
+    /// screen may become larger.
+    @Published private(set) var isCropSeen = false
     private let shapes: PictureShapes
     /// Looks at the film while it plays, when its bars are cut off.
     var watch: PictureWatch?
@@ -271,8 +276,11 @@ final class QueueSlot: ObservableObject, Identifiable {
     }
 
     /// The same for bars that were found while the film plays.
-    func measured(_ bars: PictureBars) {
-        if let video { shapes.note(bars, of: video) }
+    /// - Parameter crop: what was cut off when somebody looked, if that was enough to know that nothing is lost now.
+    func measured(_ bars: [PictureBars], confirms crop: PictureCrop?) {
+        guard let video else { return }
+        for bars in bars { shapes.note(bars, of: video) }
+        if let crop, crop == self.crop, !isCropSeen { isCropSeen = true }
     }
 
     /// For `PictureShapes`, when it knows more about a file.

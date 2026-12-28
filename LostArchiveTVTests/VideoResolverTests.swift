@@ -21,6 +21,14 @@ struct StillFrameSelectorTests {
         #expect(frame(5000) == "GasolineAge.thumbs/GasolineAge_000210.jpg")
     }
 
+    /// Issue #216: `BridgeOfSleepTrailerNr.02` had no still picture, and its black bars stayed.
+    @Test
+    func aNameWithDots_hasItsFramesToo() {
+        #expect(StillFrameSelector.time(ofFrameNamed: "Trailer.thumbs/BridgeOfSleepTrailerNr.02_000031.jpg") == 31)
+        #expect(StillFrameSelector.time(ofFrameNamed: "GasolineAge.thumbs/GasolineAge_000090.jpg") == 90)
+        #expect(StillFrameSelector.time(ofFrameNamed: "a.thumbs/cover.jpg") == nil)
+    }
+
     @Test
     func neverShowsAnotherVideo() {
         #expect(StillFrameSelector.frame(of: ArchiveItem.bangers[0], near: 90, in: ArchiveItem.gasolineAge + ArchiveItem.bangers + frames) == nil)
@@ -28,6 +36,21 @@ struct StillFrameSelectorTests {
 }
 
 struct FavoriteFileTests {
+    /// Issue #216: a favorite that was loaded from the disk has no list of files, so its black bars could not be proven.
+    @Test
+    func aStoredFavorite_getsTheSmallPicturesOfItsVideo() async throws {
+        let small = ArchiveFile(name: "GasolineAge.thumbs/GasolineAge_000001.jpg", format: "Thumbnail", size: nil, length: nil, original: "GasolineAge.m4v")
+        let metadata = ArchiveMetadata(files: ArchiveItem.gasolineAge + [small], metadata: nil)
+        let url = try #require(ArchiveAddress.download(identifier: "GasolineAge", file: "GasolineAge.mp4"))
+        let stored = CachedVideo(identifier: "GasolineAge", collection: "test",
+                                 metadata: ArchiveMetadata(files: [], metadata: ItemMetadata(identifier: "GasolineAge", title: "As it was saved", description: nil)),
+                                 mp4File: ArchiveFile(name: "GasolineAge", format: "h.264", size: "", length: nil), videoURL: url,
+                                 asset: ArchiveAddress.placeholderAsset, startPosition: 3, addedToFavoritesAt: Date(), totalFiles: 1)
+        let video = try await VideoResolver(archiveService: ArchiveService()).resolve(favorite: stored, in: metadata).video
+        #expect(PictureShapes.smallPictures(of: video).few.map(\.lastPathComponent) == ["GasolineAge_000001.jpg"])
+        #expect(video.title == "As it was saved" && video.addedToFavoritesAt == stored.addedToFavoritesAt)
+    }
+
     @Test
     func missingFile_isReplacedOnlyWhenThereIsNoDoubt() {
         let one = ArchiveItem.gasolineAge, several = ArchiveItem.gasolineAge + ArchiveItem.bangers

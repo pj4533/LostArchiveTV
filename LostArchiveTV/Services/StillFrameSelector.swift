@@ -32,7 +32,8 @@ enum StillFrameSelector {
     }
 
     static func time(ofFrameNamed name: String) -> Double? {
-        let stem = name.split(separator: "/").last?.split(separator: ".").first ?? ""
+        // The name of the video can have dots of its own
+        let stem = ((name as NSString).lastPathComponent as NSString).deletingPathExtension
         guard let digits = stem.split(separator: "_").last, digits.count >= 4 else { return nil }
         return Int(digits).map(Double.init)
     }

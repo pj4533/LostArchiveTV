@@ -162,6 +162,7 @@ struct PictureShapesTests {
         smalls.broken.withLock { $0 = false }
         slot.picture = try BarredPicture.letterbox.with { $0.light = 100 }.jpeg()
         await eventually("proven") { slot.crop != nil }
+        await eventually("the others too") { smalls.asked.withLock { $0.count } == 20 }
         let asked = smalls.asked.withLock { $0 }
         #expect(Set(asked.prefix(8)) == Set(asked.dropFirst(8).prefix(8)) && Set(asked).count == 12 && asked.count == 20)
         #expect(Set(asked.prefix(8)).isSuperset(of: ["film_000001.jpg", "film_000031.jpg", "film_000331.jpg"]), "the opening and the end")
@@ -195,7 +196,54 @@ struct PictureShapesTests {
         let slot = try slot(smalls.shapes(), smalls: 40)
         slot.picture = try BarredPicture.letterbox.jpeg()
         await eventually("all asked for") { smalls.asked.withLock { $0.count } == 40 }
-        await always("whole", for: 0.5) { slot.crop == nil }
+        await eventually("whole") { slot.crop == nil }
+        await always("for good", for: 0.5) { slot.crop == nil }
+    }
+
+    /// Eight small pictures from all over the film are enough. The others can only end it.
+    @Test
+    func theFirstFew_areEnough() async throws {
+        let others = Set(PictureShapes.smallPictures(of: Self.video("film", url: URL(fileURLWithPath: "/none"), smalls: 40)).others.map(\.lastPathComponent))
+        let isOpen = OSAllocatedUnfairLock(initialState: false), text = try BarredPicture.letterbox.with { $0.marks = [BarredPicture.text] }.small()
+        let small = try BarredPicture.letterbox.small(), last = others.max()
+        let shapes = PictureShapes { url in
+            guard others.contains(url.lastPathComponent) else { return small }
+            while !isOpen.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(10)) }
+            return url.lastPathComponent == last ? text : small
+        }
+        let slot = try slot(shapes, smalls: 40)
+        slot.picture = try BarredPicture.letterbox.jpeg()
+        await eventually("known while the others are on their way") { slot.crop != nil }
+        isOpen.withLock { $0 = true }
+        await eventually("one of them ends it") { slot.crop == nil }
+        await always("for good", for: 0.3) { slot.crop == nil }
+    }
+
+    /// Issue #216: the network came back after more than a minute, and the film on screen was never asked about again.
+    @Test
+    func aLongTimeWithoutNetwork_isNotTheEnd() async throws {
+        let smalls = try await Smalls { _ in .letterbox }, slot = try slot(smalls.shapes(pauses: [.milliseconds(20), .milliseconds(100)]))
+        smalls.broken.withLock { $0 = true }
+        slot.picture = try BarredPicture.letterbox.jpeg()
+        await eventually("more often than there are pauses") { smalls.asked.withLock { $0.count } >= 40 }
+        smalls.broken.withLock { $0 = false }
+        await eventually("known without another picture") { slot.crop != nil }
+    }
+
+    /// Only 300 films are remembered. The crop of one that is still on screen has to end like any other.
+    @Test
+    func aFilmThatSomebodyHas_isNotForgotten() async throws {
+        let smalls = try await Smalls { _ in .letterbox }, shapes = smalls.shapes(), slot = try slot(shapes)
+        slot.picture = try BarredPicture.letterbox.jpeg()
+        await eventually("known") { slot.crop != nil }
+        let whole = try BarredPicture.whole.jpeg(), url = URL(fileURLWithPath: "/none")
+        for number in 0..<310 { shapes.note(whole, of: Self.video("other\(number)", url: url)) }
+        // They are measured one after the other
+        shapes.note(try BarredPicture.letterbox.jpeg(), of: Self.video("last", url: url)) { true }
+        await eventually("all measured", within: 40) { shapes.crop(of: Self.video("last", url: url)) != nil }
+        let image = try BarredPicture.whole.image(), pixels = try #require(PixelBlock(image)), bars = try #require(PictureBars(pixels))
+        slot.measured([bars], confirms: nil)
+        #expect(slot.crop == nil)
     }
 
     @Test
@@ -264,7 +312,7 @@ struct PictureShapesTests {
         landed.distance = 0
         landed.picture = picture
         await eventually("on screen") { landed.crop != nil }
-        #expect(gone?.crop == nil, "before the farther one, which had begun")
+        #expect(asked.withLock { $0.count { $0 == "film2" } } < 40, "before the farther one was done, which had begun")
 
         gone = nil
         await eventually("then the next") { near.crop != nil }
@@ -284,6 +332,119 @@ struct PictureShapesTests {
         slot.picture = try BarredPicture.letterbox.jpeg()
         await eventually("known without another picture") { slot.crop != nil }
         #expect(!failed.withLock { $0.isEmpty })
+    }
+
+    // MARK: - While somebody watches
+
+    /// What the page of a playing film shows, without what the system does: how wide the film is drawn, in points.
+    private func filmWidth(in screen: Screen) -> CGFloat? {
+        guard let root = screen.window.rootViewController,
+              let player = Self.descendants(of: root).lazy.compactMap({ $0 as? AVPlayerViewController }).first, let view = player.viewIfLoaded else { return nil }
+        // What waits for the next frame is not on screen either
+        screen.window.layoutIfNeeded()
+        CATransaction.flush()
+        // As it is drawn at this moment, in the middle of an animation too
+        let layer = view.layer.presentation() ?? view.layer, window = screen.window.layer.presentation() ?? screen.window.layer
+        // Its new size is not on screen yet
+        guard layer.bounds.size == view.bounds.size else { return nil }
+        let frame = layer.convert(layer.bounds, to: window), whole = min(frame.width, frame.height * 16 / 9), filled = max(frame.width, frame.height * 16 / 9)
+        return player.videoGravity == .resizeAspectFill ? filled : whole
+    }
+
+    /// For a test that fails.
+    private static func steps(_ widths: [CGFloat]) -> [Int] {
+        widths.map { Int($0.rounded()) }.reduce(into: []) { steps, width in if steps.last != width { steps.append(width) } }
+    }
+
+    enum Opened: CaseIterable { case fromAList, firstOfTheLaunch }
+
+    /// Issue #216. The picture is there, and the small ones come later. The films of `film` are 640 by 360.
+    private func open(_ opened: Opened, _ film: BarredPicture, _ smalls: Smalls) async throws -> (queue: PlaybackQueue, end: () -> Void) {
+        let shapes = smalls.shapes(pauses: [.milliseconds(100)])
+        let web = try await RangeServer(Data(contentsOf: try await film.film())), url = try web.url()
+        let file = ArchiveFile(name: "film.mp4", format: "h.264", size: nil, length: nil)
+        let resolve: @Sendable (FeedDescriptor) async throws -> ResolvedVideo = { descriptor in
+            ResolvedVideo(video: Self.video(descriptor.identifier.identifier, file: file, url: url), sources: [.direct(file: file, url: url, download: url)])
+        }
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.shapes = shapes
+        configuration.stallDeadline = 20
+        configuration.methods = [.direct]
+        let connectivity = AsyncStream { $0.yield(NetworkConditions()) }, names = identifiers((0..<6).map { "film\($0)" })
+        switch opened {
+        case .fromAList:
+            let model = SearchViewModel(favoritesManager: try .isolated(), configuration: configuration, connectivity: connectivity, resolve: resolve)
+            model.rows.delay = 0.05
+            model.rows.isThrottled = { false }
+            model.rows.shapes = shapes
+            model.searchResults = names.map { SearchResult(identifier: $0, score: 1, metadata: [:]) }
+            model.rows.rowAppeared(names[1])
+            await eventually("the row is ready") { model.rows.primedRows == ["film1"] && !smalls.asked.withLock { $0.isEmpty } }
+            model.play(at: 1)
+            #expect(model.feedQueue.current?.crop == nil)
+            return (model.feedQueue, { _ = web; model.close() })
+        case .firstOfTheLaunch:
+            let queue = PlaybackQueue(source: ListFeedSource(items: { names }), configuration: configuration, connectivity: connectivity, resolve: resolve)
+            queue.start()
+            return (queue, { _ = web; queue.endSession() })
+        }
+    }
+
+    /// - Returns: every width that the film had, from the moment when the small pictures can be had.
+    private func widths(of slot: QueueSlot, in screen: Screen, _ smalls: Smalls) async throws -> [CGFloat] {
+        await eventually("on screen") { slot.isReady && slot.player?.timeControlStatus == .playing && self.filmWidth(in: screen).map { abs($0 - 402) < 1 } == true }
+        try await Task.sleep(for: .milliseconds(300))
+        smalls.broken.withLock { $0 = false }
+        var widths: [CGFloat] = []
+        let end = Date().addingTimeInterval(8)
+        while Date() < end, abs((widths.last ?? 0) - 531) > 4 {
+            if let width = filmWidth(in: screen) { widths.append(width) }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        // And stays there
+        for _ in 0..<60 {
+            if let width = filmWidth(in: screen) { widths.append(width) }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        return widths
+    }
+
+    @Test(arguments: Opened.allCases, [false, true])
+    func aProofThatComesLate_letsThePictureGrowCalmly(opened: Opened, reducesMotion: Bool) async throws {
+        let smalls = try await Smalls { _ in Self.pillarbox }
+        smalls.broken.withLock { $0 = true }
+        let (queue, end) = try await open(opened, Self.pillarbox, smalls)
+        defer { end() }
+        let slot = try #require(queue.current ?? queue.ahead.first)
+        let screen = try Screen(Self.uprightPage, isWide: false, page(slot, isCurrent: true).environment(\._accessibilityReduceMotion, reducesMotion))
+        defer { screen.close() }
+        let widths = try await widths(of: slot, in: screen, smalls)
+        #expect(slot.crop != nil && slot.isCropSeen && abs((widths.last ?? 0) - 531) < 4, "\(widths.last ?? 0)")
+        #expect(zip(widths, widths.dropFirst()).allSatisfy { $1 - $0 > -0.5 }, "never smaller: \(Self.steps(widths))")
+        let between = widths.count { $0 > 410 && $0 < 522 }
+        #expect(reducesMotion ? between == 0 : between > 3, "\(Self.steps(widths))")
+        #expect(slot.attempts == 0 && slot.player?.timeControlStatus == .playing)
+    }
+
+    /// No small picture shows the text, but the film does at this moment.
+    @Test(arguments: Opened.allCases)
+    func aTextInTheBar_keepsTheWholeFileOnScreen(opened: Opened) async throws {
+        let smalls = try await Smalls { _ in Self.pillarbox }
+        smalls.broken.withLock { $0 = true }
+        // After the picture that the film starts with
+        let film = Self.pillarbox.with { $0.late = .init(mark: CGRect(x: 10, y: 150, width: 40, height: 30), from: 6) }
+        let (queue, end) = try await open(opened, film, smalls)
+        defer { end() }
+        let slot = try #require(queue.current ?? queue.ahead.first)
+        let screen = try Screen(Self.uprightPage, isWide: false, page(slot, isCurrent: true))
+        defer { screen.close() }
+        await eventually("the text is there") { (slot.player?.currentTime().seconds ?? 0) > 6.2 }
+        var wasKnown = false
+        let subscription = slot.$crop.sink { if $0 != nil { wasKnown = true } }
+        defer { subscription.cancel() }
+        let widths = try await widths(of: slot, in: screen, smalls)
+        #expect(wasKnown && slot.crop == nil)
+        #expect(widths.allSatisfy { abs($0 - 402) < 1 }, "\(widths.max() ?? 0)")
     }
 
     // MARK: - While it plays
@@ -373,7 +534,39 @@ struct PictureShapesTests {
         rows.rowAppeared(ArchiveIdentifier(identifier: "film", collection: "test"))
         await eventually("known") { shapes.crop(of: video) != nil }
         rows.isSuspended = true
-        #expect(smalls.asked.withLock { $0.count } == 12 && web.sentBytes > 0)
+        await eventually("all of them") { smalls.asked.withLock { $0.count } == 12 && web.sentBytes > 0 }
+    }
+
+    /// Issue #216: the second of two servers was first, and nobody ever looked at its picture. With and without a tap on a row.
+    @Test(arguments: [true, false])
+    func theServerThatWins_hasItsPictureMeasured(isRow: Bool) async throws {
+        let server = try await TestVideoServer.start(serving: try await Self.pillarbox.film())
+        defer { server.stop() }
+        let smalls = try await Smalls { _ in Self.pillarbox }, shapes = smalls.shapes()
+        let file = ArchiveFile(name: "film.mp4", format: "h.264", size: nil, length: nil)
+        let first = try server.url("silent", "film.mp4"), second = try server.url("slow-1", "film.mp4"), permanent = try server.url("permanent", "film.mp4")
+        var configuration = PlaybackQueue.Configuration.quick
+        configuration.shapes = shapes
+        configuration.methods = [.direct]
+        (configuration.slowAfter, configuration.stallDeadline, configuration.directStallDeadline) = (30, 30, 30)
+        configuration.rivalAfter = isRow ? 60 : 0.4
+        let model = SearchViewModel(favoritesManager: try .isolated(), configuration: configuration, connectivity: AsyncStream { $0.yield(NetworkConditions()) }) { descriptor in
+            ResolvedVideo(video: Self.video(descriptor.identifier.identifier, file: file, url: first),
+                          sources: [first, second, permanent].map { .direct(file: file, url: $0, download: permanent) })
+        }
+        defer { model.close() }
+        model.rows.delay = 0.05
+        model.rows.isThrottled = { false }
+        model.rows.shapes = shapes
+        model.rows.secondAfter = 0.3
+        model.searchResults = identifiers(["film"]).map { SearchResult(identifier: $0, score: 1, metadata: [:]) }
+        if isRow {
+            model.rows.rowAppeared(ArchiveIdentifier(identifier: "film", collection: "test"))
+            await eventually("both asked") { server.requestCount("slow-1") == 1 }
+        }
+        model.play(at: 0)
+        await eventually("plays from the second") { model.feedQueue.current?.source?.directURL == second && model.feedQueue.isPlayingCurrent }
+        await eventually("known") { model.feedQueue.current?.crop != nil }
     }
 
     // MARK: - On screen
@@ -465,7 +658,8 @@ struct PictureShapesTests {
         return try await screen.picture()
     }
 
-    private static let uprightPage = CGSize(width: 402, height: 729), pillarbox = BarredPicture.whole.with { $0.picture = CGRect(x: 80, y: 0, width: 480, height: 360) }
+    private static let uprightPage = CGSize(width: 402, height: 729)
+    nonisolated private static let pillarbox = BarredPicture.pillarboxed
 
     /// The lit part of the real player on a phone on its side. The whole player, because it decides what is wide.
     private func onItsSide(_ film: BarredPicture, crop: Bool) async throws -> CGRect {
@@ -515,7 +709,7 @@ struct PictureShapesTests {
 
     /// Of the current page, whose picture is there before the proof.
     @Test
-    func whileSomebodyWatches_theVideoDoesNotGrow_butShowsWhatWasCutOff() async throws {
+    func untilTheFilmWasLookedAt_theVideoDoesNotGrow_butShowsWhatWasCutOff() async throws {
         let film = Self.pillarbox, smalls = try await Smalls { _ in film }, slot = try slot(smalls.shapes())
         smalls.broken.withLock { $0 = true }
         slot.state = .ready
@@ -528,7 +722,7 @@ struct PictureShapesTests {
         smalls.broken.withLock { $0 = false }
         slot.measure(try film.with { $0.light = 100 }.jpeg())
         await eventually("known") { slot.crop != nil }
-        await always("the same size", for: 0.5) { abs((screen.lit()?.width ?? 0) - 301) < 4 }
+        await always("the same size, because nobody has looked at the film", for: 0.5) { abs((screen.lit()?.width ?? 0) - 301) < 4 }
 
         // Another page of the same film has the crop from the start, until a picture shows something in the bar
         let other = try Screen(Self.uprightPage, isWide: false, page(slot, isCurrent: true))

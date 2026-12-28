@@ -191,6 +191,7 @@ extension PlaybackQueue {
         observer.handler = handler(for: slot, item)
         observer.mayLoadGap = gapCheck(for: slot)
         observer.onPicture = pictureHandler(for: slot)
+        rival.picture.taker = pictureHandler(for: slot)
         rival.stop(keepsPlayer: true)
         if slot === current { announceCurrentPlayer() }
         publish()

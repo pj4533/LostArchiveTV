@@ -32,6 +32,19 @@ final class PlayerHost: UIViewController {
         didSet { if keepsClear != oldValue { apply() } }
     }
 
+    /// Call when the player gets its new size. It has that at once, and is drawn as large as it was at first. The system does the
+    /// rest: nothing is laid out again on the way, and the main thread has nothing to do for it.
+    func grow(from size: CGFloat) {
+        let growth = CABasicAnimation(keyPath: "transform.scale")
+        growth.fromValue = size
+        growth.toValue = 1
+        growth.duration = 0.35
+        growth.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        // Or a frame that is drawn before it begins shows the new size
+        growth.fillMode = .backwards
+        player.view.layer.add(growth, forKey: "growth")
+    }
+
     /// Only the player takes touches.
     private final class Margins: UIView {
         override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {

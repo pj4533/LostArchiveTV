@@ -64,7 +64,7 @@ struct PictureFitTests {
     }
 
     /// Where the picture lies on the screen, with the parts that the view cuts off.
-    private static func picture(of crop: PictureCrop, in place: (frame: CGRect, fills: Bool)) -> CGRect {
+    private static func picture(of crop: PictureCrop, in place: (frame: CGRect, fills: Bool, zoom: CGFloat)) -> CGRect {
         let frame = place.frame, whole = min(frame.width, frame.height * crop.aspect), filled = max(frame.width, frame.height * crop.aspect)
         let width = place.fills ? filled : whole, height = width / crop.aspect
         return CGRect(x: frame.midX - width / 2, y: frame.midY - height / 2, width: width, height: height)
@@ -83,7 +83,8 @@ struct PictureFitTests {
             #expect(place.frame.minY > area.minY - 0.01 && place.frame.maxY < area.maxY + 0.01, "\(crop) \(area)")
             #expect(area.insetBy(dx: -0.01, dy: -0.01).contains(mayStickOut ? picture : place.frame), "\(crop) \(area)")
             #expect(place.frame.insetBy(dx: -0.01, dy: -0.01).contains(picture), "\(crop) \(area) loses a part")
-            #expect(picture.width >= Self.picture(of: crop, in: (area, false)).width - 0.01, "\(crop) \(area) is smaller")
+            #expect(abs(picture.width - Self.picture(of: crop, in: (area, false, 1)).width * place.zoom) < 0.01, "\(crop) \(area) grows from another size")
+            #expect(picture.width >= Self.picture(of: crop, in: (area, false, 1)).width - 0.01, "\(crop) \(area) is smaller")
         }
     }
 
@@ -96,37 +97,72 @@ struct PictureFitTests {
 
     private static let old = ShownCrop(file: "a.mp4", area: sideways.size, crop: nil), new = ShownCrop(file: "a.mp4", area: sideways.size, crop: letterbox)
 
+    private static func shown(_ x: Double, _ y: Double, hasChanged: Bool = false, grows: Bool = false) -> ShownCrop {
+        let crop = x > 0 || y > 0 ? PictureCrop(aspect: 16 / 9, x: x, y: y) : nil
+        return ShownCrop(file: "a.mp4", area: sideways.size, crop: crop, hasChanged: hasChanged, grows: grows)
+    }
+
+    /// A film that was opened from a list, or the first of a launch: its picture is there before the proof.
     @Test
-    func whileSomebodyWatches_theSizeStays() {
-        #expect(Self.old.next(Self.new, isCurrent: true, areStill: true, showsFilm: true) == Self.old)
+    func whileSomebodyWatches_thePictureGrowsOnce() {
+        func next(_ old: ShownCrop, _ new: ShownCrop) -> ShownCrop { old.next(new, isCurrent: true, areStill: true, showsFilm: true, mayGrow: true) }
+        let grown = next(Self.shown(0, 0), Self.shown(0, 0.1))
+        #expect(grown == Self.shown(0, 0.1, hasChanged: true, grows: true))
+        #expect(next(grown, Self.shown(0, 0.1)) == grown, "and then nothing more happens")
+        #expect(next(grown, Self.shown(0.1, 0.1)) == grown, "not a second time")
+        let back = next(grown, Self.shown(0, 0))
+        #expect(back == Self.shown(0, 0, hasChanged: true), "a text in the bar brings the whole file back")
+        #expect(next(back, Self.shown(0, 0.1)) == back, "and then it stays")
+        // Somebody has left the film
+        #expect(back.next(Self.shown(0, 0.1), isCurrent: false, areStill: true, showsFilm: true, mayGrow: false) == Self.shown(0, 0.1))
+    }
+
+    @Test
+    func whileSomethingMayBeInTheBar_orThePagesMove_theSizeStays() {
+        #expect(Self.old.next(Self.new, isCurrent: true, areStill: true, showsFilm: true, mayGrow: false) == Self.old, "nobody has looked at the film")
         // A swipe shows two pages
-        #expect(Self.old.next(Self.new, isCurrent: false, areStill: false, showsFilm: true) == Self.old)
-        #expect(Self.old.next(Self.new, isCurrent: false, areStill: false, showsFilm: false) == Self.old)
+        for isCurrent in [true, false] {
+            #expect(Self.old.next(Self.new, isCurrent: isCurrent, areStill: false, showsFilm: true, mayGrow: true) == Self.old)
+        }
+        #expect(Self.old.next(Self.new, isCurrent: false, areStill: false, showsFilm: false, mayGrow: true) == Self.old)
+    }
+
+    @Test
+    func onlyGrowth_isDrawnStepByStep_andNotWithReducedMotion() {
+        func growth(_ shown: ShownCrop, in area: CGRect = Self.upright, reducesMotion: Bool = false) -> CGFloat? {
+            PictureFit.growth(shown, zoom: PictureFit.place(shown.crop, in: area).zoom, in: area, mayStickOut: false, reducesMotion: reducesMotion)
+        }
+        let grown = Self.shown(0.125, 0, hasChanged: true, grows: true)
+        #expect(growth(grown).map { abs($0 - 0.75) < 0.001 } == true, "\(String(describing: growth(grown)))")
+        #expect(growth(grown, reducesMotion: true) == nil)
+        #expect(growth(grown, in: Self.sideways) == nil, "nothing is won there")
+        #expect(growth(Self.shown(0.125, 0)) == nil, "the phone turns")
+        #expect(growth(Self.shown(0, 0, hasChanged: true)) == nil, "something was cut off")
     }
 
     /// Then the app knows that it cuts off a part of the picture.
     @Test
     func aCropThatWasWrong_endsAlsoWhileSomebodyWatches() {
-        func shown(_ x: Double, _ y: Double) -> ShownCrop {
-            ShownCrop(file: "a.mp4", area: Self.sideways.size, crop: PictureCrop(aspect: 16 / 9, x: x, y: y))
+        func next(_ old: ShownCrop, _ new: ShownCrop, areStill: Bool = true) -> ShownCrop {
+            old.next(new, isCurrent: true, areStill: areStill, showsFilm: true, mayGrow: true)
         }
-        #expect(Self.new.next(Self.old, isCurrent: true, areStill: true, showsFilm: true) == Self.old)
-        #expect(shown(0, 0.13).next(shown(0, 0.1), isCurrent: true, areStill: true, showsFilm: true) == shown(0, 0.1))
-        #expect(shown(0.1, 0.1).next(shown(0.2, 0.05), isCurrent: true, areStill: true, showsFilm: true) == shown(0.1, 0.05), "nothing grows")
-        #expect(shown(0.1, 0).next(shown(0, 0.1), isCurrent: true, areStill: true, showsFilm: true) == Self.old)
+        #expect(next(Self.shown(0, 0.13), Self.shown(0, 0)) == Self.shown(0, 0, hasChanged: true))
+        #expect(next(Self.shown(0, 0.13), Self.shown(0, 0.1)) == Self.shown(0, 0.1, hasChanged: true))
+        #expect(next(Self.shown(0.1, 0.1), Self.shown(0.2, 0.05)) == Self.shown(0.1, 0.05, hasChanged: true), "nothing grows")
+        #expect(next(Self.shown(0.1, 0), Self.shown(0, 0.1)) == Self.shown(0, 0, hasChanged: true))
         // Two pages are on screen, and at rest in a moment
-        #expect(Self.new.next(Self.old, isCurrent: true, areStill: false, showsFilm: true) == Self.new)
+        #expect(next(Self.shown(0, 0.13), Self.shown(0, 0), areStill: false) == Self.shown(0, 0.13))
     }
 
     @Test
     func whenNobodyCanSeeIt_theSizeChanges() {
-        #expect(Self.old.next(Self.new, isCurrent: false, areStill: true, showsFilm: true) == Self.new)
-        #expect(Self.old.next(Self.new, isCurrent: true, areStill: true, showsFilm: false) == Self.new, "nothing of the film is there yet")
+        #expect(Self.old.next(Self.new, isCurrent: false, areStill: true, showsFilm: true, mayGrow: false) == Self.new)
+        #expect(Self.old.next(Self.new, isCurrent: true, areStill: true, showsFilm: false, mayGrow: false) == Self.new, "nothing of the film is there yet")
         var turned = Self.new
         turned.area = Self.upright.size
-        #expect(Self.old.next(turned, isCurrent: true, areStill: true, showsFilm: true) == turned)
+        #expect(Self.old.next(turned, isCurrent: true, areStill: true, showsFilm: true, mayGrow: false) == turned)
         // The bars of one copy say nothing about another
         let other = ShownCrop(file: "b.mp4", area: Self.sideways.size, crop: nil)
-        #expect(Self.new.next(other, isCurrent: true, areStill: false, showsFilm: true) == other)
+        #expect(Self.new.next(other, isCurrent: true, areStill: false, showsFilm: true, mayGrow: false) == other)
     }
 }

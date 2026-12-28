@@ -33,6 +33,8 @@ struct BarredPicture: Sendable {
 
     /// BlackWidow1954 of the Archive.
     static let letterbox = BarredPicture()
+    /// An old film in a wide file.
+    static let pillarboxed = BarredPicture(picture: CGRect(x: 80, y: 0, width: 480, height: 360))
     static let whole = BarredPicture(picture: CGRect(x: 0, y: 0, width: 640, height: 360))
     static let text = CGRect(x: 200, y: 322, width: 240, height: 16)
 

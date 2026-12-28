@@ -30,30 +30,43 @@ final class PictureWatch {
 
     init(_ item: AVPlayerItem) { self.item = item }
 
-    /// Call again and again while the film plays, and only then.
-    func look(rate: Double, then found: @escaping @MainActor (PictureBars) -> Void) {
+    /// How long the film plays, without a break. Call this or `look` again and again while it does, and only then. Nothing is looked at.
+    @discardableResult
+    func keepTime() -> Double {
         let now = ProcessInfo.processInfo.systemUptime
         if now - lastCall > Self.startTime { playsSince = nil }
         lastCall = now
         let since = playsSince ?? now
         playsSince = since
+        return now - since
+    }
+
+    /// - Parameters:
+    ///   - alsoNow: whether to look at the picture on screen as well.
+    ///   - found: gets the bars of every picture that is not black, and whether all pictures were there. A film that is too wide is not
+    ///     looked at, and its small pictures have to do.
+    func look(rate: Double, alsoNow: Bool, then found: @escaping @MainActor (_ bars: [PictureBars], _ isAll: Bool) -> Void) {
+        let time = keepTime()
         guard let output else {
-            if now - since >= Self.startTime, item.presentationSize.width <= Self.widest { addOutput() }
+            guard time >= Self.startTime else { return }
+            if item.presentationSize.width <= Self.widest { addOutput() } else if alsoNow { found([], true) }
             return
         }
         guard !isLooking else { return }
         isLooking = true
         queue.async { [weak self, item] in
             let place = item.currentTime(), ahead = CMTime(seconds: Self.lead * max(1, rate), preferredTimescale: 600)
+            func picture(at time: CMTime) -> PixelBlock? { output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil).flatMap { PixelBlock($0) } }
+            // The output forgets what lies before the picture that it was asked for last
+            let shown = alsoNow ? picture(at: place) : nil
             // Nothing that far ahead when little is loaded, or near the end
-            let picture = output.copyPixelBuffer(forItemTime: place + ahead, itemTimeForDisplay: nil)
-                ?? output.copyPixelBuffer(forItemTime: place, itemTimeForDisplay: nil)
-            let bars = picture.flatMap { PixelBlock($0) }.flatMap { PictureBars($0) }
+            let next = picture(at: place + ahead) ?? (alsoNow ? nil : picture(at: place))
+            let bars = [shown, next].compactMap { $0 }.compactMap { PictureBars($0) }, isAll = next != nil && (shown != nil || !alsoNow)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.isLooking = false
-                    if let bars, self.output === output { found(bars) }
+                    if self.output === output { found(bars, isAll) }
                 }
             }
         }

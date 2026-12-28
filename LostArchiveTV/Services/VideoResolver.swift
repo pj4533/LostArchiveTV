@@ -181,7 +181,13 @@ struct VideoResolver: Sendable {
             Logger.metadata.warning("No metadata for favorite \(identifier), using its stored address")
             return try await stored(favorite, name: name, start: start, totalFiles: favorite.totalFiles)
         }
+        return try await resolve(favorite: favorite, in: metadata, isRetry: isRetry)
+    }
 
+    /// The same with the answer of the Archive.
+    func resolve(favorite: CachedVideo, in metadata: ArchiveMetadata, isRetry: Bool = false) async throws -> ResolvedVideo {
+        let identifier = favorite.identifier, start = startsAtBeginning() ? 0 : favorite.startPosition
+        let name = ArchiveAddress.fileName(inDownloadURL: favorite.videoURL, identifier: identifier)
         if metadata.files.isEmpty, isRetry { throw PlaybackFailure.itemMissing }
         let settings = routing(), count = PlayableFileSelector.selectFiles(from: metadata.files, settings: settings).count
         guard let file = Self.file(ofFavorite: name, known: favorite.mp4File, in: metadata.files, settings: settings) else {
@@ -195,9 +201,12 @@ struct VideoResolver: Sendable {
             identifier: ArchiveIdentifier(identifier: identifier, collection: favorite.collection),
             metadata: metadata, file: file, totalFiles: max(count, 1), startPosition: start,
             servers: servers, settings: settings, kinds: await known(of: [file], identifier, metadata, settings))
+        // With the list of files, which a stored favorite has not. Its small pictures are in there. The texts stay as they were stored.
+        var listed = ArchiveMetadata(files: metadata.files, metadata: favorite.metadata.metadata ?? metadata.metadata)
+        (listed.server, listed.dir, listed.alternates) = (metadata.server, metadata.dir, metadata.alternates)
         return ResolvedVideo(
             video: favorite.replacing(asset: current.video.asset, startPosition: start, totalFiles: max(count, 1),
-                                      videoURL: current.video.videoURL, mp4File: file),
+                                      videoURL: current.video.videoURL, mp4File: file, metadata: listed),
             sources: current.sources, stillFrames: current.stillFrames)
     }
 
