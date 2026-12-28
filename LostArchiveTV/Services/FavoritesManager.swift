@@ -17,15 +17,7 @@ class FavoritesManager: ObservableObject {
     private let defaults: UserDefaults
     private let encoder = JSONEncoder()
     
-    struct StoredFavorite: Codable, SalvageDecodable {
-        let identifier: String
-        let collection: String
-        let title: String
-        let description: String
-        let videoURLString: String
-        let startPosition: Double
-        let timestamp: Date?
-    }
+    typealias StoredFavorite = LATV.StoredFavorite
     
     init(defaults: UserDefaults = .app) {
         self.defaults = defaults

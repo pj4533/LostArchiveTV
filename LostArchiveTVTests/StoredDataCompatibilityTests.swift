@@ -105,6 +105,42 @@ struct StoredDataCompatibilityTests {
         #expect(try storedJSON(key) == original)
     }
     
+    // MARK: - Lists From iCloud
+    
+    /// Lists that sync has made are saved in the same formats, so every released version can read them.
+    @Test
+    func listsMadeBySync_areReadLikeAnyOther() throws {
+        // Arrange - what a new device gets from one that has the lists of 1.1
+        let decoder = JSONDecoder()
+        let original = SyncLists(presets: try decoder.decode([FeedPreset].self, from: Fixture.data("presets_1_1")),
+                                 favorites: try decoder.decode([StoredFavorite].self, from: Fixture.data("favorites_1_1")))
+        let lists = SyncState.started(original, device: "device00").lists(keeping: .nothing)
+        
+        // Act
+        storage.defaults.set(try JSONEncoder().encode(lists.presets), forKey: HomeFeedPreferences.presetsKey)
+        storage.defaults.set(try JSONEncoder().encode(lists.favorites), forKey: FavoritesManager.favoritesKey)
+        let favorites = FavoritesManager(defaults: storage.defaults).favorites
+        let preferences = HomeFeedPreferences(defaults: storage.defaults)
+        
+        // Assert - everything but the descriptions, which are not synced
+        #expect(favorites.map(\.identifier) == ["Newest-Item", "000526", "old-no-date"])
+        #expect(favorites.map(\.title) == ["Newest", "Café \"Ad\" 📺", "Saved before dates"])
+        #expect(favorites.map(\.startPosition) == [0, 42.5, 1234.5678])
+        #expect(favorites.map { $0.addedToFavoritesAt?.timeIntervalSinceReferenceDate } == [773_100_000, 773_000_000.25, nil])
+        #expect(favorites.map { $0.metadata.metadata?.description } == ["", "", ""])
+        #expect(preferences.getAllPresets().map(\.name) == original.presets.map(\.name))
+        #expect(preferences.getAllPresets().map(\.enabledCollections) == original.presets.map(\.enabledCollections))
+        #expect(preferences.getAllPresets().map { $0.savedIdentifiers.map(\.identifier) } == original.presets.map { $0.savedIdentifiers.map(\.identifier) })
+        // The same fields as before, and no others
+        func fields(_ data: Data?) throws -> Set<String> {
+            let list = try JSONSerialization.jsonObject(with: try #require(data)) as? [[String: Any]]
+            return Set(list?.flatMap(\.keys) ?? [])
+        }
+        #expect(try fields(storage.defaults.data(forKey: HomeFeedPreferences.presetsKey)) == fields(Fixture.data("presets_1_1")))
+        #expect(try fields(storage.defaults.data(forKey: FavoritesManager.favoritesKey)) == fields(Fixture.data("favorites_1_1")))
+        #expect(storage.defaults.object(forKey: SavedList.backupKey(for: FavoritesManager.favoritesKey)) == nil)
+    }
+    
     // MARK: - Settings
     
     @Test
