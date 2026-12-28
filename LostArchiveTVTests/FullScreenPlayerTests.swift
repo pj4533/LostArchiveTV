@@ -64,7 +64,8 @@ extension QueueSuites.PlayerAccessibilityTests {
 
     /// One tap leaves nothing but the picture, and another brings everything back.
     private func checkTaps(_ window: UIWindow, needs: [String]) async throws {
-        await eventually("all there") { needs.allSatisfy(labels(window).contains) }
+        // The system names its picture later than the rest
+        await eventually("all there") { (needs + ["Video"]).allSatisfy(labels(window).contains) }
         var light = try light(window)
         await eventually("fades in") { light = (try? self.light(window)) ?? light; return light.edge > 100 && light.rest > 500 }
         let before = labels(window)
