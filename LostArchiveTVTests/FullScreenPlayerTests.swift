@@ -189,6 +189,33 @@ extension QueueSuites.PlayerAccessibilityTests {
         await eventually("gone again") { isHidden() }
     }
 
+    @Observable @MainActor
+    fileprivate final class Shown { var isPlayer = true }
+
+    private struct PlayerOrError: View {
+        let model: QueueFeedViewModel
+        let shown: Shown
+        var body: some View {
+            if shown.isPlayer { SwipeablePlayerView(viewModel: model) } else { Color.black }
+        }
+    }
+
+    /// Without a connection the error screen comes instead of the player. Upright it had no clock when the phone had been on its side.
+    @Test
+    func aPlayerThatIsGone_isNotWide() async throws {
+        let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30))
+        let model = VideoPlayerViewModel(favoritesManager: try .isolated(), queue: makeQueue(countingSource(), library))
+        defer { model.feedQueue.endSession() }
+        let ui = PlayerUIState(), shown = Shown()
+        let window = try openWindow(PlayerOrError(model: model, shown: shown).environment(ui), size: Wide.iPadUpright.size)
+        defer { close(window) }
+        await eventually("wide") { ui.isWide }
+        shown.isPlayer = false
+        await eventually("gone") { !ui.isWide }
+        shown.isPlayer = true
+        await eventually("wide again") { ui.isWide }
+    }
+
     private struct List: View {
         let model: ListFeedViewModel
         @State var isPresented = false
@@ -415,11 +442,10 @@ extension QueueSuites.PlayerAccessibilityTests {
         }
     }
 
-    /// On an iPad on its side the clip was in the middle, with the player left and right of it.
-    @Test
+    /// On an iPad on its side the clip was in the middle, with the player left and right of it. A phone gives every sheet its whole
+    /// width.
+    @Test(.enabled("only an iPad has narrow sheets") { await MainActor.run { UIDevice.current.userInterfaceIdiom == .pad } })
     func trimScreen_isAsWideAsAnIPad() async throws {
-        // A phone gives every sheet its whole width
-        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
         let window = try openWindow(TrimSheet(isWholeWindow: true), size: Wide.iPadOnItsSide.size)
         defer { close(window) }
         await eventually("open") { window.rootViewController?.presentedViewController?.view.bounds.width == 1210 }

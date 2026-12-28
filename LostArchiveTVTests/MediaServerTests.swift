@@ -4,7 +4,9 @@ import os
 import Testing
 @testable import LATV
 
+extension QueueSuites {
 /// The app's own web server, asked as AVPlayer asks it. What a player makes of it is in `FragmentPlaybackTests`.
+/// By itself: a port that is closed for a moment is free for the servers of all other tests.
 @Suite(.timeLimit(.minutes(1)))
 struct MediaServerTests {
     /// Gives each name its answer, and counts how often one was asked for.
@@ -294,4 +296,5 @@ struct MediaServerTests {
         }
         return handle
     }
+}
 }

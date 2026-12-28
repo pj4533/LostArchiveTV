@@ -320,7 +320,9 @@ struct SlotStatusView: View {
         }
         .font(.subheadline)
         .foregroundColor(.white)
-        .shadow(radius: 4)
+        // It can lie on a bright picture
+        .shadow(color: .black, radius: 2)
+        .shadow(color: .black.opacity(0.8), radius: 8)
         .padding(.horizontal, 40)
         // Only the opacity: the page can be laid out at the same moment
         .animation(.default) { $0.opacity(isVisible ? 1 : 0) }

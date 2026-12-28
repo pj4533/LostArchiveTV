@@ -63,7 +63,10 @@ struct SwipeablePlayerView: View {
             .onChange(of: safe, initial: true) { _, safe in
                 if ui?.isHidden != true || isPresented != nil { shownInsets = safe }
             }
-            .onChange(of: shape.isWide, initial: true) { _, isWide in ui?.isWide = isWide }
+            .onChange(of: shape.isWide) { _, isWide in ui?.isWide = isWide }
+            .onAppear { ui?.isWide = shape.isWide }
+            // The error screen comes instead of the player, and on an upright phone it has a clock
+            .onDisappear { ui?.isWide = false }
             .onChange(of: Turn(isWide: shape.isWide, isOnItsSide: window.width > window.height)) { _, new in
                 if new.isWide { ui?.beginTurn() }
             }

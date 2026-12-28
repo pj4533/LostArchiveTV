@@ -8,7 +8,9 @@ import os
 import Testing
 @testable import LATV
 
+extension QueueSuites {
 /// Reading an index in small parts through the byte store.
+/// By itself: it counts requests, and on a busy Mac the store asks again.
 @Suite(.timeLimit(.minutes(1)))
 struct StoredIndexTests {
     private static let content = RangeServer.content(3_000_000)
@@ -59,4 +61,5 @@ struct StoredIndexTests {
         #expect(try await index.bytes(1_000_000..<1_000_100) == Self.content.subdata(in: 1_000_000..<1_000_100))
         #expect(server.requests.count >= 2)
     }
+}
 }

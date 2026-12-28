@@ -76,7 +76,8 @@ The system lays its controls out in the safe area of the player's view, and `Pla
 at the bottom the height of the tab bar, counted from the lower edge of the square. So the time line is at the same height for every
 film, also in the lower view of a film with bars at the sides, and clear of the buttons beside the video. Without it the player kept
 the safe area of the place where its page was laid out last, which was another one for the first video, after a swipe forward and
-after a swipe back.
+after a swipe back. A player opened from a list has no tab bar. There the time line stays above the heart, see
+`PlayerLayout.systemControlsInset`, except on the lowest phone, which has no room for that.
 
 ## When the size changes
 
@@ -95,7 +96,7 @@ The trim screen, the saved clip and the full screen of the system. For that the 
 
 - Text in a bar, or a larger scene, can still be cut off for a moment where nobody looks ahead: in the first second or two after a landing or
   a jump, when the small pictures do not show it and the first picture does not either. The same holds for less than a quarter of a second
-  anywhere, and for films wider than 1920, which would need too much memory. `PictureWatch` was tried in the iPhone simulator with iOS 27.2 only. What it
+  anywhere, and for films wider than 1920, which would need too much memory. `PictureWatch` was tried in the simulator only, with iOS 27.2 and 26.2. What it
   costs in power on a phone is not measured.
 - A small picture that the server never gives keeps the whole file.
 - A larger scene that is less than one line of a small picture larger, 0.9% of the height at 160 by 110, can lose up to 0.4% at each edge.
