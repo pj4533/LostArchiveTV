@@ -93,8 +93,17 @@ struct BarredPicture: Sendable {
         return data as Data
     }
 
-    /// A film of it, with a keyframe each second.
-    func film(seconds: Int = 20) async throws -> URL {
+    @MainActor private static var films: [String: Task<URL, Error>] = [:]
+
+    /// A film of it, with a keyframe each second. Made once for all tests.
+    @MainActor func film() async throws -> URL {
+        let name = String(describing: self)
+        let film = Self.films[name] ?? Task.detached { try await makeFilm(seconds: 20) }
+        Self.films[name] = film
+        return try await film.value
+    }
+
+    private func makeFilm(seconds: Int) async throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("bars-\(UUID().uuidString).mp4")
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         writer.shouldOptimizeForNetworkUse = true

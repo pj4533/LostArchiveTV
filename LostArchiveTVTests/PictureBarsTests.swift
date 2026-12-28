@@ -100,24 +100,61 @@ struct PictureBarsTests {
         let black = BarredPicture.letterbox.with { $0.light = 0 }
         let uneven = BarredPicture.letterbox.with { $0.picture = CGRect(x: 0, y: 40, width: 640, height: 260) }
         let thin = BarredPicture.letterbox.with { $0.picture = CGRect(x: 0, y: 6, width: 640, height: 348) }
-        let tiny = BarredPicture.letterbox.with { $0.picture = CGRect(x: 0, y: 130, width: 640, height: 100) }
+        let tiny = BarredPicture.letterbox.with { $0.picture = CGRect(x: 0, y: 150, width: 640, height: 60) }
         #expect(try evidence([], three(.letterbox)).crop == nil, "nothing of the file itself")
         #expect(try evidence([.letterbox], []).crop == nil)
         #expect(try evidence([.letterbox], [.letterbox, .letterbox]).crop == nil, "two are no proof")
         #expect(try evidence([.letterbox], [.letterbox, .letterbox, black, title]).crop == nil, "neither are a black one and a title")
-        #expect(try evidence([title], three(.letterbox)).crop == nil)
+        #expect(try evidence([title], three(.letterbox)).crop == nil, "three are too few without a lit one of the file itself")
         #expect(try evidence([.letterbox], three(.whole)).crop == nil)
         #expect(try evidence([.letterbox], three(.letterbox) + [.whole]).crop == nil, "one scene has another shape")
         for odd in [uneven, thin, tiny, .whole, black] {
-            let found = try evidence([odd], three(odd))
-            #expect(found.crop == nil && !found.showsBars, "\(odd.picture)")
+            #expect(try evidence([odd], three(odd) + three(odd)).crop == nil, "\(odd.picture)")
         }
+        // A lit picture without bars ends the matter, and nothing more is loaded
+        #expect(try !evidence([.whole], []).mayHaveBars && !evidence([thin], []).mayHaveBars)
+        #expect(try evidence([.letterbox], []).mayHaveBars && !evidence([.letterbox], [.whole]).mayHaveBars)
     }
 
     @Test
     func aDarkFilm_isFoundByItsLitScenes() throws {
         let black = BarredPicture.letterbox.with { $0.light = 0 }
         #expect(try evidence([black, .letterbox], [black, .letterbox, .letterbox, .letterbox, black]).crop != nil)
+    }
+
+    /// The picture that the film starts with says nothing then, but the small ones do. Their lines are larger, and so is what stays.
+    @Test
+    func aBlackStart_isNoReasonForTheWholeFile() throws {
+        let black = BarredPicture.letterbox.with { $0.light = 0 }
+        let title = black.with { $0.marks = [CGRect(x: 200, y: 150, width: 6, height: 40), CGRect(x: 300, y: 160, width: 6, height: 40)] }
+        for start in [black, title] {
+            let crop = try #require(try evidence([start], three(.letterbox) + three(.letterbox)).crop)
+            #expect(crop.x == 0 && crop.y <= 53.0 / 360 && crop.y > 44.0 / 360, "\(crop)")
+            #expect(abs(crop.aspect - 16.0 / 9) < 0.01)
+            #expect(try evidence([start], three(.letterbox) + three(.letterbox) + [.whole]).crop == nil)
+        }
+        // A bright mark in the bar of the file itself still counts
+        #expect(try evidence([black.with { $0.marks = [BarredPicture.text] }], three(.letterbox) + three(.letterbox)).crop == nil)
+    }
+
+    /// A picture that is a little out of the middle, and an upright video in a wide file.
+    @Test
+    func unevenAndWideBars_areCutToo() throws {
+        let uneven = BarredPicture.letterbox.with { $0.picture = CGRect(x: 0, y: 48, width: 640, height: 254) }
+        #expect(abs(try #require(try evidence([uneven], three(uneven)).crop).y - 46.0 / 360) < 1.01 / 360, "the smaller bar, on both sides")
+        let upright = BarredPicture.whole.with { $0.picture = CGRect(x: 219, y: 0, width: 202, height: 360) }
+        let crop = try #require(try evidence([upright], three(upright)).crop)
+        #expect(crop.y == 0 && crop.x <= 219.0 / 640 && crop.x > 215.0 / 640)
+    }
+
+    /// Issue #216: four lines more of the film, which a small picture shows as one of its own.
+    @Test
+    func aSceneThatIsALittleLarger_losesNothing() throws {
+        let film = BarredPicture.letterbox.with { $0.picture = CGRect(x: 0, y: 50, width: 640, height: 260) }
+        let scene = BarredPicture.letterbox.with { $0.picture = CGRect(x: 0, y: 46, width: 640, height: 268) }
+        let crop = try evidence([film], three(film) + [scene]).crop
+        #expect((crop?.y ?? 0) <= 46.0 / 360, "\(String(describing: crop))")
+        #expect(abs(try #require(try evidence([film], three(film)).crop).y - 48.0 / 360) < 1.01 / 360, "the size of their lines alone costs nothing")
     }
 
     /// Later pictures can only show more.

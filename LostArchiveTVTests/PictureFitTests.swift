@@ -30,6 +30,7 @@ struct PictureFitTests {
              size: CGSize(width: 1024, height: 700)),
         Case(name: "all sides", crop: PictureCrop(aspect: 854 / 480, x: 77 / 854, y: 90 / 480), area: sideways, size: CGSize(width: 874, height: 402)),
         Case(name: "upright video", crop: PictureCrop(aspect: 9 / 16, x: 0, y: 0.15), area: upright, size: CGSize(width: 323, height: 402)),
+        Case(name: "upright video in 16:9, upright", crop: PictureCrop(aspect: 16 / 9, x: 217 / 640, y: 0), area: upright, size: CGSize(width: 402, height: 402)),
         Case(name: "nothing known", crop: nil, area: sideways, size: nil),
     ]
 
@@ -85,10 +86,23 @@ struct PictureFitTests {
     @Test
     func whileSomebodyWatches_theSizeStays() {
         #expect(Self.old.next(Self.new, isCurrent: true, areStill: true, showsFilm: true) == Self.old)
-        #expect(Self.new.next(Self.old, isCurrent: true, areStill: true, showsFilm: true) == Self.new)
         // A swipe shows two pages
         #expect(Self.old.next(Self.new, isCurrent: false, areStill: false, showsFilm: true) == Self.old)
         #expect(Self.old.next(Self.new, isCurrent: false, areStill: false, showsFilm: false) == Self.old)
+    }
+
+    /// Then the app knows that it cuts off a part of the picture.
+    @Test
+    func aCropThatWasWrong_endsAlsoWhileSomebodyWatches() {
+        func shown(_ x: Double, _ y: Double) -> ShownCrop {
+            ShownCrop(file: "a.mp4", area: Self.sideways.size, crop: PictureCrop(aspect: 16 / 9, x: x, y: y))
+        }
+        #expect(Self.new.next(Self.old, isCurrent: true, areStill: true, showsFilm: true) == Self.old)
+        #expect(shown(0, 0.13).next(shown(0, 0.1), isCurrent: true, areStill: true, showsFilm: true) == shown(0, 0.1))
+        #expect(shown(0.1, 0.1).next(shown(0.2, 0.05), isCurrent: true, areStill: true, showsFilm: true) == shown(0.1, 0.05), "nothing grows")
+        #expect(shown(0.1, 0).next(shown(0, 0.1), isCurrent: true, areStill: true, showsFilm: true) == Self.old)
+        // Two pages are on screen, and at rest in a moment
+        #expect(Self.new.next(Self.old, isCurrent: true, areStill: false, showsFilm: true) == Self.new)
     }
 
     @Test

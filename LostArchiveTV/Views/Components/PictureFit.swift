@@ -34,7 +34,8 @@ struct ShownCrop: Equatable {
     var area = CGSize.zero
     var crop: PictureCrop?
 
-    /// While somebody watches, the video keeps its size. A crop that is found later waits until nobody can see the change.
+    /// While somebody watches, the video does not grow. A crop that is found later waits until nobody can see the change. But one that
+    /// turned out to cut off a part of the picture ends at once.
     ///
     /// - Parameters:
     ///   - offered: what is known now, for the place that the page has now.
@@ -43,7 +44,9 @@ struct ShownCrop: Equatable {
     func next(_ offered: ShownCrop, isCurrent: Bool, areStill: Bool, showsFilm: Bool) -> ShownCrop {
         // Another copy of the video can have other bars, and when the phone turns everything changes its size anyway
         if file != offered.file || area != offered.area { return offered }
-        return (isCurrent ? showsFilm : !areStill) ? self : offered
+        guard isCurrent ? showsFilm : !areStill else { return offered }
+        // The moving pages come to rest within a moment
+        return areStill ? ShownCrop(file: file, area: area, crop: crop?.limited(to: offered.crop)) : self
     }
 }
 

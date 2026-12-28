@@ -338,8 +338,9 @@ extension PlaybackQueue {
 
     /// The one on screen moves on, so its picture would be the wrong one later.
     func pictureHandler(for slot: QueueSlot) -> @MainActor (Data) -> Void {
-        { [weak self, weak slot] picture in
-            guard let self, let slot else { return }
+        // It comes a moment after it was taken. By then the slot can have gone on to another copy, which can have other bars.
+        { [weak self, weak slot, file = slot.video?.mp4File.name] picture in
+            guard let self, let slot, slot.video?.mp4File.name == file else { return }
             if slot === self.current { slot.measure(picture) } else { slot.picture = picture }
         }
     }

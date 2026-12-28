@@ -16,6 +16,13 @@ struct PictureCrop: Equatable, Sendable {
     var x: Double
     /// Black at the top and at the bottom, each.
     var y: Double
+
+    /// Cuts off no more than either of the two.
+    func limited(to other: PictureCrop?) -> PictureCrop? {
+        guard let other else { return nil }
+        let least = PictureCrop(aspect: other.aspect, x: min(x, other.x), y: min(y, other.y))
+        return least.x > 0 || least.y > 0 ? least : nil
+    }
 }
 
 /// The black bars of one picture, see docs/black_bars.md.
@@ -149,23 +156,26 @@ struct PixelBlock {
     /// that shape, where every fraction stays the same. In some the film keeps its shape, with dark grey around it. That grey is
     /// no bar of the film.
     func withoutPadding(for aspect: Double) -> PixelBlock {
+        guard let film = padded(for: aspect) else { return self }
+        let inner = film.rows.flatMap { row in film.columns.map { pixels[row * width + $0] } }
+        return PixelBlock(width: film.columns.count, height: film.rows.count, pixels: inner)
+    }
+
+    /// - Returns: where the film is in the grey, or nil when there is none.
+    func padded(for aspect: Double) -> (columns: Range<Int>, rows: Range<Int>)? {
         let shape = Double(width) / Double(height)
-        guard aspect > 0, abs(shape / aspect - 1) > 0.03 else { return self }
+        guard aspect > 0, abs(shape / aspect - 1) > 0.03 else { return nil }
         let isTall = shape < aspect
         let edge = Int((isTall ? (Double(height) - Double(width) / aspect) / 2 : (Double(width) - Double(height) * aspect) / 2).rounded())
         let columns = isTall ? 0..<width : edge..<width - edge, rows = isTall ? edge..<height - edge : 0..<height
-        guard edge >= 2 else { return self }
-        var inner: [UInt8] = [], outer: [Double] = []
+        guard edge >= 2 else { return nil }
+        var outer: [Double] = []
         for row in 0..<height {
-            for column in 0..<width {
-                let pixel = pixels[row * width + column]
-                if rows.contains(row), columns.contains(column) { inner.append(pixel) } else { outer.append(Double(pixel)) }
-            }
+            for column in 0..<width where !(rows.contains(row) && columns.contains(column)) { outer.append(Double(pixels[row * width + column])) }
         }
         let mean = outer.reduce(0, +) / Double(outer.count)
         let spread = (outer.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(outer.count)).squareRoot()
-        guard mean > Double(Self.darkest), spread < 2 else { return self }
-        return PixelBlock(width: columns.count, height: rows.count, pixels: inner)
+        return mean > Double(Self.darkest) && spread < 2 ? (columns, rows) : nil
     }
 
     private static let darkest = PictureBars.black

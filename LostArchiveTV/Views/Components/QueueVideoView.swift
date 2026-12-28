@@ -208,6 +208,14 @@ private struct StillFrameView: View {
                         .aspectRatio(contentMode: fills ? .fill : .fit)
                 }
                 .clipped()
+            } else if fills, let crop = slot.crop, let whole = picture.flatMap({ SmallStill.film(in: $0, ofShape: crop.aspect) }) {
+                Color.clear.overlay {
+                    Image(uiImage: whole)
+                        .resizable()
+                        .aspectRatio(crop.aspect, contentMode: .fill)
+                        .blur(radius: 5)
+                }
+                .clipped()
             } else if let picture {
                 Image(uiImage: picture)
                     .resizable()
