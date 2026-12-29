@@ -28,6 +28,10 @@ final class AssetShare {
     func note(_ bytes: Int64) { self.bytes = max(self.bytes, bytes) }
 }
 
+/// The player whose picture is on screen. Apart from the slot, or everything that observes a slot would be laid out again for it.
+@Observable @MainActor
+final class SlotDisplay { var player: ObjectIdentifier? }
+
 /// One video of a feed, from the moment it is planned until it leaves the queue.
 ///
 /// Only `PlaybackQueue` changes a slot. Views may observe it, for example to show `stillFrames` until `isReady`.
@@ -59,6 +63,9 @@ final class QueueSlot: ObservableObject, Identifiable {
     }
     /// Kept from landing to landing, so that going back continues where the user left.
     @Published var player: AVPlayer?
+    /// Reported by the page of the video.
+    let display = SlotDisplay()
+    var isOnDisplay: Bool { player.map { display.player == ObjectIdentifier($0) } ?? false }
     /// Loaded seconds ahead of the playhead.
     @Published var bufferedAhead = 0.0
     /// Slow to load. It keeps loading, but does not count as one of the videos kept ready.

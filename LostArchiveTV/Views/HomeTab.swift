@@ -5,7 +5,7 @@
 
 import SwiftUI
 
-/// The home feed, under the loading screen until the first video is there.
+/// The home feed. Until the first video is there, `ContentView` shows the loading animation on top of it.
 struct HomeTab: View {
     @ObservedObject var viewModel: VideoPlayerViewModel
     /// Another tab or screen is in front.
@@ -17,20 +17,10 @@ struct HomeTab: View {
             // Black background
             Color.black.ignoresSafeArea()
 
-            // Under the loading screen from the start: a player prepares its first picture only while it is in a view
+            // From the start: a player prepares its first picture only while it is in a view
             SwipeableVideoView(viewModel: viewModel)
-                .allowsHitTesting(!isStarting)
-                .accessibilityHidden(isStarting)
-
-            if isStarting {
-                Color.black.ignoresSafeArea()
-                LoadingView()
-            }
         }
         .hidesTabBarWithPlayerUI()
         .onChange(of: isCovered) { _, isCovered in ui?.set(.screen, isCovered) }
     }
-
-    /// No video has been on screen yet.
-    private var isStarting: Bool { viewModel.isInitializing && viewModel.errorMessage == nil }
 }
