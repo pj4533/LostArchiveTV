@@ -38,7 +38,6 @@ final class FilmSessions {
     private let server: MediaServer
     private let conditions: @Sendable () -> AsyncStream<NetworkConditions>
     private let turns: ConverterTurn
-    private let pieceBytes: Int?
     private var entries: [Key: Entry] = [:]
     private var care: Task<Void, Never>?
     private var network: Task<Void, Never>?
@@ -60,17 +59,14 @@ final class FilmSessions {
     /// Announced in steps, so that the queues do not plan anew for every picture more or less.
     private static let converterStep: Int64 = 8_000_000
 
-    /// - Parameters:
-    ///   - turns: lets one film at a time convert its pictures.
-    ///   - pieceBytes: how much each film keeps of its pieces. Nil in the app: then the kinds of films decide.
+    /// - Parameter turns: lets one film at a time convert its pictures.
     init(store: RangeStore = .shared, server: MediaServer = .shared,
          conditions: @escaping @Sendable () -> AsyncStream<NetworkConditions> = { ConnectivityMonitor.conditions() },
-         turns: ConverterTurn = .shared, pieceBytes: Int? = nil) {
+         turns: ConverterTurn = .shared) {
         self.store = store
         self.server = server
         self.conditions = conditions
         self.turns = turns
-        self.pieceBytes = pieceBytes
     }
 
     deinit {
@@ -116,16 +112,16 @@ final class FilmSessions {
 
     private func film(_ file: StoreFile, _ method: PlaybackMethod, start: Double, statedSeconds: Double?) -> (any PlayableFilm)? {
         switch method {
-        case .indexed: return IndexedSession(file, store: store, keptBytes: pieceBytes ?? IndexedSession.keptBytes)
+        case .indexed: return IndexedSession(file, store: store)
         case .packagedCopy:
             #if canImport(Packager)
-            return PackagedFilm(file, start: start, statedSeconds: statedSeconds, store: store, keptBytes: pieceBytes ?? PackagedFilm.keptBytes, turns: turns)
+            return PackagedFilm(file, start: start, statedSeconds: statedSeconds, store: store, turns: turns)
             #else
             return nil
             #endif
         case .packagedConvert:
             #if canImport(Packager)
-            return PackagedFilm(file, start: start, statedSeconds: statedSeconds, store: store, keptBytes: pieceBytes ?? PackagedFilm.keptBytes, converts: true, turns: turns)
+            return PackagedFilm(file, start: start, statedSeconds: statedSeconds, store: store, converts: true, turns: turns)
             #else
             return nil
             #endif

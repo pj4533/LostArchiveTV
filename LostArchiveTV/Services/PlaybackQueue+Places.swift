@@ -113,40 +113,7 @@ extension PlaybackQueue {
 
     /// Where another slot can start from what this one has loaded: where it was left, because there is a picture of that, else where it began.
     private func loadedPlace(_ slot: QueueSlot) -> Double? {
-        guard slot.holdsData, hasLoaded(slot), let place = slot.isPrimed ? slot.primedTime : slot.loadedFrom ?? slot.lastReading?.time else { return nil }
-        return !slot.isStored || holdsPieces(slot, from: place) ? place : nil
-    }
-
-    // MARK: - Places in one film
-
-    /// Whether a film has in memory what a player needs to start there.
-    func holdsPieces(_ slot: QueueSlot, from place: Double) -> Bool {
-        guard let stretch = slot.session?.stretch(from: place) else { return false }
-        return stretch.reachesEnd || stretch.pieces >= PieceLedger.Stretch.neededPieces
-    }
-
-    /// All places in a film share the memory for its pieces, see `KeptPlaces`. Those beyond what fits would only push out the nearer ones.
-    func fittingInFilms(_ stock: [QueueSlot], after nearest: [QueueSlot]) -> [QueueSlot] {
-        var counts: [ObjectIdentifier: Int] = [:]
-        for slot in (current.map { [$0] } ?? []) + nearest { if let session = slot.session { counts[ObjectIdentifier(session), default: 0] += 1 } }
-        return stock.filter { slot in
-            guard let session = slot.session else { return true }
-            let count = counts[ObjectIdentifier(session), default: 0]
-            guard count < session.fittingPlaces ?? .max else { return false }
-            counts[ObjectIdentifier(session)] = count + 1
-            return true
-        }
-    }
-
-    /// - Parameter slots: all that wait, the most urgent first.
-    func tellPlaces(_ slots: [QueueSlot]) {
-        let slots = (current.map { [$0] } ?? []) + slots, films = slots.compactMap(\.session)
-        // One place is what a film keeps anyway
-        for (id, places) in Dictionary(grouping: slots.filter { $0.session != nil }, by: { $0.session.map(ObjectIdentifier.init) }) where allSlots.filter({ $0.session.map(ObjectIdentifier.init) == id }).count > 1 {
-            films.first { ObjectIdentifier($0) == id }?.keep(places: places.map { slot in
-                guard slot.player != nil else { return startPlace(of: slot) }
-                return slot.isPositioned ? slot.lastReading?.time ?? slot.startTime : slot.startTime
-            })
-        }
+        guard slot.holdsData, hasLoaded(slot) else { return nil }
+        return slot.isPrimed ? slot.primedTime : slot.loadedFrom ?? slot.lastReading?.time
     }
 }

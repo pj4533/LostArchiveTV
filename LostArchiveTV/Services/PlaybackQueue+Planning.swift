@@ -211,10 +211,7 @@ extension PlaybackQueue {
         let wanted = shortageBegan != nil ? [] : interleave(stockWindow(upcoming, depth.travel, finishing: widest),
                                                             stockWindow(passed, depth.other, finishing: widest), isEven: false)
             .filter { !liveIDs.contains($0.id) }
-        let (paid, keptData) = affordable(wanted, others: interleave(upcoming, passed, isEven: false))
-        let nearest = interleave(leading.load + leading.keep, following.load + following.keep)
-        let stock = fittingInFilms(paid, after: nearest)
-        defer { tellPlaces(nearest + stock) }
+        let (stock, keptData) = affordable(wanted, others: interleave(upcoming, passed, isEven: false))
 
         let lookups = upcoming.prefix(max(leading.load.count, depth.travel) + configuration.extraResolved)
         let lookedUp = Set((lookups + stock).map(\.id))
@@ -357,16 +354,14 @@ extension PlaybackQueue {
         ledger.count(configuration.films)
     }
 
-    /// After a memory warning the pieces of a film without a player are gone, see `FilmSessions.memoryIsTight()`. And where several
-    /// places show one film, it can have given up those of one place for another. Such a slot is primed in name only, and has to load
-    /// again, mostly from disk.
+    /// After a memory warning the pieces of a film without a player are gone, see `FilmSessions.memoryIsTight()`. It is primed in
+    /// name only, and has to load again, mostly from disk.
     private func forgetEmptyMarks() {
         for slot in behind + ahead where isPrimedInNameOnly(slot) { slot.isPrimed = false }
     }
 
     private func isPrimedInNameOnly(_ slot: QueueSlot) -> Bool {
-        guard slot.isStored, slot.isPrimed, slot.state == .idle else { return false }
-        return memory != .normal && slot.session?.heldBytes ?? 0 == 0 || slot.hadPieces && !holdsPieces(slot, from: startPlace(of: slot))
+        memory != .normal && slot.isStored && slot.isPrimed && slot.state == .idle && slot.session?.heldBytes ?? 0 == 0
     }
 
     /// All players, also those of second attempts from another server.

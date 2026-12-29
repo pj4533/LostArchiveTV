@@ -214,8 +214,6 @@ final class QueueSlot: ObservableObject, Identifiable {
     var heldBytes: Int64 = 0
     /// Set when other slots use, or have used, the same asset.
     var assetShare: AssetShare?
-    /// The film had what a player needs when this one was primed. It can lose that again, for other places.
-    var hadPieces = false
     /// How much its first seconds took, for the decision whether it fits in again. Not what it grew to while it had a player:
     /// that made a video that was watched look five times as large as it would be when it loads again.
     var knownBytes: Int64?
@@ -366,7 +364,6 @@ final class QueueSlot: ObservableObject, Identifiable {
         primedTime = time
         loadedFrom = resumeTime == nil ? time : nil
         picture = other.isPrimed && other.primedTime == time ? other.picture : nil
-        hadPieces = source.isStored
         isPrimed = true
     }
 
@@ -376,7 +373,6 @@ final class QueueSlot: ObservableObject, Identifiable {
         isSlim = false
         heldBytes = 0
         assetShare = nil
-        hadPieces = false
         if player == nil, bufferedAhead != 0 { bufferedAhead = 0 }
         primedTime = nil
         loadedFrom = nil

@@ -54,7 +54,6 @@ extension PlaybackQueue {
     func markPrimed(_ slot: QueueSlot, at time: Double) {
         slot.primedTime = time
         slot.isPrimed = true
-        slot.hadPieces = slot.isStored && holdsPieces(slot, from: time)
         noteBeginning(slot, time)
     }
 

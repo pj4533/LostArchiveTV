@@ -95,16 +95,6 @@ final class PieceLedger: Sendable {
         state.withLock { $0.ends.isEmpty ? nil : Self.piece(at: seconds, $0) }
     }
 
-    /// The pieces that a start at this moment takes, whether they are there or not.
-    func needed(from seconds: Double) -> Range<Int> {
-        state.withLock { state in
-            guard !state.ends.isEmpty else { return 0..<0 }
-            let first = Self.piece(at: seconds, state)
-            let last = state.ends[first...].firstIndex { $0 - max(0, seconds) >= SlotReadiness.neededSeconds } ?? state.ends.endIndex - 1
-            return first..<min(max(last + 1, first + Stretch.neededPieces), state.ends.endIndex)
-        }
-    }
-
     func stretch(from seconds: Double) -> Stretch {
         state.withLock { state in
             guard !state.ends.isEmpty else { return Stretch(isAwaited: true) }

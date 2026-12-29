@@ -47,11 +47,11 @@ struct StartPlaceTests {
     ///   - start: the same for every lookup, as for a favorite. Nil is a new one for each.
     ///   - stated: the length by the metadata, when it is not that of the film.
     private func scene(_ source: FeedSource, method: PlaybackMethod = .direct, start: Double? = nil, behaviour: String = "ok", stated: Double? = nil,
-                       seconds clip: Double = 120, pieceBytes: Int? = nil, picks: StartPlaces? = nil,
+                       seconds clip: Double = 120, picks: StartPlaces? = nil,
                        configure: (inout PlaybackQueue.Configuration) -> Void = { _ in }) async throws -> Scene {
         let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: clip))
         let long = method == .direct ? nil : try await RepeatedFilm.long()
-        let films = if let long { try await FilmScene(content: long.data, pieceBytes: pieceBytes) } else { FilmScene?.none }
+        let films = if let long { try await FilmScene(content: long.data) } else { FilmScene?.none }
         let mirror = try films?.web.url(), seconds = long?.seconds ?? clip, starts = Starts()
         let file = ArchiveFile(name: "film.mp4", format: "h.264", size: nil, length: "\(stated ?? seconds)")
         var configuration = PlaybackQueue.Configuration.quick
@@ -400,37 +400,6 @@ struct StartPlaceTests {
     }
 
     // MARK: - One film for all
-
-    /// A place counted as loaded although its pieces had made room for others.
-    @Test(arguments: [PlaybackMethod.indexed, .packagedCopy]) func primedPlacesOfOneFilm_stillHaveTheirPieces_alsoAfterQuickFlicks(method: PlaybackMethod) async throws {
-        #if !canImport(Packager)
-        if method == .packagedCopy { return }
-        #endif
-        // Not even half of the stock fits into that
-        let most = 100_000, scene = try await scene(Self.preset(["only"]), method: method, pieceBytes: most), queue = scene.queue
-        defer { scene.end() }
-        queue.start()
-        func primed() -> [QueueSlot] { (queue.ahead + queue.behind).filter { $0.state == .idle && $0.isPrimed } }
-        func isTrue() -> Bool { primed().allSatisfy { queue.holdsPieces($0, from: queue.startPlace(of: $0)) } }
-        for round in 0..<3 {
-            _ = try await landing(queue)
-            await eventually("the next ones are there") { queue.ahead.prefix(3).allSatisfy(\.isSwipeReady) && isTrue() }
-            // It must come to an end, and not go on for ever with each place pushing out another
-            var numbers: [Int] = [], since = Date()
-            await eventually("nothing is made again, in round \(round)", within: 8) {
-                let new = queue.allSlots.map(\.loadNumber)
-                if new != numbers || queue.allSlots.contains(where: \.isLoading) { (numbers, since) = (new, Date()) }
-                return Date().timeIntervalSince(since) > 1.5
-            }
-            #expect((queue.current?.session?.heldBytes ?? .max) < Int64(most * 5 / 4), "\(queue.current?.session?.heldBytes ?? 0)")
-            for _ in 0..<3 {
-                queue.advance()
-                let slot = try #require(queue.current)
-                #expect(slot.isReady || slot.isPrimed && queue.holdsPieces(slot, from: queue.startPlace(of: slot)), "\(slot.landingState)")
-                try await Task.sleep(for: .milliseconds(500))
-            }
-        }
-    }
 
     /// The stock waits while the film makes pieces for a player. When that ended without a change for the player, nobody said so.
     @Test func stockGoesOn_afterAPlayerHadToWaitForNothing() async throws {

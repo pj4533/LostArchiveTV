@@ -124,9 +124,10 @@ preset with one video always started at the same moment (#222).
   the rest. No more than 4 places use one asset (`mostPlaces`). `AssetShare` knows its bytes: every player reports what the whole
   asset has downloaded, also through other players, but a slot without one knows only what was there until it lost its player.
 - **A film from the byte store** has one session for all places. They are prepared one after the other, so that the video on screen
-  never waits for more than one of them. All of them share the memory for its pieces, 12 or 16 MB, which is often less than the stock
-  needs. The queue tells the film its places, the most urgent first, and those at the end lose their pieces first (`KeptPlaces`). They
-  do not count as primed any more, and only as many are prepared as fit (`fittingPlaces`). Before, a primed slot could be empty.
+  never waits for more than one of them. They also share the memory for its pieces, 12 or 16 MB, which is often less than the stock
+  needs, so a primed place may have lost its pieces. That is no harm: its bytes are on disk, and the pieces are made again when a slot
+  nearby gets its player. Keeping the pieces of the next places, and making lost ones again early, was tried for #222 and left out:
+  it was a lot of code, and swipes in the app were no faster with it.
 
 **Random, but not the same again.** Playing begins at a keyframe, and archive films have one every 3 to 10 seconds. So in a video of a
 minute one start in five looked like the one before. `StartPlaces` keeps a new start away from the last three of the same video: by a
@@ -136,6 +137,8 @@ quarter of the possible places from the last one, but no more than 15 seconds. A
 one before within 3 seconds (`borrowsWithin`) and the next slot has nothing loaded, it starts from a place of the same video that is
 loaded (`borrowPlace()`, `EVT place_borrowed`): the one that was shown longest ago, and the one just shown only if there is no other.
 Whoever watches for longer always gets a new place, also when that has to load.
+Measured with one indexed film from archive.org and a swipe a second, in four pairs of runs: without borrowing 33 of 132 landings never
+showed a moving picture before the next swipe, with it none, and the slowest took 0.4 seconds. How often it happens depends on the server.
 
 ### Who may keep a player
 

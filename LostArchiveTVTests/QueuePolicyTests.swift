@@ -184,24 +184,3 @@ struct StartPlacesTests {
         }
     }
 }
-
-struct KeptPlacesTests {
-    private let pieces = (0..<10).map { (piece: $0, bytes: 10) }
-
-    @Test func lastPlaces_goBeforeTheNearOnes_andTheirNumberIsKnown() {
-        var kept = KeptPlaces()
-        kept.places = [8, 0, 4]
-        let needed = { (place: Double) in Int(place)..<Int(place) + 2 }
-        #expect(kept.surplus(of: pieces, most: 100, spared: { _ in false }, needed: needed) == [])
-        #expect(kept.surplus(of: pieces, most: 60, spared: { _ in false }, needed: needed) == [2, 3, 6, 7])
-        #expect(kept.fitting == nil)
-        #expect(kept.surplus(of: pieces, most: 45, spared: { _ in false }, needed: needed) == [2, 3, 6, 7, 4, 5])
-        #expect(kept.fitting == 2)
-        // What the player on screen needs goes last
-        #expect(kept.surplus(of: pieces, most: 45, spared: { (2...3).contains($0) }, needed: needed) == [6, 7, 4, 5, 0, 1])
-        #expect(kept.fitting == 1)
-        // There is room again
-        _ = kept.surplus(of: Array(pieces.prefix(2)), most: 100, spared: { _ in false }, needed: needed)
-        #expect(kept.fitting == 2)
-    }
-}
