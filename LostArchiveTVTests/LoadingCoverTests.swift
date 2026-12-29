@@ -15,11 +15,12 @@ extension QueueSuites.PlayerAccessibilityTests {
     private func isLoading(_ window: UIWindow) -> Bool { labels(window).contains(Self.animation) }
 
     /// A queue whose videos arrive when the gate opens.
-    private func makeQueue(_ gate: ResponseGate, connectivity: AsyncStream<NetworkConditions>? = nil) async throws -> PlaybackQueue {
+    private func makeQueue(_ gate: ResponseGate, source: (any FeedSource)? = nil,
+                           connectivity: AsyncStream<NetworkConditions>? = nil) async throws -> PlaybackQueue {
         let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30))
         var configuration = PlaybackQueue.Configuration.quick
         configuration.lookupDeadline = 30
-        return PlaybackQueue(source: countingSource(), configuration: configuration,
+        return PlaybackQueue(source: source ?? countingSource(), configuration: configuration,
                              connectivity: connectivity ?? AsyncStream { $0.yield(NetworkConditions()) }) {
             await gate.wait()
             return try await library.resolve($0)
@@ -113,6 +114,32 @@ extension QueueSuites.PlayerAccessibilityTests {
         }
     }
 
+    /// As after a while in the background: there is a current video, but it is not ready, and neither an error nor the player's
+    /// picture would end the animation. A list is used because its first video is the current one before it is ready.
+    @Test
+    func home_videoThatIsNotReadyAnyMore_doesNotKeepTheAnimation() async throws {
+        try await withAccessibility {
+            // Arrange
+            let gate = ResponseGate()
+            let queue = try await makeQueue(gate, source: ListFeedSource(items: { identifiers(["a", "b", "c"]) }))
+            let window = try openWindow(ContentView(homeQueue: queue), size: nil)
+            defer {
+                close(window)
+                queue.endSession()
+            }
+
+            // Act
+            await eventually("the animation, over a video that is not ready") { labels(window) == [Self.animation] && queue.current != nil }
+
+            // Assert
+            await eventually("the player can be used", within: 9) { !isLoading(window) && labels(window).contains("Search") }
+            #expect(queue.current?.isReady == false)
+            await gate.open()
+            await eventually("plays") { queue.isPlayingCurrent }
+            #expect(!isLoading(window))
+        }
+    }
+
     @Observable @MainActor
     fileprivate final class Phase {
         var phase = FirstSignalPhase.waiting
@@ -152,26 +179,30 @@ extension QueueSuites.PlayerAccessibilityTests {
         await eventually("gone", within: 2) { model.phase == .finished }
     }
 
-    /// Another tab can be tapped as soon as the animation opens.
-    @Test
-    func animation_leftWhileItOpens_isOver() async throws {
-        // Arrange
-        let queue = try await makeQueue(ResponseGate()), model = Phase()
-        let window = try openWindow(Covered(model: model, queue: queue), size: nil)
-        defer {
-            close(window)
-            queue.endSession()
+    /// Another tab can be tapped as soon as the animation opens, or even in the same moment.
+    @Test(arguments: [false, true])
+    func animation_leftWhileItOpens_isOver(inTheSameMoment: Bool) async throws {
+        try await withAccessibility {
+            // Arrange
+            let queue = try await makeQueue(ResponseGate()), model = Phase()
+            let window = try openWindow(Covered(model: model, queue: queue), size: nil)
+            defer {
+                close(window)
+                queue.endSession()
+            }
+            await eventually("the animation") { isLoading(window) }
+
+            // Act
+            model.phase = .revealing
+            if !inTheSameMoment { try await Task.sleep(for: .milliseconds(150)) }
+            #expect(model.phase == .revealing)
+            model.isShown = false
+
+            // Assert
+            await eventually("over", within: 1) { model.phase == .finished }
+            model.isShown = true
+            await always("not once more", for: 0.6) { !isLoading(window) }
         }
-        await eventually("the animation") { isLoading(window) }
-
-        // Act
-        model.phase = .revealing
-        model.isShown = false
-
-        // Assert
-        await eventually("over", within: 0.4) { model.phase == .finished }
-        model.isShown = true
-        await always("not once more", for: 0.6) { !isLoading(window) }
     }
 
     // MARK: - Lists

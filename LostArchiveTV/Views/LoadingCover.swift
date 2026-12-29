@@ -52,15 +52,14 @@ private struct LoadingCover: ViewModifier {
                 if isVisible {
                     FirstSignalView(revealing: phase == .revealing, theme: theme)
                         .background { if let queue { QueueWatch(queue: queue, phase: $phase).allowsHitTesting(false) } }
-                        .task(id: phase) {
-                            guard phase == .revealing else { return }
-                            do { try await Task.sleep(for: .milliseconds(550)) } catch { return }
-                            phase = .finished
-                        }
                 }
             }
-            // It would open once more when the user returns
-            .onChange(of: isShown) { if !isShown, phase == .revealing { phase = .finished } }
+            // Not in the overlay: it also ends when another tab is opened meanwhile, or it would open once more on the way back
+            .task(id: phase) {
+                guard phase == .revealing else { return }
+                do { try await Task.sleep(for: .milliseconds(550)) } catch { return }
+                phase = .finished
+            }
     }
 }
 
