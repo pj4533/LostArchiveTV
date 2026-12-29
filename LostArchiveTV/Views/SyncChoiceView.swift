@@ -12,6 +12,8 @@ struct SyncChoiceView: View {
     @State private var choice = SyncChoice.merge
     /// The replacing choice that is being confirmed, with the numbers that are on screen
     @State private var confirmation: Confirmation?
+    /// What was asked last. It stays on the sheet while that closes after an answer, when nothing is asked any more.
+    @State private var lastOffer: ICloudSync.Offer?
 
     private struct Confirmation {
         let choice: SyncChoice
@@ -22,7 +24,7 @@ struct SyncChoiceView: View {
     var body: some View {
         NavigationStack {
             Group {
-                switch sync.offer {
+                switch sync.offer ?? lastOffer {
                 case .looking, nil: looking
                 case .nothingFound: nothingFound
                 case .ask(let preview) where preview.isIncomplete: incomplete(preview)
@@ -33,6 +35,8 @@ struct SyncChoiceView: View {
                     }
                 }
             }
+            .allowsHitTesting(sync.offer != nil)
+            .onReceive(sync.$offer) { if let offer = $0 { lastOffer = offer } }
             .navigationTitle("iCloud Sync")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

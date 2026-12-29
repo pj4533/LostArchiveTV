@@ -241,7 +241,7 @@ final class ICloudSync: ObservableObject {
             return
         }
         becomeOff()
-        notice = nil
+        notice = SyncTexts.turnedOff(kind: kind)
     }
 
     private func becomeOff() {
@@ -267,7 +267,6 @@ final class ICloudSync: ObservableObject {
         preferences.replaceStoredData(copy.presets)
         presets.reload()
         favorites.replaceStoredData(copy.favorites)
-        loadCopies()
         notice = "The copy was put back. iCloud Sync is off."
     }
 
@@ -314,6 +313,8 @@ final class ICloudSync: ObservableObject {
             new.waitingSince = pause == .waiting ? new.waitingSince ?? now() : nil
             save(new, evenInMemoryOnly: true)
             hold = nil
+            // What the last cycle said is not known any more
+            notice = nil
             // A question about another library can wait. While turning on again, the user is looking at the offer.
             if case .on = status { offer = nil }
             if case .choose = status { offer = nil }
@@ -342,7 +343,7 @@ final class ICloudSync: ObservableObject {
             let today = now().formatted(.iso8601.year().month().day())
             // Small removals come all the time, so the copy of the day is enough for them
             if !changes.presetsRemoved.isEmpty || !changes.presetsJoined.isEmpty || changes.removals.count >= 10 || newMemory.lastCopyDay != today {
-                copy = Copy(kind: .routine, reason: SyncTexts.Reason.removal)
+                copy = Copy(kind: .routine, reason: changes.removesSomething ? SyncTexts.Reason.removal : SyncTexts.Reason.joining)
                 newMemory.lastCopyDay = today
             }
         }
@@ -401,7 +402,7 @@ final class ICloudSync: ObservableObject {
         offer = nil
         foreignSince = nil
         write(pages, of: new, isUrgent: true)
-        notice = SyncTexts.done(outcome.here)
+        notice = SyncTexts.done(choice, outcome, kind: kind)
     }
 
     /// The user has answered the question about another library.
@@ -495,6 +496,8 @@ final class ICloudSync: ObservableObject {
             logger.error("No copy could be kept: \(error.localizedDescription)")
             throw Failure.noCopy
         }
+        // The screen lists them, and this one may be what the user is looking for
+        loadCopies()
     }
 
     /// What iCloud had, before the lists of this device take its place.
@@ -508,6 +511,7 @@ final class ICloudSync: ObservableObject {
             logger.error("No copy of iCloud could be kept: \(error.localizedDescription)")
             throw Failure.noCopy
         }
+        loadCopies()
     }
 
     /// - Parameter evenInMemoryOnly: For what must count even when the file can't be written: a deletion of the user, or a pause.
@@ -648,6 +652,7 @@ final class ICloudSync: ObservableObject {
             arrived = nil
             hold = nil
             offer = nil
+            notice = nil
             status = .paused(.account)
         }
     }

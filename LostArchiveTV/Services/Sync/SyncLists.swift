@@ -130,13 +130,15 @@ extension SyncLists {
 // MARK: - Changing a State
 
 extension SyncState {
-    /// What happens to presets that the app has made by itself
+    /// What happens to presets that the app has made by itself, while nobody has put anything into them
     enum Seeds {
         /// They are treated like any other preset
         case keep
-        /// An untouched ALF stays away when the state knows about one that was deleted
+        /// They change nothing in a preset that the state has
+        case giveWay
+        /// And an ALF stays away when the state knows about one that was deleted
         case skipKnown
-        /// They are only kept when the state has them too
+        /// And they are only kept when the state has them too
         case leaveOut
     }
 
@@ -145,10 +147,12 @@ extension SyncState {
     /// - Parameters:
     ///   - incoming: What a cycle was bringing when it was stopped. It is no edit of the user either.
     ///   - everything: Adds every item again, so that no removal that has not seen this device can take it.
+    /// - Returns: The ids of the presets that were left out, see `Seeds`
+    @discardableResult
     mutating func absorb(_ lists: SyncLists, base: SyncState, incoming: SyncState?, ticker: inout Ticker,
-                         everything: Bool, seeds: Seeds) {
-        for preset in lists.presets {
-            absorb(preset, base: base, incoming: incoming, ticker: &ticker, everything: everything, seeds: seeds)
+                         everything: Bool, seeds: Seeds) -> Set<String> {
+        let leftOut = lists.presets.filter { preset in
+            !absorb(preset, base: base, incoming: incoming, ticker: &ticker, everything: everything, seeds: seeds)
         }
         // The list has the newest first
         for favorite in lists.favorites.reversed() {
@@ -163,24 +167,26 @@ extension SyncState {
             entry.presence.add(stamp)
             favorites[key] = entry
         }
+        return Set(leftOut.map(\.id))
     }
 
+    /// - Returns: False when the preset was left out
     private mutating func absorb(_ preset: FeedPreset, base: SyncState, incoming: SyncState?, ticker: inout Ticker,
-                                 everything: Bool, seeds: Seeds) {
+                                 everything: Bool, seeds: Seeds) -> Bool {
         let key = preset.id
         let isKnown = base.hasPreset(key) || incoming?.hasPreset(key) == true
-        switch seeds {
-        case .keep:
-            break
-        case .skipKnown:
-            if SyncSeed.isUntouchedALF(preset), presets[key] != nil, !isKnown { return }
-        case .leaveOut:
-            if SyncSeed.isUntouched(preset), !hasPreset(key) { return }
+        if seeds != .keep, !isKnown, SyncSeed.isUntouched(preset) {
+            // The app made it, so it is no edit of what somebody has made of the same preset
+            if hasPreset(key) || seeds == .leaveOut { return false }
+            if seeds == .skipKnown, SyncSeed.isUntouchedALF(preset), presets[key] != nil { return false }
         }
 
-        let earlier = [base.presets[key], incoming?.presets[key]].compactMap { $0 }
-        var isChanged = everything || !(isKnown || hasPreset(key))
         var entry = presets[key] ?? PresetEntry(name: preset.name, stamp: ticker.next())
+        // The preset was deleted and is made again under its id. What it held then was deleted with it.
+        let isBack = !isKnown && presets[key] != nil && !entry.presence.isPresent
+        if isBack { entry.removeContents() }
+        let earlier = isBack ? [] : [base.presets[key], incoming?.presets[key]].compactMap { $0 }
+        var isChanged = everything || !(isKnown || entry.presence.isPresent)
 
         if entry.name.value != preset.name, !earlier.contains(where: { $0.name.value == preset.name }) {
             entry.name = Field(value: preset.name, stamp: ticker.next())
@@ -203,6 +209,7 @@ extension SyncState {
         // An edit beats a deletion that has not seen it
         if isChanged { entry.presence.add(ticker.next()) }
         presets[key] = entry
+        return true
     }
 
     /// Marks something as removed. An item that is not known has no additions, so nothing happens.
@@ -297,24 +304,10 @@ extension SyncState {
     mutating func match(_ lists: SyncLists, renaming: Bool, ticker: inout Ticker) {
         let wanted = lists.presetContents
         for (id, entry) in presets where entry.presence.isPresent {
-            guard let preset = wanted[id] else {
+            if let preset = wanted[id] {
+                match(id, preset, renaming: renaming, ticker: &ticker)
+            } else {
                 remove(.preset(id))
-                continue
-            }
-            if renaming || entry.name.value != preset.name {
-                presets[id]?.name = Field(value: preset.name, stamp: ticker.next())
-            }
-            for name in entry.presentCollections.subtracting(preset.collections) {
-                remove(.collection(name, preset: id))
-            }
-            for (identifier, video) in entry.presentVideos {
-                if let wantedVideo = preset.videos[identifier] {
-                    if wantedVideo != video {
-                        presets[id]?.videos[identifier]?.field = Field(value: wantedVideo, stamp: ticker.next())
-                    }
-                } else {
-                    remove(.video(identifier, preset: id))
-                }
             }
         }
 
@@ -332,7 +325,35 @@ extension SyncState {
     }
 }
 
+extension SyncState {
+    /// Makes one preset say exactly `preset`, of which everything must already be present.
+    mutating func match(_ id: String, _ preset: SyncLists.PresetContent, renaming: Bool, ticker: inout Ticker) {
+        guard let entry = presets[id] else { return }
+        if renaming || entry.name.value != preset.name {
+            presets[id]?.name = Field(value: preset.name, stamp: ticker.next())
+        }
+        for name in entry.presentCollections.subtracting(preset.collections) {
+            remove(.collection(name, preset: id))
+        }
+        for (identifier, video) in entry.presentVideos {
+            if let wantedVideo = preset.videos[identifier] {
+                if wantedVideo != video {
+                    presets[id]?.videos[identifier]?.field = Field(value: wantedVideo, stamp: ticker.next())
+                }
+            } else {
+                remove(.video(identifier, preset: id))
+            }
+        }
+    }
+}
+
 extension PresetEntry {
+    /// Marks every video and collection as removed
+    mutating func removeContents() {
+        for name in collections.keys { collections[name]?.remove() }
+        for identifier in videos.keys { videos[identifier]?.presence.remove() }
+    }
+
     /// A video that comes back after it was removed gets new details, one that is there keeps its own.
     mutating func addVideo(_ identifier: String, _ video: SyncedVideo, stamp: Stamp) {
         var entry = videos[identifier] ?? Entry(presence: Presence(), field: Field(value: video, stamp: stamp))

@@ -238,23 +238,27 @@ enum SyncCycle {
         var merged = memory.state.joined(mine.state)
         if let incoming = memory.incoming { merged.join(incoming) }
         var ticker = Ticker(after: merged, now: now, device: memory.device)
-        merged.absorb(lists, base: memory.state, incoming: memory.incoming, ticker: &ticker, everything: false, seeds: .skipKnown)
+        let leftOut = merged.absorb(lists, base: memory.state, incoming: memory.incoming, ticker: &ticker, everything: false,
+                                    seeds: .skipKnown)
         var new = merged.lists(keeping: lists)
+        // A preset that the app has just made here says nothing, so what another device has made of it is no removal
+        var own = lists
+        own.presets.removeAll { leftOut.contains($0.id) && SyncSeed.isUntouched($0) && merged.hasPreset($0.id) }
 
-        guard unexplainedLosses(from: lists, to: new, state: merged) == 0 else {
+        guard unexplainedLosses(from: own, to: new, state: merged) == 0 else {
             memory.pause = .unexplainedLoss
             return .stop(.unexplainedLoss, memory: memory)
         }
 
         var window = memory.window ?? SyncWindow(lists: lists, now: now)
         if abs(now.timeIntervalSince(window.since)) > windowLength { window = SyncWindow(lists: lists, now: now) }
-        let joins = merged.joins(from: lists, to: new)
-        var removes = SyncChanges(from: lists, to: new, joins: joins)
+        let joins = merged.joins(from: own, to: new)
+        var removes = SyncChanges(from: own, to: new, joins: joins)
         switch answer {
         case .keep:
             for removal in removes.removals + window.removed { merged.revive(removal, ticker: &ticker) }
             new = merged.lists(keeping: lists)
-            removes = SyncChanges(from: lists, to: new, joins: merged.joins(from: lists, to: new))
+            removes = SyncChanges(from: own, to: new, joins: merged.joins(from: own, to: new))
             window = SyncWindow(lists: new, now: now)
         case .remove:
             window = SyncWindow(lists: new, now: now)

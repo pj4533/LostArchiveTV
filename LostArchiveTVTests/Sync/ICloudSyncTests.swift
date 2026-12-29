@@ -140,12 +140,16 @@ struct ICloudSyncTests {
 
         try await phone.join(.useDevice)
         #expect(phone.lists.favoriteNames == ["both", "f1", "f2"])
+        #expect(phone.sync.notice == "iCloud gets the 2 presets and 3 favorites of this iPhone in place of what it had. "
+            + "Your other devices follow. One that would lose a lot asks first.")
         #expect(phone.copies.contains { $0.reason.contains("from iCloud") && $0.counts == SyncCounts(presets: 2, favorites: 2) })
         exchange(pad, phone)
 
         #expect(pad.lists.sameContent(as: phone.lists))
         #expect(pad.lists.named("Boats").isEmpty)
         #expect(pad.copies.contains { $0.kind == .routine && $0.presets == before.presets && $0.favorites == before.favorites })
+        // The screen of sync may be open at this moment, and this copy is what its user looks for
+        #expect(pad.sync.copies.contains { $0.reason == SyncTexts.Reason.removal })
     }
 
     /// A new phone. Settings has already made its ALF preset there.
@@ -644,6 +648,7 @@ struct ICloudSyncTests {
 
         phone.cloud.download(from: FakeAccount(), reason: .account)
         #expect(phone.sync.status == .paused(.account))
+        #expect(phone.sync.notice == nil, "What it said about iCloud is not known any more")
         #expect(phone.sync.needsAttention)
         phone.sync.cycle(.user)
         phone.launch()
@@ -714,9 +719,11 @@ struct ICloudSyncTests {
         phone.sync.cycle(.launch) // sees its own pages again
         phone.cloud.forget()
         let before = phone.disk
+        phone.sync.notice = "Already the same as in iCloud."
 
         phone.sync.cycle(.user)
         #expect(phone.sync.status == .paused(.waiting))
+        #expect(phone.sync.notice == nil, "It is not known any more")
         #expect(!phone.sync.needsAttention)
         phone.now += 25 * 60 * 60
         #expect(phone.sync.needsAttention)
@@ -876,6 +883,8 @@ struct ICloudSyncTests {
         #expect(phone.lists.sameContent(as: pad.lists))
         #expect(pad.lists.favoriteNames == ["both", "f1", "f2", "g1", "own"])
         #expect(pad.lists.named("Cars").count == 1)
+        // Nothing was removed there: two presets named "Cars" became one
+        #expect(pad.sync.copies.map(\.reason) == ["before joining presets with the same name", "before turning on"])
     }
 
     /// Both devices still ask, and the user answers on both.
@@ -1001,6 +1010,7 @@ struct ICloudSyncTests {
         phone.sync.turnOff()
         #expect(account.values == values)
         #expect(phone.lists.favoriteNames == ["both", "f1", "f2", "g1"])
+        #expect(phone.sync.notice == "iCloud Sync is off. Everything is still on this iPhone, and your other devices keep what they have.")
         let clouds = phone.cloudsMade
         phone.unheart("f1")
         phone.sync.sceneIsLeaving()

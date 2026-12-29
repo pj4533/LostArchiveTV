@@ -21,14 +21,29 @@ struct ICloudSyncSection: View {
                         .background(Color.blue.opacity(0.1))
                         .clipShape(RoundedRectangle(cornerRadius: 6))
 
-                    Text("iCloud Sync")
-                    Spacer()
-                    if sync.needsAttention { SyncDot() }
-                    Text(SyncTexts.short(sync.status))
-                        .foregroundColor(.secondary)
+                    // Below each other when the text is large: side by side, "iCloud" was broken in the middle
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            Text("iCloud Sync")
+                            Spacer()
+                            state
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("iCloud Sync")
+                            state
+                        }
+                    }
                 }
             }
             .padding(.vertical, 4)
+        }
+    }
+
+    private var state: some View {
+        HStack(spacing: 12) {
+            if sync.needsAttention { SyncDot() }
+            Text(SyncTexts.short(sync.status))
+                .foregroundColor(.secondary)
         }
     }
 }
@@ -82,7 +97,6 @@ struct ICloudSyncView: View {
         }
         .onChange(of: sync.status) { _, status in
             if status == .choose { showsOffer = true }
-            sync.loadCopies()
         }
         .onChange(of: isAsking) { _, isAsking in
             if !isAsking { showsOffer = false }

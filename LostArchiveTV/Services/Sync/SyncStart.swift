@@ -163,6 +163,14 @@ enum SyncStart {
             // Nothing may go, also when another device answers with "Use iCloud" at the same time. The price: something that
             // was deleted there, and is still shown here, comes back.
             if isAnswer, !isFirst { state.addAgain(pairing.renamed(cloudLists), ticker: &ticker) }
+            // A preset of the app that nobody has touched on one side is no edit of what the other side has made of it
+            for id in [SyncSeed.alfID, SyncSeed.currentID] {
+                guard let here = pairing.lists.presets.first(where: { $0.id == id }),
+                      let there = cloudLists.presets.first(where: { $0.id == id }),
+                      SyncSeed.isUntouched(here) != SyncSeed.isUntouched(there) else { continue }
+                let made = SyncSeed.isUntouched(here) ? there : here
+                state.match(id, SyncLists.PresetContent(made), renaming: false, ticker: &ticker)
+            }
             state.absorb(pairing.lists, base: mine, incoming: nil, ticker: &ticker, everything: isFirst, seeds: seeds)
         case .useCloud:
             // Added again first, like below: the other side may be choosing the same
@@ -178,7 +186,10 @@ enum SyncStart {
         let result = state.lists(keeping: pairing.lists)
         var before = pairing.lists
         // Presets that the app has made by itself are nothing that the user could miss
-        if seeds == .leaveOut { before.presets.removeAll { SyncSeed.isUntouched($0) && !state.hasPreset($0.id) } }
+        if choice == .merge, seeds != .keep {
+            let after = result.presetContents
+            before.presets.removeAll { SyncSeed.isUntouched($0) && after[$0.id] != SyncLists.PresetContent($0) }
+        }
         var here = SyncChanges(from: before, to: result)
         var elsewhere = SyncChanges(from: pairing.renamed(cloudLists), to: result)
         here.presetsJoined = pairing.joined
@@ -198,7 +209,7 @@ enum SyncStart {
 
         let cloud = sets.state
         let cloudLists = cloud.lists(keeping: SyncLists(presets: [], favorites: []))
-        func outcome(_ choice: SyncChoice, seeds: SyncState.Seeds = .keep, isAnswer: Bool = true) -> SyncOutcome {
+        func outcome(_ choice: SyncChoice, seeds: SyncState.Seeds = .giveWay, isAnswer: Bool = true) -> SyncOutcome {
             apply(choice, lists: lists, cloud: cloud, mine: mine, isFirst: isFirst, seeds: seeds,
                   alfWasDeleted: alfWasDeleted, isAnswer: isAnswer, device: device, now: now)
         }
@@ -273,7 +284,7 @@ private struct Pairing {
         var unpaired: [Int] = []
         for index in presets.indices {
             var id = index == alf ? SyncSeed.alfID : presets[index].id
-            if used.contains(id) { id = UUID().uuidString }
+            if used.contains(id) || Self.isAnother(presets[index], than: id, in: cloud, mine: mine) { id = UUID().uuidString }
             used.insert(id)
             self.lists.presets[index].id = id
             if !cloud.hasPreset(id) { unpaired.append(index) }
@@ -298,6 +309,16 @@ private struct Pairing {
                 self.lists.presets[index].id = twin
             }
         }
+    }
+
+    /// The app gives its own presets the same id on every device. When sync is turned on, and both sides have made
+    /// something of their own of one and given it another name, they are two presets.
+    private static func isAnother(_ preset: FeedPreset, than id: String, in cloud: SyncState, mine: SyncState) -> Bool {
+        guard [SyncSeed.alfID, SyncSeed.currentID].contains(id), !mine.hasPreset(id),
+              let entry = cloud.presets[id], entry.presence.isPresent, !SyncSeed.isUntouched(preset) else { return false }
+        let isTheirsUntouched = cloud.lists(keeping: SyncLists(presets: [], favorites: [])).presets
+            .contains { $0.id == id && SyncSeed.isUntouched($0) }
+        return !isTheirsUntouched && SyncState.comparable(entry.name.value) != SyncState.comparable(preset.name)
     }
 
     /// Lists from iCloud with the ids that their presets have after the folds

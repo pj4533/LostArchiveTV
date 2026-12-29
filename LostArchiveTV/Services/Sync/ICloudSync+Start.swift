@@ -143,7 +143,7 @@ extension ICloudSync {
             hasNewNumbers = true
             return decideStart()
         }
-        start(outcome, found, choice: choice, notice: SyncTexts.done(outcome.here))
+        start(outcome, found, choice: choice, notice: SyncTexts.done(choice, outcome, kind: kind))
     }
 
     // MARK: - Carrying it out
@@ -175,6 +175,5 @@ extension ICloudSync {
         showStatus()
         self.notice = notice
         showOthers(in: found.reading, of: new)
-        loadCopies()
     }
 }

@@ -30,6 +30,7 @@ struct SyncTextsTests {
         #expect(try text(.useDevice, preview).hasPrefix("Removes from iCloud and from your other devices: 1 preset and 1 favorite. Each device keeps a copy"))
         let confirmation = SyncTexts.confirmation(.useDevice, of: try #require(preview.outcomes[.useDevice]), in: preview, kind: "iPhone")
         #expect(confirmation.contains("Presets removed: “Boats”."))
+        #expect(confirmation.hasSuffix("A device that would lose a lot asks first. If it keeps everything, all of it comes back here too."))
     }
 
     @Test
@@ -70,6 +71,6 @@ struct SyncTextsTests {
         let more = SyncHold(removes: hold.removes, already: [.preset("r"), .video("v", preset: "r"), .video("v", preset: "s"), .video("w", preset: "s")], from: ["iPad"])
         #expect(SyncTexts.hold(more, kind: "iPhone").contains(" 1 preset and 2 videos went before that."))
         #expect(SyncTexts.hold(hold, kind: "iPhone")
-            == "Your iPad removed 2 presets and 12 favorites. They are still on this iPhone. Presets: “P” and “Q”. 2 favorites went before that. “Keep Them” brings these back too.")
+            == "Your iPad removed 2 presets and 12 favorites. They are still on this iPhone. Presets: “P” and “Q”. 2 favorites went before that. “Keep Them” brings these back too. “Keep Them” also puts all of it back on your other devices.")
     }
 }

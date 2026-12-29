@@ -99,7 +99,8 @@ enum SyncTexts {
         let presets = (choice == .useCloud ? outcome.here : outcome.elsewhere).presetsRemoved
         let effect = effect(choice, of: outcome, in: preview, kind: kind)
         let named = presets.isEmpty ? effect : "\(effect)\n\nPresets removed: \(names(presets))."
-        return choice == .useCloud ? named + "\n\nA copy is kept on this \(kind)." : named
+        return named + "\n\n" + (choice == .useCloud ? "A copy is kept on this \(kind)."
+            : "A device that would lose a lot asks first. If it keeps everything, all of it comes back here too.")
     }
 
     // MARK: - What has happened
@@ -110,6 +111,17 @@ enum SyncTexts {
                          changes.presetsJoined.isEmpty ? nil : "Joined presets with the same name: \(names(changes.presetsJoined)).",
                          removed.isEmpty ? nil : "Removed here: \(removed)."].compactMap { $0 }
         return sentences.isEmpty ? "Sync is on. Nothing had to be changed here." : sentences.joined(separator: " ")
+    }
+
+    /// What an answer of the user has done. Whether anything has arrived in iCloud is not known.
+    static func done(_ choice: SyncChoice?, _ outcome: SyncOutcome, kind: String) -> String {
+        guard choice == .useDevice else { return done(outcome.here) }
+        return "iCloud gets the \(counts(outcome.lists.counts)) of this \(kind) in place of what it had. Your other devices follow. "
+            + "One that would lose a lot asks first."
+    }
+
+    static func turnedOff(kind: String) -> String {
+        "iCloud Sync is off. Everything is still on this \(kind), and your other devices keep what they have."
     }
 
     /// Nothing was found, and this device has begun. Whether anything gets to iCloud is not known.
@@ -132,6 +144,7 @@ enum SyncTexts {
         let presets = hold.removes.presetsRemoved.isEmpty ? "" : " Presets: \(names(hold.removes.presetsRemoved))."
         return "\(from) removed \(removed(hold.removes)). They are still on this \(kind).\(presets)"
             + (gone.isEmpty ? "" : " \(gone) went before that. “Keep Them” brings these back too.")
+            + " “Keep Them” also puts all of it back on your other devices."
     }
 
     static func confirmation(_ hold: SyncHold, kind: String) -> String {
@@ -183,6 +196,7 @@ enum SyncTexts {
     /// Why a copy was made. Saved with the copy.
     enum Reason {
         static let removal = "before a removal from another device"
+        static let joining = "before joining presets with the same name"
         static let puttingBack = "before putting back a copy"
 
         static func before(_ choice: SyncChoice?, kind: String) -> String {

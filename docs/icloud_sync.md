@@ -75,7 +75,17 @@ Both devices can answer at the same moment. Then both answers count, and nothing
 
 Merging joins two presets with the same name. One id goes, and what was in it goes on under the other. On another device this looks like a removed preset, so `SyncState.joins` looks for a preset with the same name that knows everything the removed one had. Such a preset is not counted as removed, neither by the guard nor in the texts. A copy is still kept.
 
-When the default feed is off and no preset is left, the app makes a preset "Current" at its launch. It has the same id on all devices (`SyncSeed.currentID`), so there is only one.
+## Presets that the app makes
+
+The app makes the preset "ALF" once, and an empty "Current" at each launch without any preset when the default feed is off. Both have the same id on all devices (`SyncSeed.alfID`, `SyncSeed.currentID`), so there is only one of each. An ALF from an older version has a random id, and gets the fixed one when sync is turned on.
+
+Such a preset is no edit of the user while nobody has put anything into it (`SyncSeed.isUntouched`):
+
+- It changes nothing in what another device has made of the same preset: not the name, and no video comes back. This holds when sync is turned on, with and without a question, and in a cycle. Only "Use This iPhone" takes the device's presets as they are. `SyncState.Seeds` has the rules.
+- It is not counted as removed or changed in any text, and it is no loss for the guard.
+- When both sides have made different things of one and given it different names, they stay two presets at the first turning on: the one of this device gets a new id.
+
+A preset that was deleted and is made again under its id starts with what it has now. What it held when it was deleted stays deleted (`absorb`). This is the "Current" after the last one was deleted, a preset from a copy that was put back, and an ALF that Merge Both brings back.
 
 ## While it is on
 
@@ -91,7 +101,7 @@ Settings shows the copies on this device, and a tap puts one back. That turns sy
 
 ## Large removals
 
-More than half of the presets (from 2), of the favorites (from 10) or of the videos of one preset (from 10) within a day is held until the user answers. Everything that arrived that day counts together, so it does not matter in how many pieces it comes. Up to half can be gone by then. "Keep Them" brings that back too, with everything that was in a removed preset.
+More than half of the presets (from 2), of the favorites (from 10) or of the videos of one preset (from 10) within a day is held until the user answers. Everything that arrived that day counts together, so it does not matter in how many pieces it comes. Up to half can be gone by then. "Keep Them" brings that back too, with everything that was in a removed preset, and puts all of it back on the other devices. The screen says so.
 
 ## Known limits
 
@@ -101,6 +111,8 @@ More than half of the presets (from 2), of the favorites (from 10) or of the vid
 - Sets of a deleted app stay in iCloud. Nothing shows that nobody uses them any more.
 - When the pages of a merge arrive one after the other, a joined preset can look like a removed one for a moment. The question goes away with the rest of the pages.
 - When "Merge Both" is answered while a deletion on the other side is still on its way, the deleted item comes back. The answer says that it keeps everything.
+- Two devices that both started alone, each with a preset of the app that the user has renamed and filled differently: these have the same id in both libraries, so they become one preset with the videos of both and one of the names. At the first turning on they stay two.
+- A "Current" that is deleted and made again at the next launch, while another device adds something to the old one and has not heard of the deletion: the result has the new name and only what was added since.
 
 ## Signing
 
@@ -118,6 +130,6 @@ Its memory and copies are kept apart from the real ones. Delete files in the fol
 
 ## Tests
 
-`ICloudSyncTests` runs the controller with the real stores of the app, two or three devices on one `FakeCloud`. `SyncedStoresTests` checks what the stores report and take over, `SyncTextsTests` the numbers in the texts.
+`ICloudSyncTests` runs the controller with the real stores of the app, two or three devices on one `FakeCloud`. `SyncSeedTests` does the same for the presets that the app makes. `SyncedStoresTests` checks what the stores report and take over, `SyncTextsTests` the numbers in the texts.
 
 `scripts/synccore-check.sh` runs the tests of the core on the Mac in seconds. `SYNC_RUNS=1000` makes more random runs, and `SYNC_SEED=20` repeats and prints one of them. `FakeCloud` stands in for iCloud. It can hold values back, repeat them, mix up their order, refuse them and forget them.
