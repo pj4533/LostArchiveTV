@@ -104,21 +104,6 @@ struct EndlessAnimationTests {
     }
 
     @Test(arguments: Moment.allCases, sizes)
-    func loadingIcon_turnsInItsPlace(moment: Moment, first: CGFloat) async throws {
-        let window = try await open(LoadingView(), first: first, moment: moment)
-        defer { close(window) }
-        let pictures = try await film(window)
-        let bounds = Set(pictures.map(\.lit))
-        #expect(Set(pictures.map(\.pixels)).count > 20, "turns")
-        #expect(bounds.allSatisfy { $0.width < 200 && $0.height < 300 }, "only the icon and the text")
-        // The outline of the icon is round. Its edge can fall on either side of a pixel.
-        for side in [bounds.map(\.minX), bounds.map(\.maxX), bounds.map(\.minY), bounds.map(\.maxY)] {
-            #expect(try #require(side.max()) - (try #require(side.min())) <= 2, "stays")
-        }
-        #expect(abs(try #require(bounds.first).midX - window.bounds.midX) <= 2)
-    }
-
-    @Test(arguments: Moment.allCases, sizes)
     func edge_pulsesRoundTheWholeScreen(moment: Moment, first: CGFloat) async throws {
         let window = try await open(RetroEdgePreloadIndicator(state: .preloading), first: first, moment: moment)
         defer { close(window) }

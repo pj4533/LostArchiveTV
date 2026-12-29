@@ -44,6 +44,8 @@ struct SwipeablePlayerView: View {
                 Color.black.ignoresSafeArea()
 
                 pager(insets, shape)
+                    // Below the back button
+                    .listLoadingCover(queue, isOn: isPresented != nil)
 
                 if let isPresented {
                     backButton(top: shape.isWide ? insets.top - safe.top + 8 : 50, leading: shape.isWide ? 4 : 16) {

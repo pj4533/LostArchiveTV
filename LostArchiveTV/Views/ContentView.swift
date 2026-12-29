@@ -91,6 +91,8 @@ struct ContentView: View {
                 }
             }
         }
+        // On top of the tab bar and the coloured edge too
+        .homeLoadingCover(videoPlayerViewModel, isInFront: selectedTab == 0 && !isAnotherPlayerOpen)
         .onReceive(NotificationCenter.default.publisher(for: .showSimilarVideos)) { notification in
             if let identifier = notification.userInfo?["identifier"] as? String {
                 // The new screen would open behind a player

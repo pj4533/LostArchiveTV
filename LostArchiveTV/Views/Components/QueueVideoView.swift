@@ -45,11 +45,16 @@ struct QueueVideoView: View {
                             // The picture of a player that is still on its way to the start would be the wrong one
                             guard slot?.player === player else { return }
                             pictureOf = ObjectIdentifier(player)
+                            slot?.display.player = pictureOf
                             if let slot { SwipeMetrics.event("displayed", ["id": slot.identifier, "slot": "\(slot.number)"]) }
                         }
                         .padding(.vertical, -PlayerSurface.margin(isWide: isWide))
                         .id(ObjectIdentifier(player))
-                        .onAppear { built = ObjectIdentifier(player) }
+                        .onAppear {
+                            built = ObjectIdentifier(player)
+                            // A new view of the same player begins without a picture
+                            if !hasPicture { slot.display.player = nil }
+                        }
                     }
                     StillFrameView(slot: slot, fills: fills)
                         .opacity(hasPicture ? 0 : 1)

@@ -13,7 +13,8 @@ struct SearchFeedView: View {
                 
                 BaseFeedView(
                     viewModel: viewModel,
-                    emptyStateView: AnyView(emptyStateView)
+                    emptyStateView: AnyView(emptyStateView),
+                    hasAnimation: true
                 )
             }
             .navigationTitle("Search")

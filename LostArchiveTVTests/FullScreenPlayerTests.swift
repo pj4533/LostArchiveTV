@@ -25,7 +25,7 @@ extension QueueSuites.PlayerAccessibilityTests {
     }
 
     /// Turns the phone without turning the simulator. Nil leaves the window as large as its screen.
-    private func openWindow(_ view: some View, size: CGSize? = Wide.phone.size) throws -> UIWindow {
+    func openWindow(_ view: some View, size: CGSize? = Wide.phone.size) throws -> UIWindow {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         if let size { window.frame = CGRect(origin: .zero, size: size) }
@@ -34,12 +34,12 @@ extension QueueSuites.PlayerAccessibilityTests {
         return window
     }
 
-    private func close(_ window: UIWindow) {
+    func close(_ window: UIWindow) {
         window.isHidden = true
         window.rootViewController = nil
     }
 
-    private func labels(_ window: UIWindow) -> [String] { elements(in: window).compactMap(\.accessibilityLabel) }
+    func labels(_ window: UIWindow) -> [String] { elements(in: window).compactMap(\.accessibilityLabel) }
 
     private func tap(_ window: UIWindow) {
         #expect(elements(in: window).first { $0.accessibilityLabel == Self.tapLayer }?.accessibilityActivate() == true)
@@ -121,7 +121,9 @@ extension QueueSuites.PlayerAccessibilityTests {
                 close(window)
                 queue.endSession()
             }
-            await eventually("playing") { queue.isPlayingCurrent && queue.readyAhead(2) }
+            await eventually("playing, and the loading animation is over") {
+                queue.isPlayingCurrent && queue.readyAhead(2) && !labels(window).contains("Loading video")
+            }
             try await checkTaps(window, needs: ["Home", "Search", "Favorites", "Settings", "Pause"])
         }
     }

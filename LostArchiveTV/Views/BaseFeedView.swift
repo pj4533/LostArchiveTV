@@ -4,19 +4,24 @@ struct BaseFeedView<Item: FeedItem, ViewModel: BaseFeedViewModel<Item>>: View {
     @ObservedObject var viewModel: ViewModel
     
     var emptyStateView: AnyView
+    /// The whole list waits with the full-screen animation.
+    let hasAnimation: Bool
+    @State private var phase = FirstSignalPhase.finished
+    @State private var theme = SignalTheme.launch
     @State private var places = RowPlaces<Item.ID>()
     
-    init(viewModel: ViewModel, emptyStateView: AnyView) {
+    init(viewModel: ViewModel, emptyStateView: AnyView, hasAnimation: Bool = false) {
         self.viewModel = viewModel
         self.emptyStateView = emptyStateView
+        self.hasAnimation = hasAnimation
     }
     
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             
-            if viewModel.isLoading && viewModel.items.isEmpty {
-                loadingView
+            if isWaiting {
+                if !hasAnimation { loadingView }
             } else if let error = viewModel.errorMessage, viewModel.items.isEmpty {
                 errorView(message: error)
             } else if viewModel.items.isEmpty {
@@ -25,7 +30,16 @@ struct BaseFeedView<Item: FeedItem, ViewModel: BaseFeedViewModel<Item>>: View {
                 feedListView
             }
         }
+        .loadingCover($phase, theme: theme)
+        .onChange(of: isWaiting, initial: true) { _, isWaiting in
+            guard hasAnimation else { return }
+            if isWaiting { theme = .next() }
+            phase.searchChanged(active: isWaiting || !viewModel.items.isEmpty && phase == .waiting,
+                                ready: !viewModel.items.isEmpty, hasPicture: !viewModel.items.isEmpty)
+        }
     }
+    
+    private var isWaiting: Bool { viewModel.isLoading && viewModel.items.isEmpty }
     
     private var loadingView: some View {
         VStack {

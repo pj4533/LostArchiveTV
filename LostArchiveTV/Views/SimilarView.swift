@@ -27,7 +27,8 @@ struct SimilarView: View {
             // Use the SearchFeedView-style layout but without the search bar
             BaseFeedView(
                 viewModel: viewModel,
-                emptyStateView: AnyView(emptyStateView)
+                emptyStateView: AnyView(emptyStateView),
+                hasAnimation: true
             )
             .navigationTitle("Similar Videos")
             .navigationBarTitleDisplayMode(.inline)
