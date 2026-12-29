@@ -51,7 +51,7 @@ private struct LoadingCover: ViewModifier {
             .overlay {
                 if isVisible {
                     FirstSignalView(revealing: phase == .revealing, theme: theme)
-                        .background { if let queue { QueueWatch(queue: queue, phase: $phase) } }
+                        .background { if let queue { QueueWatch(queue: queue, phase: $phase).allowsHitTesting(false) } }
                         .task(id: phase) {
                             guard phase == .revealing else { return }
                             do { try await Task.sleep(for: .milliseconds(550)) } catch { return }
