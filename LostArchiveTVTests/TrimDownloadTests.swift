@@ -8,10 +8,23 @@ import Foundation
 struct TrimDownloadTests {
     private static let video = Data(repeating: 7, count: 1_000_000)
     
-    private var downloadedFiles: [String] {
-        let files = try? FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path)
-        // The second one is what the system calls a download that is not finished
-        return (files ?? []).filter { $0.hasPrefix("trim_") || $0.hasPrefix("CFNetworkDownload_") }.sorted()
+    /// What the downloads of these tests have written, finished or not. Other suites write clips to the same folder at the same time.
+    /// Those are told apart by their first byte. One that is still empty counts until it has one.
+    private var downloadedFiles: Set<String> {
+        let folder = FileManager.default.temporaryDirectory
+        let files = try? FileManager.default.contentsOfDirectory(atPath: folder.path)
+        return Set((files ?? []).filter { name in
+            // What the system calls a download that is not finished
+            if name.hasPrefix("CFNetworkDownload_") { return true }
+            guard name.hasPrefix("trim_"), let file = try? FileHandle(forReadingFrom: folder.appendingPathComponent(name)) else { return false }
+            defer { try? file.close() }
+            let first = try? file.read(upToCount: 1)
+            return first?.first.map { $0 == Self.video.first } ?? true
+        })
+    }
+    
+    private func nothingIsLeft(besides before: Set<String>) async -> Bool {
+        await eventually(timeout: .seconds(3)) { downloadedFiles.isSubset(of: before) }
     }
     
     @Test
@@ -135,7 +148,7 @@ struct TrimDownloadTests {
             abandoned = await server.abandonedDownloads
         }
         #expect(abandoned == 1)
-        #expect(await eventually(timeout: .seconds(3)) { downloadedFiles == before })
+        #expect(await nothingIsLeft(besides: before))
         #expect(viewModel.errorMessage == nil)
     }
     
@@ -161,7 +174,7 @@ struct TrimDownloadTests {
         try await Task.sleep(for: .milliseconds(500))
         
         // Assert
-        #expect(downloadedFiles == before)
+        #expect(await nothingIsLeft(besides: before))
         #expect(viewModel.errorMessage == nil)
     }
     
@@ -180,7 +193,7 @@ struct TrimDownloadTests {
         }
         try await Task.sleep(for: .milliseconds(300))
         
-        #expect(await eventually(timeout: .seconds(3)) { downloadedFiles == before })
+        #expect(await nothingIsLeft(besides: before))
     }
 }
 
