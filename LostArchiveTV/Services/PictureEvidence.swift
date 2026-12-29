@@ -52,9 +52,10 @@ struct PictureEvidence: Sendable {
     private var bars: [Double] {
         PictureBars.Edge.allCases.map { edge in
             let exact = least?[edge.rawValue] ?? 1
-            guard let coarse = small.min(by: { $0[edge] < $1[edge] }) else { return exact }
+            guard let coarse = small.min(by: { $0.empty[edge.rawValue] < $1.empty[edge.rawValue] }) else { return exact }
             // The line where the bar ends is lit in a small picture, although a part of it is bar. So one line less says nothing.
-            return coarse[edge] < exact - coarse.grain(edge) ? coarse[edge] : exact
+            let empty = coarse.empty[edge.rawValue]
+            return empty < exact - coarse.grain(edge) ? empty : exact
         }
     }
 

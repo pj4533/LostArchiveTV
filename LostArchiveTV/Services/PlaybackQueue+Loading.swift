@@ -751,11 +751,15 @@ extension PlaybackQueue {
 
     /// A film whose bars are cut off is looked at while it plays: a text in a bar brings the whole file back.
     private func watchBars(_ slot: QueueSlot, _ player: AVPlayer) {
-        guard slot.crop != nil, player.timeControlStatus == .playing, !isInteracting, let item = player.currentItem else { return }
+        guard player.timeControlStatus == .playing, !isInteracting, let item = player.currentItem else { return }
         let watch = slot.watch ?? PictureWatch(item)
         slot.watch = watch
-        watch.look(rate: Double(player.rate)) { [weak slot, file = slot.video?.mp4File.name] bars in
-            if let slot, slot.video?.mp4File.name == file { slot.measured(bars) }
+        guard slot.crop != nil else {
+            watch.keepTime()
+            return
+        }
+        watch.look(rate: Double(player.rate), alsoNow: !slot.isCropSeen) { [weak slot, file = slot.video?.mp4File.name] bars, isAll in
+            if let slot, slot.video?.mp4File.name == file { slot.measured(bars, isAll: isAll) }
         }
     }
 
