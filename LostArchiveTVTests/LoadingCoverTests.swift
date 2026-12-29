@@ -114,12 +114,15 @@ extension QueueSuites.PlayerAccessibilityTests {
     }
 
     @Observable @MainActor
-    fileprivate final class Phase { var phase = FirstSignalPhase.waiting }
+    fileprivate final class Phase {
+        var phase = FirstSignalPhase.waiting
+        var isShown = true
+    }
 
     private struct Covered: View {
         @Bindable var model: Phase
         let queue: PlaybackQueue
-        var body: some View { Color.black.loadingCover($model.phase, theme: .saucer, until: queue) }
+        var body: some View { Color.black.loadingCover($model.phase, theme: .saucer, until: queue, isShown: model.isShown) }
     }
 
     /// No page of a player is there, so nothing reports a picture. A video with sound only is like that.
@@ -147,6 +150,28 @@ extension QueueSuites.PlayerAccessibilityTests {
         // Assert
         await eventually("opens", within: 2) { model.phase == .revealing }
         await eventually("gone", within: 2) { model.phase == .finished }
+    }
+
+    /// Another tab can be tapped as soon as the animation opens.
+    @Test
+    func animation_leftWhileItOpens_isOver() async throws {
+        // Arrange
+        let queue = try await makeQueue(ResponseGate()), model = Phase()
+        let window = try openWindow(Covered(model: model, queue: queue), size: nil)
+        defer {
+            close(window)
+            queue.endSession()
+        }
+        await eventually("the animation") { isLoading(window) }
+
+        // Act
+        model.phase = .revealing
+        model.isShown = false
+
+        // Assert
+        await eventually("over", within: 0.4) { model.phase == .finished }
+        model.isShown = true
+        await always("not once more", for: 0.6) { !isLoading(window) }
     }
 
     // MARK: - Lists
@@ -239,6 +264,9 @@ extension QueueSuites.PlayerAccessibilityTests {
             }
             await eventually("gone", within: 3) { !isLoading(window) && labels(window).contains("Open on Archive.org") }
             await always("for good", for: 0.6) { !isLoading(window) }
+            guard how == .offline else { return }
+            connection.yield(NetworkConditions())
+            await always("also when the connection is back", for: 0.6) { !isLoading(window) }
         }
         await gate.open()
     }

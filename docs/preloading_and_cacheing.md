@@ -360,7 +360,7 @@ The login cookie goes only to archive.org hosts over HTTPS, see `ArchiveAddress`
 ## What the user sees
 
 - The coloured edge (`PreloadingIndicatorManager`) is green exactly while the next video is ready. It follows the
-  Home queue, or the queue of the list player while that is open.
+  Home queue, or the queue of the list player while that is open. It is always there, also while a tap has hidden the player's UI.
 - Until there is a first video, a full-screen animation hides everything (`LoadingCover`). It opens when the current video is ready
   and its page has reported a picture (`QueueSlot.isOnDisplay`), or a second after it is ready when no picture comes. Errors are
   shown at once. For a video opened from a list, it comes after 0.4 s, and after 20 s more the player says what it is waiting for.

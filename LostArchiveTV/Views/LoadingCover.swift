@@ -59,6 +59,8 @@ private struct LoadingCover: ViewModifier {
                         }
                 }
             }
+            // It would open once more when the user returns
+            .onChange(of: isShown) { if !isShown, phase == .revealing { phase = .finished } }
     }
 }
 
@@ -96,16 +98,26 @@ private struct HomeLoadingCover: ViewModifier {
     let isInFront: Bool
     @State private var phase = FirstSignalPhase.waiting
 
+    /// For a video that has come and is gone again before it was seen, as when the app was in the background and the connection is
+    /// lost. The player says what it is waiting for, and nothing else would end the animation.
+    private static let patience = 5.0
+
     func body(content: Content) -> some View {
+        let isWithoutVideo = viewModel.isInitializing || viewModel.errorMessage != nil
         content
             .loadingCover($phase, theme: .launch, until: viewModel.feedQueue, isShown: isInFront && viewModel.errorMessage == nil)
-            .onChange(of: viewModel.isInitializing || viewModel.errorMessage != nil) { _, isWithoutVideo in
+            .onChange(of: isWithoutVideo) {
                 if isWithoutVideo {
                     phase = .waiting
                 } else if !isInFront {
                     // The video came while another tab was open, and is there when the user returns
                     phase = .finished
                 }
+            }
+            .task(id: isWithoutVideo) {
+                guard !isWithoutVideo else { return }
+                do { try await Task.sleep(for: .seconds(Self.patience)) } catch { return }
+                if phase == .waiting { phase = .finished }
             }
     }
 }
@@ -129,7 +141,7 @@ private struct ListLoadingCover: ViewModifier {
                 guard isOn, let tapped = queue.current else { return }
                 // Most waits are over before this
                 do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
-                guard queue.current === tapped, !tapped.isReady, !tapped.isUnavailable else { return }
+                guard queue.current === tapped, !tapped.isReady, !tapped.isUnavailable, queue.health != .offline else { return }
                 theme = .next()
                 phase = .waiting
                 do { try await Task.sleep(for: .seconds(Self.patience)) } catch { return }
@@ -137,6 +149,8 @@ private struct ListLoadingCover: ViewModifier {
             }
             // With the keys of a keyboard
             .onChange(of: video) { phase = .finished }
+            // For good: the user has seen the player
+            .onChange(of: isOffline) { if isOffline { phase = .finished } }
     }
 }
 
