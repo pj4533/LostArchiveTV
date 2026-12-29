@@ -10,6 +10,11 @@ class HomeFeedSettingsViewModel: ObservableObject {
     @Published var searchText: String = ""
     @Published var isLoading: Bool = false
     @Published var presets: [FeedPreset] = []
+    /// The preset that the collections screen was opened for. Nil while it is closed, which means the selected one.
+    /// Another window or device can select or delete presets while the screen is open.
+    var editedPresetID: String? {
+        didSet { syncCollections() }
+    }
     
     private let logger = Logger(subsystem: "com.saygoodnight.LostArchiveTV", category: "HomeFeedSettings")
     private let databaseService: DatabaseService
@@ -48,13 +53,18 @@ class HomeFeedSettingsViewModel: ObservableObject {
         return presets.first(where: { $0.isSelected })
     }
     
+    private var editedPreset: FeedPreset? {
+        guard let editedPresetID else { return selectedPreset }
+        return presets.first { $0.id == editedPresetID }
+    }
+    
     // MARK: - Collection Loading and Management
     
     func loadCollections() async {
         isLoading = true
         do {
             let allCollections = try await databaseService.getAllCollections()
-            let enabledCollectionIds = savedCollectionIds
+            let enabledCollectionIds = editedPreset?.enabledCollections ?? savedCollectionIds
             
             self.collections = allCollections.map { collection in
                 CollectionItem(
@@ -79,7 +89,8 @@ class HomeFeedSettingsViewModel: ObservableObject {
     func toggleCollection(_ id: String) {
         if let index = collections.firstIndex(where: { $0.id == id }) {
             collections[index].isEnabled.toggle()
-            saveCollections()
+            let isEnabled = collections[index].isEnabled
+            saveCollections(on: isEnabled ? [id] : [], off: isEnabled ? [] : [id])
         }
     }
     
@@ -88,14 +99,14 @@ class HomeFeedSettingsViewModel: ObservableObject {
         for index in collections.indices where !collections[index].isExcluded {
             collections[index].isEnabled = true
         }
-        saveCollections()
+        saveCollections(on: collections.filter { !$0.isExcluded }.map(\.id), off: [])
     }
     
     func deselectAll() {
         for index in collections.indices {
             collections[index].isEnabled = false
         }
-        saveCollections()
+        saveCollections(on: [], off: collections.map(\.id))
     }
     
     // MARK: - Settings Loading and Saving
@@ -111,7 +122,7 @@ class HomeFeedSettingsViewModel: ObservableObject {
         }
         
         // Load presets
-        presets = preferences.getAllPresets()
+        loadPresets()
         
         // Load collections only once at init
         if collections.isEmpty {
@@ -121,25 +132,22 @@ class HomeFeedSettingsViewModel: ObservableObject {
         }
     }
     
-    /// Saves which collections are on. Call this only when the user changed them.
-    private func saveCollections() {
+    /// Saves what the user has just switched, and nothing else: the screen may be older than the preset.
+    private func saveCollections(on: [String], off: [String]) {
         // The list loads in the background. While it is empty it says nothing about the user's choice.
         guard !collections.isEmpty else {
             logger.error("Collections are not loaded, so the selection was not saved")
             return
         }
         
-        // Keep what the list can't show, such as collections missing from this version's database
-        let listed = Set(collections.map(\.id))
-        let unlisted = (savedCollectionIds ?? []).filter { !listed.contains($0) }
-        let enabledCollectionIds = collections.filter(\.isEnabled).map(\.id) + unlisted
-        
-        // Read the preset again: its identifiers may have changed elsewhere
-        if var preset = preferences.getSelectedPreset() {
-            preset.enabledCollections = enabledCollectionIds
-            preferences.updatePreset(preset)
+        if let id = editedPresetID ?? preferences.getSelectedPreset()?.id {
+            // Does nothing when the preset is gone
+            preferences.setCollections(on: on, off: off, inPreset: id)
         } else {
-            preferences.legacyEnabledCollections = enabledCollectionIds
+            // Keep what the list can't show, such as collections missing from this version's database
+            let listed = Set(collections.map(\.id))
+            let unlisted = (savedCollectionIds ?? []).filter { !listed.contains($0) }
+            preferences.legacyEnabledCollections = collections.filter(\.isEnabled).map(\.id) + unlisted
         }
         
         presetsDidChange()
@@ -148,7 +156,7 @@ class HomeFeedSettingsViewModel: ObservableObject {
     /// Shows the saved presets and tells the feed about them
     private func presetsDidChange() {
         loadPresets()
-        syncCollectionsWithSelectedPreset()
+        syncCollections()
         
         Task {
             await reloadIdentifiers()
@@ -188,11 +196,11 @@ class HomeFeedSettingsViewModel: ObservableObject {
     }
     
     @MainActor
-    func syncCollectionsWithSelectedPreset() {
-        guard let selectedPreset = selectedPreset else { return }
+    func syncCollections() {
+        guard let preset = editedPreset else { return }
         
         for i in 0..<collections.count {
-            collections[i].isEnabled = selectedPreset.enabledCollections.contains(collections[i].id)
+            collections[i].isEnabled = preset.enabledCollections.contains(collections[i].id)
         }
     }
     
@@ -209,6 +217,11 @@ class HomeFeedSettingsViewModel: ObservableObject {
         }
     }
     
+    func renamePreset(withId id: String, to name: String) {
+        preferences.renamePreset(withId: id, to: name)
+        presetsDidChange()
+    }
+    
     func createNewPreset(name: String) {
         // Get saved identifiers from the current preset
         let savedIdentifiers = presetManager.getIdentifiers()
@@ -222,11 +235,6 @@ class HomeFeedSettingsViewModel: ObservableObject {
         )
         
         preferences.addPreset(newPreset)
-        presetsDidChange()
-    }
-    
-    func updatePreset(_ preset: FeedPreset) {
-        preferences.updatePreset(preset)
         presetsDidChange()
     }
     
@@ -249,7 +257,7 @@ class HomeFeedSettingsViewModel: ObservableObject {
                 
                 // Sync collections with the new preset
                 if newPreset != nil {
-                    self.syncCollectionsWithSelectedPreset()
+                    self.syncCollections()
                 }
             }
             .store(in: &cancellables)
@@ -264,13 +272,17 @@ class HomeFeedSettingsViewModel: ObservableObject {
                 case .presetChanged:
                     // Reload presets when a preset is changed
                     self.presets = preferences.getAllPresets()
-                    self.syncCollectionsWithSelectedPreset()
+                    self.syncCollections()
                     
                 case .collectionsUpdated(_, let presetId):
                     // If the update is for our selected preset, sync the UI
                     if let selectedPreset = self.selectedPreset, selectedPreset.id == presetId {
-                        self.syncCollectionsWithSelectedPreset()
+                        self.syncCollections()
                     }
+                    
+                case .presetsReplaced:
+                    self.loadPresets()
+                    self.syncCollections()
                     
                 default:
                     break // Ignore identifier events in this view model

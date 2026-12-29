@@ -3,6 +3,7 @@ import Foundation
 @testable import LATV
 
 /// Issue #138: saved favorites must survive when some or all of them can't be read.
+@MainActor
 struct FavoritesPersistenceTests {
     private let storage: TestDefaults
     private let key = FavoritesManager.favoritesKey

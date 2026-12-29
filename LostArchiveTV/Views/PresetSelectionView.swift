@@ -98,13 +98,13 @@ struct PresetSelectionView: View {
     }
     
     private func saveIdentifierToPreset(preset: FeedPreset) {
-        let result = viewModel.saveIdentifierToPreset(
+        guard let result = viewModel.saveIdentifierToPreset(
             preset: preset,
             identifier: identifier,
             title: title,
             collection: collection,
             fileCount: fileCount
-        )
+        ) else { return }
         
         if !result.isDuplicate {
             // Call the onSave callback

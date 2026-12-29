@@ -1,22 +1,28 @@
 import Foundation
 import SwiftUI
+import Combine
 
 @MainActor
 class PresetSelectionViewModel: ObservableObject {
     @Published var presets: [FeedPreset] = []
     
     private let presetManager: PresetManager
+    private var changes: AnyCancellable?
     
     init(presetManager: PresetManager? = nil) {
         self.presetManager = presetManager ?? .shared
         loadPresets()
+        changes = self.presetManager.presetEvents
+            .filter { $0 == .presetsReplaced }
+            .sink { [weak self] _ in self?.loadPresets() }
     }
     
     func loadPresets() {
         presets = presetManager.preferences.getAllPresets()
     }
     
-    func saveIdentifierToPreset(preset: FeedPreset, identifier: String, title: String, collection: String, fileCount: Int) -> (title: String, presetName: String, isDuplicate: Bool) {
+    /// - Returns: Nil when the preset is gone. The list then shows those that are left.
+    func saveIdentifierToPreset(preset: FeedPreset, identifier: String, title: String, collection: String, fileCount: Int) -> (title: String, presetName: String, isDuplicate: Bool)? {
         // Create the new saved identifier
         let newSavedIdentifier = UserSelectedIdentifier(
             id: identifier,
@@ -27,6 +33,10 @@ class PresetSelectionViewModel: ObservableObject {
         )
         
         // Check if the identifier is already in the preset
+        guard let preset = presetManager.preferences.getAllPresets().first(where: { $0.id == preset.id }) else {
+            loadPresets()
+            return nil
+        }
         let alreadyExists = preset.savedIdentifiers.contains(where: { $0.identifier == identifier })
         
         if !alreadyExists {

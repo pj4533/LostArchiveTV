@@ -9,7 +9,7 @@ import SwiftUI
 import AVKit
 
 struct ContentView: View {
-    @StateObject private var favoritesManager = FavoritesManager()
+    @StateObject private var favoritesManager: FavoritesManager
     @StateObject private var videoPlayerViewModel: VideoPlayerViewModel
     
     // New feed view models
@@ -22,8 +22,8 @@ struct ContentView: View {
     
     /// - Parameter homeQueue: the home feed. Tests pass their own.
     init(homeQueue: PlaybackQueue? = nil) {
-        // Create the view model with the same favorites manager that will be used throughout the app
-        let favManager = FavoritesManager()
+        // The same favorites in every window
+        let favManager = FavoritesManager.shared
         self._favoritesManager = StateObject(wrappedValue: favManager)
         
         self._videoPlayerViewModel = StateObject(wrappedValue: VideoPlayerViewModel(

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct CollectionsView: View {
     @ObservedObject var viewModel: HomeFeedSettingsViewModel
+    let presetId: String
     
     var body: some View {
         VStack(spacing: 0) {
@@ -109,9 +110,11 @@ struct CollectionsView: View {
         .navigationTitle("Collections")
         .navigationBarTitleDisplayMode(.large)
         .onAppear {
-            // Sync collections with the currently selected preset
-            // This ensures UI reflects correct state when navigating here
-            viewModel.syncCollectionsWithSelectedPreset()
+            // Shows and changes this preset, whichever is selected
+            viewModel.editedPresetID = presetId
+        }
+        .onDisappear {
+            viewModel.editedPresetID = nil
         }
     }
 }

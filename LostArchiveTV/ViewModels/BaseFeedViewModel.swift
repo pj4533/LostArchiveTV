@@ -9,6 +9,9 @@ class BaseFeedViewModel<Item: FeedItem>: ObservableObject {
     @Published var hasMoreItems = true
     @Published var errorMessage: String? = nil
     
+    /// Whether the rows on screen stay where they are when others come above them
+    var keepsPlace: Bool { false }
+    
     var currentPage = 0
     var pageSize = 20
     

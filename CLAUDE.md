@@ -16,7 +16,8 @@ It supports the current iOS and one version back, now 27 and 26. When a new iOS 
 - **Double speed** while a finger is held on the video
 - **Full screen**: on an iPad, and on a phone on its side, one tap leaves nothing but the video
 - **Keyboard**: space, arrows and escape on an iPad
-- **Settings**: presets, starting videos at the beginning, a buffer display
+- **Settings**: presets, iCloud sync, starting videos at the beginning, a buffer display
+- **iCloud sync** of presets and favorites, off until the user turns it on
 - Analytics with Mixpanel
 
 ## Critical Build Commands
@@ -53,6 +54,9 @@ To compare two builds, use `run --fixed` and `gate`: generated videos from a ser
 
 `--feed` also takes `search`, `similar` and `favorites`. Set `SIM_UDID` to choose the simulator.
 
+### Checking iCloud Sync
+To try iCloud sync without iCloud, launch debug builds in two simulators with `-SyncFolder` and the same folder, see `docs/icloud_sync.md`. `scripts/synccore-check.sh` runs the tests of the sync core on the Mac in seconds.
+
 ### TestFlight
 `scripts/testflight.sh` archives and exports the committed HEAD in a temporary copy. With `--upload` it also uploads the build. The build number is chosen by `scripts/asc_build_number.py`. The script needs a release configuration outside the repository, described in its first lines, and the API values in the `LostArchiveTV-Dev` scheme. Only upload when the owner asks for it.
 
@@ -66,6 +70,7 @@ All of these are in `LostArchiveTV/`:
 - `ViewModels/` - View models using @MainActor
 - `Services/` - Playback queue, networking, storage, export
 - `Services/Media/` - The byte store and the other playback methods
+- `Services/Sync/` - iCloud sync of presets and favorites
 - `Protocols/` - `FeedItem` and `VideoControlProvider`
 
 Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored data of released versions in `Fixtures/`.
@@ -81,6 +86,7 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - Everything the user saved is in `UserDefaults.app`: `UserDefaults.standard`, or an empty throwaway domain while the app hosts tests. Do not use `.standard` for it.
 - `SavedList` reads the saved lists (favorites, presets). When a part cannot be read, it keeps the rest and leaves a backup of the original.
 - The keys and formats are shared with released versions: do not change them. `StoredDataCompatibilityTests` checks this.
+- Sync keeps its memory and the copies of the lists in `Application Support/iCloudSync`. The keys and the format of the pages in iCloud must not change either
 
 ### Important Files
 - `LostArchiveTVApp.swift` - App entry point
@@ -116,6 +122,7 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - **IdentifierSelectionService**: Takes turns between the collections and videos of a preset
 - **PresetManager**, **HomeFeedPreferences**: Presets and the settings of the home feed
 - **FavoritesManager**: Favorite videos
+- **ICloudSync**: Sync of presets and favorites. Whatever lets the user delete a preset, a video in one or a favorite must report it, or it comes back. Only `FolderCloudStore` (debug builds, `-SyncFolder`) and `KeyValueCloudStore` touch a store. See `docs/icloud_sync.md`
 - **BlockedItems**: Items that are never played, whatever leads to them
 - **SearchManager**: Search and similar videos, with **OpenAIService** (embeddings) and **PineconeService** (vector search)
 
@@ -135,6 +142,7 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - **PlayerHost**: Holds the system player of a page and says where its controls go upright. Without it they depend on where the page was built
 - **SearchFeedView**, **FavoritesFeedView**, **SimilarView**: The lists that open a player
 - **VideoTrimView**: The trim screen. **TrimTimelineView** is its strip with handles, zoom and VoiceOver, **TrimStripGestures** its recognisers
+- **RowPlaces**: Keeps the rows of the favorites in their place when another device adds some above them
 - **HomeTab**: The home feed under the loading screen
 - **RetroEdgePreloadIndicator**: The coloured screen edge
 
@@ -183,6 +191,7 @@ Never start an endless animation with `withAnimation`: every layout change of th
 - **docs/double_speed_playback.md** - Double speed while holding a finger on the video
 - **docs/favorites_business_logic.md** - Rules of the favorites
 - **docs/preferences_business_logic.md** - Presets and the settings of the home feed
+- **docs/icloud_sync.md** - iCloud sync: its rules, the order of the saves, turning on, and trying it without iCloud
 - **docs/pinecone_search.md** - Semantic search, similar videos and the index
 - **docs/archive_org_api_reference.md** - The archive.org addresses the app uses
 - **docs/secure_api_keys.md** - Where the API values come from, in development and in releases

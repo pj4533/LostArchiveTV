@@ -30,6 +30,18 @@ A preset decides what the home feed plays. It has a name, collections, and singl
 
 It is an example that shows what a preset with a single item does. It is added once, and does not come back after the user deletes it.
 
+It has the same id on all new installations (`SyncSeed.alfID`). One from an older version keeps its random id until sync is turned on. It is not added when it has come from another device, or was deleted there.
+
+## With iCloud sync
+
+Sync is off until the user turns it on.
+
+- Which preset is playing and "Use Default" stay on each device. When the playing preset is gone, one with the same name is selected, and otherwise the rule for a deleted preset applies.
+- When the last preset is deleted and "Use Default" is off, the next launch makes an empty "Current". It has the same id on all devices (`SyncSeed.currentID`), so there is only one.
+- Every method of `HomeFeedPreferences` that changes a preset changes only what it names, in the preset as it is now, and reports what the user did. What the app does by itself is not reported.
+
+Presets can come, change and go while a screen is open. `PresetManager.reload()` then sends `.presetsReplaced`. A screen for a preset that is gone closes, and the collections screen changes only the collection that was switched. See `icloud_sync.md`.
+
 ## Storage
 
 In `UserDefaults.app`. The keys and formats are shared with released versions, so do not change them.
@@ -53,7 +65,8 @@ In `UserDefaults.app`. The keys and formats are shared with released versions, s
 | `HomeFeedSettingsViewModel`, `IdentifiersSettingsViewModel` | The settings screens |
 | `PresetSelectionViewModel` | "Save to Preset" in the player |
 | `PlaybackPreferences` | The start position setting |
+| `ICloudSync` | Carries the presets to other devices |
 
 ## Tests
 
-`PresetManagerTests`, `PresetManagerCombineTests`, `PresetPersistenceTests`, `LegacyIdentifierMigrationTests`, `IdentifierSelectionServiceTests`, `HomeFeedSettingsViewModelTests`, `StoredDataCompatibilityTests`.
+`PresetManagerTests`, `PresetManagerCombineTests`, `PresetPersistenceTests`, `LegacyIdentifierMigrationTests`, `IdentifierSelectionServiceTests`, `HomeFeedSettingsViewModelTests`, `PresetDetailViewTests`, `StoredDataCompatibilityTests`, `SyncedStoresTests`, `ICloudSyncTests`.

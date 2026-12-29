@@ -29,6 +29,9 @@ struct LostArchiveTVApp: App {
             TrimmedVideoFile.removeLeftovers()
         }
         
+        // Before anything can be changed: it has to be told what the user deletes
+        _ = ICloudSync.shared
+        
         // Initialize environment service to load API keys
         let environmentService = EnvironmentService.shared
         
@@ -64,8 +67,13 @@ struct LostArchiveTVApp: App {
                 ContentView()
             }
         }
-        .onChange(of: scenePhase) { _, newPhase in
+        .onChange(of: scenePhase) { oldPhase, newPhase in
             Self.tell(.shared, about: newPhase)
+            if newPhase == .active {
+                ICloudSync.shared?.sceneIsActive()
+            } else if oldPhase == .active {
+                ICloudSync.shared?.sceneIsLeaving()
+            }
             switch newPhase {
             case .active:
                 Logger.network.info("App became active")

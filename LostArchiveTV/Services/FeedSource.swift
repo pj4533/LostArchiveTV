@@ -174,7 +174,11 @@ final class ListFeedSource: FeedSource {
     private(set) var isLoading = false
     var onChange: (() -> Void)?
 
-    private let items: () -> [ArchiveIdentifier]
+    private let list: () -> [ArchiveIdentifier]
+    /// The list when it was last looked at
+    private var known: [ArchiveIdentifier] = []
+    /// What came after an entry when it was taken off the list. Nil at the end.
+    private var followers: [String: String?] = [:]
     private let hasMore: () -> Bool
     private let loadMore: (() async -> Void)?
     /// Length of the list when a request for more brought nothing. Prevents asking again and again.
@@ -185,7 +189,7 @@ final class ListFeedSource: FeedSource {
     init(items: @escaping () -> [ArchiveIdentifier], hasMore: @escaping () -> Bool = { false },
          retryDelay: Double = 5, loadMore: (() async -> Void)? = nil) {
         self.retryDelay = retryDelay
-        self.items = items
+        list = items
         self.hasMore = hasMore
         self.loadMore = loadMore
     }
@@ -193,7 +197,19 @@ final class ListFeedSource: FeedSource {
     /// Call when the list changed for a reason other than `loadMore`.
     func itemsDidChange() {
         exhaustedCount = nil
+        _ = items()
         onChange?()
+    }
+
+    private func items() -> [ArchiveIdentifier] {
+        let items = list()
+        guard items != known else { return items }
+        let present = Set(items.map(\.identifier))
+        for (entry, next) in zip(known, known.dropFirst().map(\.identifier) + [nil]) where !present.contains(entry.identifier) {
+            followers.updateValue(next, forKey: entry.identifier)
+        }
+        known = items
+        return items
     }
 
     func index(of identifier: String) -> Int? { items().firstIndex { $0.identifier == identifier } }
@@ -212,7 +228,7 @@ final class ListFeedSource: FeedSource {
 
     func descriptor(at position: FeedPosition) -> FeedDescriptor? {
         let items = items()
-        let place = Self.locate(position, in: items)
+        let place = locate(position, in: items)
         return place.isPresent ? Self.descriptor(items, place.index, lap: position.lap) : nil
     }
 
@@ -223,7 +239,7 @@ final class ListFeedSource: FeedSource {
             return nil
         }
         guard let position else { return Self.descriptor(items, 0, lap: 0) }
-        let place = Self.locate(position, in: items)
+        let place = locate(position, in: items)
         let next = place.isPresent ? place.index + 1 : place.index
         if next >= items.count - Self.loadMoreDistance { requestMore(count: items.count) }
         if next < items.count { return Self.descriptor(items, next, lap: position.lap) }
@@ -235,7 +251,7 @@ final class ListFeedSource: FeedSource {
 
     func descriptor(before position: FeedPosition) -> FeedDescriptor? {
         let items = items()
-        let previous = Self.locate(position, in: items).index - 1
+        let previous = locate(position, in: items).index - 1
         if items.indices.contains(previous) { return Self.descriptor(items, previous, lap: position.lap) }
         guard position.lap > 0, items.count > 1 else { return nil }
         return Self.descriptor(items, items.count - 1, lap: position.lap - 1)
@@ -243,13 +259,20 @@ final class ListFeedSource: FeedSource {
 
     func reset() { exhaustedCount = nil }
 
-    /// Where a position is now. If its entry was removed, this is the index that took its place.
-    private static func locate(_ position: FeedPosition, in items: [ArchiveIdentifier]) -> (index: Int, isPresent: Bool) {
+    /// Where a position is now. If its entry was removed, this is the place of the entry that came after it. The old index
+    /// does not say that: another device can add entries at the top at the same moment.
+    private func locate(_ position: FeedPosition, in items: [ArchiveIdentifier]) -> (index: Int, isPresent: Bool) {
         if items.indices.contains(position.index), items[position.index].identifier == position.identifier {
             return (position.index, true)
         }
         let matches = items.indices.filter { items[$0].identifier == position.identifier }
         if let nearest = matches.min(by: { abs($0 - position.index) < abs($1 - position.index) }) { return (nearest, true) }
+        var entry = position.identifier
+        while let follower = followers[entry] {
+            guard let follower else { return (items.count, false) }
+            if let index = items.firstIndex(where: { $0.identifier == follower }) { return (index, false) }
+            entry = follower
+        }
         return (min(position.index, items.count), false)
     }
 
