@@ -635,7 +635,6 @@ final class ICloudSync: ObservableObject {
         switch change {
         case .arrived(let keys):
             logger.info("\(keys.count) values arrived")
-            // Another device may have made room
             deliver(keys: keys, isInitial: false)
             lookAgainIfWaiting()
         case .initialDownload:
@@ -710,7 +709,7 @@ private extension SyncTrigger {
         return false
     }
 
-    /// Whether what did not fit before may fit now
+    /// Whether what did not fit before may fit now: another device may have made room
     var mayFindRoom: Bool {
         switch self {
         case .launch, .user, .notice, .initialDownload, .checkAccount: return true

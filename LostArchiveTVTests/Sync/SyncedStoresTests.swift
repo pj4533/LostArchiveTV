@@ -35,7 +35,7 @@ final class SyncedStoresTests {
         let viewModel = HomeFeedSettingsViewModel(databaseService: .shared, presetManager: harness.manager)
 
         harness.manager.removeIdentifier(withId: "v", fromPresetWithId: "p")
-        harness.preferences.setCollection("a", enabled: false, inPreset: "p")
+        harness.preferences.setCollections(on: [], off: ["a"], inPreset: "p")
         harness.preferences.setCollections(on: ["d"], off: ["b", "unknown"], inPreset: "p")
         viewModel.deletePreset(withId: "q")
 
@@ -50,14 +50,14 @@ final class SyncedStoresTests {
         let harness = try presets([.sync("p", "P", selected: true)])
 
         harness.manager.addIdentifier(.sync("v"))
-        harness.preferences.setCollection("a", enabled: true, inPreset: "p")
+        harness.preferences.setCollections(on: ["a"], off: [], inPreset: "p")
         harness.preferences.renamePreset(withId: "p", to: "New")
         harness.preferences.addPreset(.sync("q", "Q"))
         #expect(changes == 4)
 
         // None of these is anything new
         harness.manager.addIdentifier(.sync("v"))
-        harness.preferences.setCollection("a", enabled: true, inPreset: "p")
+        harness.preferences.setCollections(on: ["a"], off: [], inPreset: "p")
         harness.preferences.renamePreset(withId: "p", to: "New")
         harness.manager.removeIdentifier(withId: "unknown")
         harness.preferences.deletePreset(withId: "unknown")

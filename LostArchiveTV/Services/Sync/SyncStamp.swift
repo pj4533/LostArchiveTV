@@ -51,7 +51,6 @@ struct Presence: Codable, Equatable {
     var isPresent: Bool { !added.isEmpty }
     var isRemoved: Bool { added.isEmpty && !removed.isEmpty }
     var firstAdded: Stamp? { added.map { Stamp(count: $0.value, device: $0.key) }.min() }
-    var lastRemoved: Int? { removed.values.max() }
 
     mutating func add(_ stamp: Stamp) {
         join(Presence(added: [stamp.device: stamp.count]))

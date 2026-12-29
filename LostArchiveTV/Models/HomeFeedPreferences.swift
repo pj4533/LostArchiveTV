@@ -218,11 +218,6 @@ final class HomeFeedPreferences: @unchecked Sendable {
         return isRemoved
     }
     
-    @MainActor @discardableResult
-    func setCollection(_ name: String, enabled: Bool, inPreset id: String) -> Bool {
-        setCollections(on: enabled ? [name] : [], off: enabled ? [] : [name], inPreset: id)
-    }
-    
     /// Collections that are in neither list stay as they are.
     @MainActor @discardableResult
     func setCollections(on: [String], off: [String], inPreset id: String) -> Bool {

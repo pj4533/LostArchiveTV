@@ -29,5 +29,7 @@ TESTS="$REPO/LostArchiveTVTests"
 ln -s "$TESTS"/Sync/Sync{Samples,StateTests,PageTests,StartTests,CycleTests,Simulation,SimulationTests,FilesTests}.swift \
       "$TESTS/Helpers/FakeCloud.swift" "$WORK/Tests/LATVTests/"
 
+# More than in the app, where other tests need the main thread too
+export SYNC_RUNS="${SYNC_RUNS:-6}"
 cd "$WORK"
 swift test "$@"

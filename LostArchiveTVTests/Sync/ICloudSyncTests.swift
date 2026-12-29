@@ -45,7 +45,7 @@ struct ICloudSyncTests {
         phone.heart("new")
         phone.unheart("f1")
         phone.preferences.deletePreset(withId: "p1")
-        phone.preferences.setCollection("c2", enabled: true, inPreset: "p2")
+        phone.preferences.setCollections(on: ["c2"], off: [], inPreset: "p2")
         phone.sync.sceneIsLeaving()
         phone.sync.syncNow()
         await always("Nothing happens later either", for: 0.2) { phone.cloudsMade == 0 }
@@ -339,7 +339,7 @@ struct ICloudSyncTests {
         phone.unheart("g1")
         phone.presets.addIdentifier(.sync("added"), toPresetWithId: try #require(phone.lists.named("Trains").first).id)
         pad.preferences.renamePreset(withId: try #require(pad.lists.named("Boats").first).id, to: "Ships")
-        pad.preferences.setCollection("c1", enabled: false, inPreset: try #require(pad.lists.named("Cars").first).id)
+        pad.preferences.setCollections(on: [], off: ["c1"], inPreset: try #require(pad.lists.named("Cars").first).id)
         exchange(phone, pad)
 
         for app in [phone, pad] {

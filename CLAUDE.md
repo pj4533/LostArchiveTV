@@ -54,6 +54,9 @@ To compare two builds, use `run --fixed` and `gate`: generated videos from a ser
 
 `--feed` also takes `search`, `similar` and `favorites`. Set `SIM_UDID` to choose the simulator.
 
+### Checking iCloud Sync
+To try iCloud sync without iCloud, launch debug builds in two simulators with `-SyncFolder` and the same folder, see `docs/icloud_sync.md`. `scripts/synccore-check.sh` runs the tests of the sync core on the Mac in seconds.
+
 ### TestFlight
 `scripts/testflight.sh` archives and exports the committed HEAD in a temporary copy. With `--upload` it also uploads the build. The build number is chosen by `scripts/asc_build_number.py`. The script needs a release configuration outside the repository, described in its first lines, and the API values in the `LostArchiveTV-Dev` scheme. Only upload when the owner asks for it.
 
@@ -83,6 +86,7 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - Everything the user saved is in `UserDefaults.app`: `UserDefaults.standard`, or an empty throwaway domain while the app hosts tests. Do not use `.standard` for it.
 - `SavedList` reads the saved lists (favorites, presets). When a part cannot be read, it keeps the rest and leaves a backup of the original.
 - The keys and formats are shared with released versions: do not change them. `StoredDataCompatibilityTests` checks this.
+- Sync keeps its memory and the copies of the lists in `Application Support/iCloudSync`. The keys and the format of the pages in iCloud must not change either
 
 ### Important Files
 - `LostArchiveTVApp.swift` - App entry point

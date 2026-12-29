@@ -107,7 +107,8 @@ More than half of the presets (from 2), of the favorites (from 10) or of the vid
 
 ## Known limits
 
-- A backup from just before a sync, put back on the same device: something that was deleted between the two can come back.
+- A backup from just before a sync, put back on the same device: something that was deleted between the two can come back. The same goes for something that is deleted right after putting it back, before the first cycle, when another device had changed it since the backup: that change wins, because the deletion has not seen it.
+- The app is stopped in the middle of a cycle that brings a video into a preset, and the user deletes that preset before the next cycle: the video goes with it, although the user never saw it.
 - A backup from before the first confirmation of a device's pages, put back while the store is still empty: the device writes over its own newer pages. What only these said is lost in iCloud, but not on devices that have read it.
 - Another account that was signed in while the app did not run is noticed when the system says so at the launch. If it doesn't, the store looks like one that was emptied.
 - Sets of a deleted app stay in iCloud. Nothing shows that nobody uses them any more.
@@ -115,6 +116,7 @@ More than half of the presets (from 2), of the favorites (from 10) or of the vid
 - When "Merge Both" is answered while a deletion on the other side is still on its way, the deleted item comes back. The answer says that it keeps everything.
 - Two devices that both started alone, each with a preset of the app that the user has renamed and filled differently: these have the same id in both libraries, so they become one preset with the videos of both and one of the names. At the first turning on they stay two.
 - A "Current" that is deleted and made again at the next launch, while another device adds something to the old one and has not heard of the deletion: the result has the new name and only what was added since.
+- The favorites list can flicker for one frame when it is kept in its place. It ends in the right one.
 
 ## Signing
 

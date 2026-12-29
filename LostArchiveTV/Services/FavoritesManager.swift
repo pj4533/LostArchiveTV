@@ -26,8 +26,6 @@ class FavoritesManager: ObservableObject {
     /// Called with what the user has removed, after that was saved. It is then removed from the user's other devices too.
     var onUserRemoval: (([SyncRemoval]) -> Void)?
     
-    typealias StoredFavorite = LATV.StoredFavorite
-    
     init(defaults: UserDefaults = .app) {
         self.defaults = defaults
         loadFavorites()

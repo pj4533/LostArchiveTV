@@ -37,6 +37,7 @@ LostArchiveTV reimagines how we explore the vast [Internet Archive](https://arch
 - **Similar Videos** - Find more like the video you are watching
 - **Presets** - Decide which collections and videos the home feed plays
 - **Favorites** - Keep videos, and swipe through them later
+- **iCloud Sync** - The same presets and favorites on your iPhone and iPad. It is off until you turn it on in Settings, and you choose whether to merge or replace what is on both. Copies from before a change can be put back
 - **Trim & Save** - Cut out a part and save it to Photos
 - **Double Speed** - Hold a finger on the video
 - **Start Position** - Longer videos start at a random point, or at the beginning if you prefer
@@ -47,6 +48,7 @@ LostArchiveTV reimagines how we explore the vast [Internet Archive](https://arch
 - **OpenAI** - Embeddings for the semantic search
 - **Pinecone** - Vector database for search and similar videos
 - **AVFoundation** - Playback and trimming
+- **iCloud** - Carries presets and favorites between your devices, if you turn sync on
 - **SQLite** - The collections and video identifiers that come with the app
 - **Mixpanel** - Anonymous usage statistics
 
@@ -58,7 +60,9 @@ LostArchiveTV reimagines how we explore the vast [Internet Archive](https://arch
 
 ## 🔧 Setup
 
-The home feed, favorites and trimming work without any keys. For search and similar videos:
+The home feed, favorites and trimming work without any keys. iCloud sync needs an App ID with the iCloud capability, and never syncs without it. [docs/icloud_sync.md](docs/icloud_sync.md) shows how to try it with a folder instead.
+
+For search and similar videos:
 
 1. In Xcode, duplicate the "LostArchiveTV" scheme (Product > Scheme > Manage Schemes)
 2. Name it "LostArchiveTV-Dev", and turn "Shared" off so that it is never committed
@@ -76,13 +80,17 @@ xcodebuild -scheme LostArchiveTV -destination 'platform=iOS Simulator,name=iPhon
 xcodebuild -scheme LostArchiveTV -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -derivedDataPath .build test
 ```
 
-`xcrun simctl list devices available` shows the simulators you have. The tests use Swift Testing.
+`xcrun simctl list devices available` shows the simulators you have. The tests use Swift Testing. `scripts/synccore-check.sh` runs those of the sync core on the Mac in seconds.
 
 `scripts/swipetest.py` swipes through the app in a simulator and measures how quickly videos appear. Run it with `--help` for its options.
 
 ## 🛠️ How It Works
 
-Each feed has one `PlaybackQueue`, which decides what plays next, loads it in advance, and deals with slow servers and lost connections. [docs/preloading_and_cacheing.md](docs/preloading_and_cacheing.md) describes it. [CLAUDE.md](CLAUDE.md) has an overview of the code and of the other documents.
+Each feed has one `PlaybackQueue`, which decides what plays next, loads it in advance, and deals with slow servers and lost connections. [docs/preloading_and_cacheing.md](docs/preloading_and_cacheing.md) describes it.
+
+With iCloud sync, the lists on the device stay the original. Something is only ever removed because the user has deleted it on some device, never because it is missing in iCloud. [docs/icloud_sync.md](docs/icloud_sync.md) has the rules.
+
+[CLAUDE.md](CLAUDE.md) has an overview of the code and of the other documents.
 
 ## 📄 License
 

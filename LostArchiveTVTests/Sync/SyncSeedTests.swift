@@ -181,7 +181,7 @@ struct SyncSeedTests {
         phone.launch()
         #expect(phone.preferences.addVideo(.sync("old1"), toPreset: SyncSeed.currentID))
         #expect(phone.preferences.addVideo(.sync("old2"), toPreset: SyncSeed.currentID))
-        phone.preferences.setCollection("old-collection", enabled: true, inPreset: SyncSeed.currentID)
+        phone.preferences.setCollections(on: ["old-collection"], off: [], inPreset: SyncSeed.currentID)
         exchange(phone, pad)
         #expect(pad.lists.preset(SyncSeed.currentID)?.videoNames == ["old1", "old2"])
 

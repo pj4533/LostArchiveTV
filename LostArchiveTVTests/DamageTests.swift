@@ -175,7 +175,8 @@ struct DamageWaitTests {
         let library = Library(good: try QueueTestClips.file("ordinary"), ["odd": .plays([try strange.url("ok")]), "b": .never])
         let queue = makeQueue(base.list(["odd", "b"]), library, base.configuration)
         queue.start()
-        await eventually("set aside") { queue.current?.isSetAside == true }
+        // 6 s by itself. The ordinary unit tests run at the same time and need the main thread too.
+        await eventually("set aside", within: 25) { queue.current?.isSetAside == true }
         let first = strange.requestCount("ok")
         await always("for now", for: 1) { queue.current?.isSetAside == true && strange.requestCount("ok") == first }
         await library.set("b", .plays([library.good]))
