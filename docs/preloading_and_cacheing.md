@@ -20,6 +20,7 @@ The rules it follows:
 | --- | --- |
 | `PlaybackQueue` | What views see, moving, pausing, recovery, the clock |
 | `PlaybackQueue+Planning` | Which videos come next, and which of them load |
+| `PlaybackQueue+Places` | The same video more than once: what its slots share, and where each one starts |
 | `PlaybackQueue+Loading` | Lookup, player, retries, deadlines |
 | `PlaybackQueue+Verdicts`, `Proof`, `Need` | When the queue stops trying to play a video, and what that takes |
 | `PlaybackQueue+Damage` | Damage in a film that plays, and a device that decodes nothing for a while |
@@ -30,6 +31,7 @@ The rules it follows:
 | `QueueSlot` | One place in the feed: its video, player, state and playing position |
 | `FeedSource` | Where entries come from. `RandomFeedSource` for Home, `ListFeedSource` for the lists |
 | `VideoResolver` | From identifier to playable video: file choice, addresses, start position |
+| `StartPlaces` | Chooses where a video starts, apart from its last few starts |
 | `SlotReadiness` | The one rule for "ready" |
 | `PlayerItemObserver` | Watches one player item, and looks for its first picture |
 | `PlaybackQueue+Slimming`, `SlimCopy` | Small copies in place of videos that hold a lot |
@@ -105,9 +107,42 @@ need special care.
   cellular it is only one while the video on screen is still loading.
 - After 6 seconds of loading a video is slow. Others load beyond it, and it goes on loading next to them. In Home, a
   video that is ready or primed may move in front of a slow one, unless a finger is on the screen.
-- A list that is shorter than the stock comes round. A video that is in it twice is loaded once, and both places share the
-  asset. So it goes on where the user left it.
+- A small preset, and a list that is shorter than the stock, come round, so one video is in the queue several times. See below.
 - 50 places on each side are remembered with their position.
+
+### The same video more than once
+
+Every place in the queue starts where its own lookup says, and that is a new random place each time. Only the place that the user
+swipes back to goes on where it was left. `shareData()` used to hand the place on together with the data, so from the third time on a
+preset with one video always started at the same moment (#222).
+
+- **Different starts** load their own first seconds, each into an asset of its own, like different videos. That costs as much data as
+  a feed of different videos does, and the same limits apply. One asset for all would never forget anything and grow with every swipe.
+- **The same start** is loaded once: a favorite, a short video, "Start Videos at Beginning". The others use the data from where it
+  began (`loadedFrom`), not from where the user left it. One that was watched and holds more than 16 MB is not shared,
+  so from then on the next round loads for itself, also while that one is still on screen.
+- **A large index** (`largeIndex`, from about 3 hours of film) is shared also when the starts differ, because it is larger than all
+  the rest. No more than 4 slots use one asset (`mostPlaces`), and the next ones on the way get it first. `AssetShare` knows its bytes: every player reports what the whole
+  asset has downloaded, also through other players, but a slot without one knows only what was there until it lost its player.
+- **A film from the byte store** has one session for all places. They are prepared one after the other, so that the video on screen
+  never waits for more than one of them. They also share the memory for its pieces, 12 or 16 MB, which is often less than the stock
+  needs, so a primed place may have lost its pieces. That is no harm: its bytes are on disk, and the pieces are made again when a slot
+  nearby gets its player. Keeping the pieces of the next places, and making lost ones again early, was tried for #222 and left out:
+  it was a lot of code, and swipes in the app were no faster with it.
+
+**Random, but not the same again.** Playing begins at a keyframe, and archive films have one every 3 to 10 seconds. So in a video of a
+minute one start in five looked like the one before. `StartPlaces` keeps a new start away from the last three of the same video: by a
+quarter of the possible places from the last one, but no more than 15 seconds. Among all others every place is equally likely.
+
+**Faster than loading.** With one video everything comes from one file, and a slow server holds up every load. When a swipe follows the
+one before within 3 seconds (`borrowsWithin`) and the next slot has nothing loaded, it starts from a place of the same video that is
+loaded (`borrowPlace()`, `EVT place_borrowed`): the one that was shown longest ago, and the one just shown only if there is no other.
+Whoever watches for longer always gets a new place, also when that has to load. A favorite or a video that begins at 0 borrows only the
+data from its own start, never the place where it was left.
+Measured with one indexed film from archive.org and a swipe a second, in four pairs of runs of 33 landings: without borrowing 0, 2, 8 and
+23 of them never showed a moving picture before the next swipe (the Mac was busy during the last two), with it none in any run. In a later series of 7 runs
+it was 1 of 217: that slot was primed and had a player, whose item took 1.3 seconds longer to open, and a primed slot does not borrow. Why it
+took so long is not known. How often any of this happens depends on the server.
 
 ### Who may keep a player
 

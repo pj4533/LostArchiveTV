@@ -133,8 +133,7 @@ extension PlaybackQueue {
         slot.holdsData = true
         slot.heldBytes = start.bytes
         slot.knownBytes = start.bytes
-        slot.primedTime = start.time
-        slot.isPrimed = true
+        markPrimed(slot, at: start.time)
         slot.isSlim = true
         slot.picture = picture
         slot.isPictured = true

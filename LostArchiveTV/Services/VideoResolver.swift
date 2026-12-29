@@ -101,8 +101,10 @@ struct VideoResolver: Sendable {
     let archiveService: ArchiveService
     var servers = ServerRecord.shared
     var startsAtBeginning: @Sendable () -> Bool = { PlaybackPreferences.shared.alwaysStartAtBeginning }
-    /// Which of the possible places a video starts from, see `StartPositionPolicy`.
-    var startShare: @Sendable (_ identifier: String) -> Double = { _ in .random(in: 0..<1) }
+    /// Which of the possible places a video starts from, see `StartPositionPolicy`. `seconds` is how much of it those are in.
+    var startShare: @Sendable (_ identifier: String, _ file: String, _ seconds: Double) -> Double = {
+        StartPlaces.shared.share(for: "\($0)/\($1)", seconds: $2)
+    }
     /// The ways of playing that are switched on. Read for each video.
     var routing: @Sendable () -> MethodRouter.Settings = { .app }
     /// What was found out about files before. Nothing is examined here: a lookup never waits for that.
@@ -124,7 +126,7 @@ struct VideoResolver: Sendable {
         var left = files, reason: PlaybackFailure?
         while let file = await choose(from: left, for: descriptor) {
             let start = StartPositionPolicy.startPosition(duration: file.duration, startsAtBeginning: startsAtBeginning(),
-                                                          share: startShare(identifier.identifier))
+                                                          share: startShare(identifier.identifier, file.name, StartPositionPolicy.latestStart(duration: file.duration ?? 0)))
             do {
                 return try Self.resolved(identifier: identifier, metadata: metadata, file: file, totalFiles: files.count,
                                          startPosition: start, servers: servers, settings: settings, kinds: known)
@@ -318,6 +320,9 @@ extension CachedVideo {
 
     /// Cleans the title and description up now, in the background. The main thread finds them ready.
     fileprivate func prepareText() { _ = (title, description) }
+
+    /// The same video from another start.
+    func starting(at place: Double) -> CachedVideo { replacing(asset: asset, startPosition: place) }
 
     fileprivate func replacing(asset: AVURLAsset, startPosition: Double, totalFiles: Int? = nil, videoURL: URL? = nil,
                                mp4File: ArchiveFile? = nil, metadata: ArchiveMetadata? = nil) -> CachedVideo {

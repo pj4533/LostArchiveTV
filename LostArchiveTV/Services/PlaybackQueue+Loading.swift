@@ -54,6 +54,11 @@ extension PlaybackQueue {
     func markPrimed(_ slot: QueueSlot, at time: Double) {
         slot.primedTime = time
         slot.isPrimed = true
+        noteBeginning(slot, time)
+    }
+
+    private func noteBeginning(_ slot: QueueSlot, _ time: Double) {
+        if slot.loadedFrom == nil, slot.resumeTime == nil { slot.loadedFrom = time }
     }
 
     /// Before the start position is reached, the playhead says nothing about where the user was.
@@ -314,7 +319,7 @@ extension PlaybackQueue {
         slot.observer?.mayLoadGap = gapCheck(for: slot)
         if slot.lacksOwnPicture { slot.observer?.onPicture = pictureHandler(for: slot) }
         // Seek before anything is loaded, so that no data is wasted on the beginning of the file
-        if slot.startTime > 0 { seek(slot) }
+        if mustSeek(slot) { seek(slot) }
         guard slot === current else { return }
         announceCurrentPlayer()
         // Somebody has just tapped on it. It takes a moment, and even less without five others beside it.
@@ -362,6 +367,10 @@ extension PlaybackQueue {
     /// be for nothing, and one more missing.
     static func toleranceAfter(isStored: Bool) -> CMTime { isStored ? .zero : firstTolerance.after }
 
+    /// A player begins at 0 by itself. Only that of a packaged film begins where the film was last prepared for, and that can have been
+    /// for another place in the feed.
+    private func mustSeek(_ slot: QueueSlot) -> Bool { slot.startTime > 0 || slot.session.map { $0.owners > 1 } ?? false }
+
     private func seek(_ slot: QueueSlot) {
         slot.isSeeking = true
         slot.seekAttempts += 1
@@ -401,11 +410,14 @@ extension PlaybackQueue {
             }
             slot.totalLoaded = snapshot.totalLoaded
             // What a film holds is in its session. Its player only counts the pieces that were passed on to it.
-            slot.heldBytes = slot.isStored ? slot.session?.heldBytes ?? 0 : max(slot.heldBytes, snapshot.bytes)
+            slot.assetShare?.note(snapshot.bytes)
+            slot.heldBytes = slot.isStored ? slot.session?.heldBytes ?? 0 : slot.assetShare?.bytes ?? max(slot.heldBytes, snapshot.bytes)
             slot.lastReading = snapshot
             if let remaining = snapshot.remaining { slot.length = snapshot.time + remaining }
             if abs(slot.bufferedAhead - snapshot.bufferedAhead) >= 0.25 || (snapshot.bufferedAhead == 0) != (slot.bufferedAhead == 0) { slot.bufferedAhead = snapshot.bufferedAhead }
             guard slot.state == .buffering, snapshot.status == .readyToPlay, position(slot, item) else { return }
+            // The keyframe that it begins with, which can be up to two seconds after the place that was asked for
+            noteBeginning(slot, slot.startTime > 0 ? snapshot.time : 0)
             if slot === current { playUnlessUserPaused() }
             slot.pictureDue = lacksOnlyPicture(slot, snapshot) ? slot.pictureDue ?? now : nil
             guard isReady(slot, snapshot) else { return buildWhereItIs(slot, snapshot) }
@@ -443,8 +455,11 @@ extension PlaybackQueue {
                                            "why": snapshot.summary,
                                            "host": slot.source?.host ?? ""])
         if slot.heldBytes > 0 {
-            typicalBytes = (typicalBytes * 7 + slot.heldBytes) / 8
-            slot.knownBytes = slot.heldBytes
+            // With an asset that others have filled too, that is not what one video takes
+            if slot.assetShare == nil {
+                typicalBytes = (typicalBytes * 7 + slot.heldBytes) / 8
+                slot.knownBytes = slot.heldBytes
+            }
         }
         park(slot)
         markPrimed(slot, at: snapshot.time)
@@ -476,7 +491,7 @@ extension PlaybackQueue {
         }
         if slot.isPositioned { return true }
         if slot.isSeeking { return false }
-        if slot.startTime > 0, slot.seekAttempts < 4 {
+        if mustSeek(slot), slot.seekAttempts < 4 {
             seek(slot)
             return false
         }
@@ -609,6 +624,7 @@ extension PlaybackQueue {
         slot.isPrimed = false
         slot.resumeTime = nil
         slot.startsOver = true
+        slot.loadedFrom = nil
         slot.state = .idle
         publish()
         scheduleUpdate()

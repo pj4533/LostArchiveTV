@@ -142,3 +142,45 @@ struct NetworkConditionsTests {
         #expect([wifi, cellular, low].map { $0.parallel(maximum: 5) } == [5, 4, 1])
     }
 }
+
+struct StartPlacesTests {
+    /// Playing begins at the keyframe before the chosen place.
+    @Test(arguments: [(60.0, 5.0), (90, 10), (120, 10)]) func shortVideo_doesNotStartAtTheSameKeyframeTwiceInARow(seconds: Double, apart: Double) {
+        let places = StartPlaces(), latest = StartPositionPolicy.latestStart(duration: seconds)
+        var before: Double?, all: [Double] = []
+        for _ in 0..<2000 {
+            let start = StartPositionPolicy.startPosition(duration: seconds, startsAtBeginning: false, share: places.share(for: "a", seconds: latest))
+            if let before { #expect(abs(start - before) >= min(latest * 0.25, 15) - 0.001 && Int(start / apart) != Int(before / apart)) }
+            before = start
+            all.append(start)
+        }
+        #expect(all.allSatisfy { $0 >= 0 && $0 <= latest })
+        // Still random: every part of the video comes up, and no order repeats
+        for part in 0..<5 { #expect(all.filter { Int($0 / latest * 5) == part }.count > 200) }
+        #expect(Set(all).count > 1990)
+    }
+
+    @Test func otherVideos_doNotCount_andLongOnesAreFreeNearly() {
+        // Everything but the 15 seconds around the last start
+        #expect(StartPlaces.share(apartFrom: [0.5], seconds: 3000, chance: 0.5) - 0.5 < 0.0051)
+        #expect(StartPlaces.share(apartFrom: [], seconds: 20, chance: 0.4) == 0.4)
+        // The worst case leaves a little at the ends and between them
+        for chance in stride(from: 0.0, to: 1, by: 0.01) {
+            let share = StartPlaces.share(apartFrom: [0.4, 0.85, 0.95], seconds: 20, chance: chance)
+            #expect((0..<1).contains(share) && abs(share - 0.4) >= 0.25 - 0.001 && abs(share - 0.85) >= 0.2 - 0.001)
+        }
+    }
+
+    /// Issue #222. The resolver of the app asks for them.
+    @Test func resolver_givesTheSameVideoAnotherStartEachTime() async throws {
+        let file = ArchiveFile(name: "short.mp4", format: "h.264", size: "1000000", length: "60")
+        let metadata = ArchiveMetadata(files: [file], metadata: nil), resolver = VideoResolver(archiveService: ArchiveService(), startsAtBeginning: { false })
+        let descriptor = FeedDescriptor(identifier: ArchiveIdentifier(identifier: "start-places-test", collection: "test"))
+        var before: Double?
+        for _ in 0..<60 {
+            let start = try await resolver.resolve(descriptor, in: metadata).video.startPosition
+            if let before { #expect(abs(start - before) > 4.99) }
+            before = start
+        }
+    }
+}

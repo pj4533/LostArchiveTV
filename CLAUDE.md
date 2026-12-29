@@ -96,6 +96,7 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - **Proof**, **Need**: The only two reasons to stop trying a video, see `PlaybackQueue+Verdicts`
 - **FeedSource**: `RandomFeedSource` for Home, `ListFeedSource` for lists
 - **VideoResolver**: Turns an identifier into a playable video and its sources
+- **StartPlaces**: Where a video starts: at random, but not where it started the last few times
 - **PlayableFileSelector**: Picks the files of an item that iOS can play
 - **RowPreparer**: Prepares the videos of list rows before one is tapped
 - **VideoPlaybackManager**: Playback controls and clock for the player on screen
