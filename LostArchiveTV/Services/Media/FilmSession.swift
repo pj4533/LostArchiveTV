@@ -22,6 +22,8 @@ final class FilmSession {
     private(set) var heldBytes: Int64 = 0
     /// Memory for converting pictures: what the film holds now, and what it can come to hold. As old as `heldBytes`.
     private(set) var converter: (held: Int64, room: Int64) = (0, 0)
+    /// How many places in the film can be ready at the same time, once more were asked for than fit. As old as `heldBytes`.
+    private(set) var fittingPlaces: Int?
     private(set) var isEnded = false
     /// When servers last had sent something worth waiting for, and how much there was by then.
     private(set) var arrivedAt = ProcessInfo.processInfo.systemUptime
@@ -98,7 +100,7 @@ final class FilmSession {
     /// - Throws: see `FilmFailure`. With `.needsPlayer` everything is loaded, and only the picture is missing.
     func prepare(from seconds: Double) async throws -> PrimedStart {
         try await turns.run {
-            try await self.film.build(from: seconds)
+            try await self.film.buildAhead(from: seconds)
             let first = try await self.film.picture(at: seconds)
             let place = if let first { first.seconds } else { await self.film.reachable(seconds) }
             let picture = await Self.encoded(first)
@@ -155,6 +157,7 @@ final class FilmSession {
 
     func measure() async {
         let bytes = await film.madeBytes(), converter = await film.converterMemory()
+        fittingPlaces = await film.fittingPlaces()
         heldBytes = isEnded ? 0 : Int64(bytes)
         self.converter = isEnded ? (0, 0) : (Int64(converter.held), Int64(converter.room))
     }
@@ -172,6 +175,9 @@ final class FilmSession {
 
     func use(_ priority: StorePriority) { tell { await $0.setPriority(priority) } }
     func keep(ahead seconds: Double) { tell { await $0.keep(ahead: seconds) } }
+
+    /// Where the slots with this film begin or are, the most urgent first. When its pieces do not all fit in memory, the last ones go first.
+    func keep(places: [Double]) { tell { await $0.keep(places: places) } }
 
     func dropMemory() async {
         await film.dropMemory()

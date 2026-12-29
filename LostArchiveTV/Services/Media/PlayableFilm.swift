@@ -14,6 +14,15 @@ protocol PlayableFilm: StoredFilm, ClipPieces {
     /// How much is made beyond what the player has asked for. More at double speed.
     func keep(ahead seconds: Double) async
 
+    /// Where players are or will begin, the most urgent first. See `KeptPlaces`.
+    func keep(places: [Double]) async
+
+    /// How many of these can be ready at the same time. Nil as long as all of them were.
+    func fittingPlaces() async -> Int?
+
+    /// The same as `build(from:)` for a place that nobody waits for yet. What a player asks for goes first.
+    func buildAhead(from seconds: Double) async throws
+
     /// The picture with which a start at this moment begins. Nil when this kind of film cannot give one without a player.
     func picture(at seconds: Double) async throws -> FirstPicture?
 
@@ -39,6 +48,8 @@ extension PlayableFilm {
 }
 
 extension IndexedSession: PlayableFilm {
+    /// Its pieces are made side by side.
+    func buildAhead(from seconds: Double) async throws { try await build(from: seconds) }
     func setPriority(_ priority: StorePriority) { use(priority) }
     func picture(at seconds: Double) async throws -> FirstPicture? { try await firstPicture(at: seconds) }
     func reachable(_ seconds: Double) -> Double { seconds }

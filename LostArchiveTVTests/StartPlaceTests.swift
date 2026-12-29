@@ -7,6 +7,7 @@
 
 import AVFoundation
 import Foundation
+import os
 import Testing
 @testable import LATV
 
@@ -46,11 +47,12 @@ struct StartPlaceTests {
     ///   - start: the same for every lookup, as for a favorite. Nil is a new one for each.
     ///   - stated: the length by the metadata, when it is not that of the film.
     private func scene(_ source: FeedSource, method: PlaybackMethod = .direct, start: Double? = nil, behaviour: String = "ok", stated: Double? = nil,
+                       seconds clip: Double = 120, pieceBytes: Int? = nil, picks: StartPlaces? = nil,
                        configure: (inout PlaybackQueue.Configuration) -> Void = { _ in }) async throws -> Scene {
-        let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: 120))
+        let server = try await TestVideoServer.start(serving: try await QueueTestClips.shared.clip(seconds: clip))
         let long = method == .direct ? nil : try await RepeatedFilm.long()
-        let films = if let long { try await FilmScene(content: long.data) } else { FilmScene?.none }
-        let mirror = try films?.web.url(), seconds = long?.seconds ?? 120, starts = Starts()
+        let films = if let long { try await FilmScene(content: long.data, pieceBytes: pieceBytes) } else { FilmScene?.none }
+        let mirror = try films?.web.url(), seconds = long?.seconds ?? clip, starts = Starts()
         let file = ArchiveFile(name: "film.mp4", format: "h.264", size: nil, length: "\(stated ?? seconds)")
         var configuration = PlaybackQueue.Configuration.quick
         configuration.slowAfter = 10
@@ -63,7 +65,10 @@ struct StartPlaceTests {
         let queue = PlaybackQueue(source: source, configuration: configuration, connectivity: AsyncStream { $0.yield(NetworkConditions()) }) { descriptor in
             let name = descriptor.identifier.identifier, url = try server.url(behaviour, "\(name).mp4")
             let way = mirror.map { PlaybackSource.stored(file: file, method: method, mirrors: [$0], download: $0) } ?? .direct(file: file, url: url, download: url)
-            let place = if let start { start } else { await starts.next(seconds) }
+            let place = if let start { start } else if let picks {
+                StartPositionPolicy.startPosition(duration: seconds, startsAtBeginning: false,
+                                                  share: picks.share(for: name, seconds: StartPositionPolicy.latestStart(duration: seconds)))
+            } else { await starts.next(seconds) }
             let video = CachedVideo(identifier: name, collection: "test", metadata: ArchiveMetadata(files: [], metadata: nil), mp4File: file,
                                     videoURL: way.downloadURL, asset: way.asset, startPosition: place, addedToFavoritesAt: nil, totalFiles: 1)
             return ResolvedVideo(video: video, sources: [way])
@@ -235,8 +240,8 @@ struct StartPlaceTests {
     // MARK: - What it costs
 
     /// Each place has its own data now, so the limits have to hold as in a feed of many videos.
-    @Test func onlyVideoOfAPreset_staysWithinTheMemory_overManySwipes() async throws {
-        let most: Int64 = 60_000_000, scene = try await scene(Self.preset(["only"])) { $0.mostBytes = most }, queue = scene.queue
+    @Test(arguments: [1, 60]) func smallPreset_staysWithinTheMemory_likeALargeOne_overManySwipes(videos: Int) async throws {
+        let most: Int64 = 60_000_000, scene = try await scene(Self.preset((0..<videos).map { "v\($0)" })) { $0.mostBytes = most }, queue = scene.queue
         defer { scene.end() }
         queue.start()
         var largest: Int64 = 0
@@ -246,9 +251,9 @@ struct StartPlaceTests {
             #expect(queue.playerCount <= queue.configuration.mostPlayers)
             queue.advance()
         }
-        // A quarter more is allowed, and loads that are on their way when the plan changes come on top. Without a limit, all 50 together
-        // would hold five times as much.
-        #expect(largest > most / 2 && largest <= most / 2 * 3, "\(largest)")
+        // A quarter more is allowed. On top come the loads that are on their way when the plan changes: this server sends each of the ten
+        // players the whole clip at once, about 7 MB. Without a limit, all 50 together would hold six times as much.
+        #expect(largest > most / 2 && largest < most * 2, "\(largest)")
         #expect(queue.behind.count == 50)
     }
 
@@ -261,9 +266,194 @@ struct StartPlaceTests {
             let (slot, start) = try await landing(queue), own = try #require(slot.video?.startPosition)
             #expect(abs(start - own) < 2.1, "\(start) instead of \(own) at step \(step)")
             await eventually("stocked") { queue.ahead.prefix(8).allSatisfy(\.isSwipeReady) }
-            #expect(Set(queue.ahead.prefix(8).compactMap { $0.video.map { ObjectIdentifier($0.asset) } }).count <= 2)
+            #expect(Set(queue.ahead.prefix(8).compactMap { $0.video.map { ObjectIdentifier($0.asset) } }).count <= 4)
             queue.advance()
         }
+    }
+
+    /// Every place brings bytes into the asset that all of them use, and they stay there when the slot that brought them is gone.
+    @Test func bytesOfASharedAsset_areThoseOfAllItsPlaces() async throws {
+        let scene = try await scene(Self.preset(["only"]), behaviour: "paced-2000000", stated: 40_000, seconds: 600), queue = scene.queue
+        defer { scene.end() }
+        queue.start()
+        _ = try await landing(queue)
+        await eventually("stocked") { queue.ahead.prefix(8).allSatisfy(\.isSwipeReady) }
+        var groups: [ObjectIdentifier: [QueueSlot]] = [:]
+        for slot in queue.allSlots where slot.holdsData { if let asset = slot.video?.asset { groups[ObjectIdentifier(asset), default: []].append(slot) } }
+        #expect(groups.values.contains { $0.count > 1 } && groups.values.allSatisfy { $0.count <= 4 }, "\(groups.values.map(\.count))")
+        let sent = Double(scene.server.sentBytes(path: "/paced-2000000/only.mp4")), held = Double(queue.heldBytes)
+        #expect(held > sent * 0.7 && held < sent * 1.1, "\(held) of \(sent)")
+
+        let shared = try #require(groups.values.max { $0.count < $1.count }), before = queue.heldBytes(of: shared)
+        let most = try #require(shared.filter { $0 !== queue.current }.max { $0.heldBytes < $1.heldBytes })
+        queue.park(most)
+        most.releaseData()
+        #expect(queue.heldBytes(of: shared.filter { $0 !== most }) >= before)
+    }
+
+    // MARK: - Faster than loading
+
+    /// Loads the first few and then nothing more, for a user who does not wait for that.
+    private func stuck(_ source: FeedSource, borrowsWithin: Double = 3) async throws -> Scene {
+        let scene = try await scene(source, behaviour: "flaky-3000000") {
+            $0.primeDepth = 5; $0.primeOther = 8; $0.flickExtra = 0; $0.roomyExtra = 0; $0.stallDeadline = 30; $0.directStallDeadline = 30
+            $0.borrowsWithin = borrowsWithin
+        }
+        scene.queue.start()
+        _ = try await landing(scene.queue)
+        await eventually("stocked") { scene.queue.ahead.prefix(5).allSatisfy(\.isSwipeReady) }
+        scene.server.isCutOff = true
+        return scene
+    }
+
+    @Test func quickFlicks_borrowTheOldestPlace_andOwnPlacesComeBack() async throws {
+        let scene = try await stuck(Self.preset(["only"])), queue = scene.queue
+        defer { scene.end() }
+        var shown: [Double] = [queue.current?.firstStart ?? -1], borrowed = 0
+        for step in 0..<20 {
+            let own = queue.ahead.first?.video?.startPosition
+            queue.advance()
+            let slot = try #require(queue.current), start = slot.firstStart
+            #expect(slot.isSwipeReady, "Nothing to show at step \(step)")
+            if start != own {
+                borrowed += 1
+                // Longest ago: none of the others was shown before the last time of this one
+                let last = Dictionary(shown.enumerated().map { ($1, $0) }, uniquingKeysWith: max)
+                #expect(start == last.min { $0.value < $1.value }?.key, "\(start) at step \(step) after \(shown)")
+            }
+            shown.append(start)
+            await eventually("plays") { slot.isReady && queue.isPlayingCurrent }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        #expect(borrowed >= 8, "\(borrowed) borrowed")
+
+        scene.server.isCutOff = false
+        await eventually("loading keeps up again", within: 30) { queue.ahead.prefix(3).allSatisfy(\.isSwipeReady) }
+        for _ in 0..<3 {
+            let own = try #require(queue.ahead.first?.video?.startPosition)
+            queue.advance()
+            let start = try await landing(queue).start
+            #expect(abs(start - own) < 2.1 && !shown.contains(own))
+        }
+    }
+
+    /// Whoever watches gets a new place, although it has to load.
+    @Test func slowerSwipe_neverBorrows() async throws {
+        let scene = try await stuck(Self.preset(["only"]), borrowsWithin: 0.5), queue = scene.queue
+        defer { scene.end() }
+        for _ in 0..<9 {
+            try await Task.sleep(for: .milliseconds(600))
+            let own = queue.ahead.first?.video?.startPosition
+            queue.advance()
+            #expect(own == nil || queue.current?.video?.startPosition == own)
+        }
+        #expect(queue.current?.isSwipeReady == false, "The stock was too large for this test")
+        #expect(PlaybackQueue.Configuration().borrowsWithin < 4)
+    }
+
+    /// Other videos have nothing to lend.
+    @Test func quickFlicks_borrowOnlyFromTheSameVideo_andNeverForAFixedStart() async throws {
+        let scene = try await stuck(Self.preset((0..<40).map { "v\($0)" })), queue = scene.queue
+        defer { scene.end() }
+        for _ in 0..<9 {
+            let own = queue.ahead.first?.video?.startPosition
+            queue.advance()
+            #expect(own == nil || queue.current?.video?.startPosition == own)
+            try await Task.sleep(for: .milliseconds(200))
+        }
+    }
+
+    // MARK: - Short videos
+
+    /// With the places that the app chooses, not evenly spaced ones.
+    @Test func shortVideo_startsApartFromTheTimeBefore_withTheChoiceOfTheApp() async throws {
+        let scene = try await scene(Self.preset(["only"]), seconds: 60, picks: StartPlaces()), queue = scene.queue
+        defer { scene.end() }
+        queue.start()
+        var before: (number: Int, start: Double)?, pairs = 0
+        for step in 0..<10 {
+            let (slot, start) = try await landing(queue)
+            // At the start of the feed those that load first are shown first
+            if let before, slot.number == before.number + 1 {
+                pairs += 1
+                #expect(abs(start - before.start) > 2.5, "\(start) after \(before) at step \(step)")
+            }
+            before = (slot.number, start)
+            await eventually("next") { queue.ahead.prefix(3).allSatisfy(\.isSwipeReady) }
+            queue.advance()
+        }
+        #expect(pairs >= 3)
+    }
+
+    // MARK: - Where the data begins
+
+    /// The user is there before it has loaded. It begins at a keyframe, which can be after the place that was asked for.
+    @Test func placeWhereTheDataBegins_isTheKeyframe_alsoWhenTheUserIsThereFirst() async throws {
+        let scene = try await scene(Self.list(["a", "b"]), start: 40.6, behaviour: "slow-0.5"), queue = scene.queue
+        defer { scene.end() }
+        queue.start()
+        let from = try #require(try await landing(queue).slot.loadedFrom)
+        // The other one is the same film, and had the time to get ready
+        await eventually("next") { queue.ahead.first?.isReady == true }
+        let keyframe = try #require(queue.ahead.first).startTime
+        #expect(abs(from - keyframe) < 0.05 && abs(keyframe - 40.6) > 0.05, "\(from) and \(keyframe)")
+    }
+
+    // MARK: - One film for all
+
+    /// A place counted as loaded although its pieces had made room for others.
+    @Test(arguments: [PlaybackMethod.indexed, .packagedCopy]) func primedPlacesOfOneFilm_stillHaveTheirPieces_alsoAfterQuickFlicks(method: PlaybackMethod) async throws {
+        #if !canImport(Packager)
+        if method == .packagedCopy { return }
+        #endif
+        // Not even half of the stock fits into that
+        let most = 100_000, scene = try await scene(Self.preset(["only"]), method: method, pieceBytes: most), queue = scene.queue
+        defer { scene.end() }
+        queue.start()
+        func primed() -> [QueueSlot] { (queue.ahead + queue.behind).filter { $0.state == .idle && $0.isPrimed } }
+        func isTrue() -> Bool { primed().allSatisfy { queue.holdsPieces($0, from: queue.startPlace(of: $0)) } }
+        for round in 0..<3 {
+            _ = try await landing(queue)
+            await eventually("the next ones are there") { queue.ahead.prefix(3).allSatisfy(\.isSwipeReady) && isTrue() }
+            // It must come to an end, and not go on for ever with each place pushing out another
+            var numbers: [Int] = [], since = Date()
+            await eventually("nothing is made again, in round \(round)", within: 8) {
+                let new = queue.allSlots.map(\.loadNumber)
+                if new != numbers || queue.allSlots.contains(where: \.isLoading) { (numbers, since) = (new, Date()) }
+                return Date().timeIntervalSince(since) > 1.5
+            }
+            #expect((queue.current?.session?.heldBytes ?? .max) < Int64(most * 5 / 4), "\(queue.current?.session?.heldBytes ?? 0)")
+            for _ in 0..<3 {
+                queue.advance()
+                let slot = try #require(queue.current)
+                #expect(slot.isReady || slot.isPrimed && queue.holdsPieces(slot, from: queue.startPlace(of: slot)), "\(slot.landingState)")
+                try await Task.sleep(for: .milliseconds(500))
+            }
+        }
+    }
+
+    /// The stock waits while the film makes pieces for a player. When that ended without a change for the player, nobody said so.
+    @Test func stockGoesOn_afterAPlayerHadToWaitForNothing() async throws {
+        let scene = try await scene(Self.preset(["only"]), method: .indexed), queue = scene.queue
+        defer { scene.end() }
+        queue.start()
+        _ = try await landing(queue)
+        await eventually("stocked") { queue.ahead.prefix(10).allSatisfy(\.isSwipeReady) && !queue.allSlots.contains(where: \.isLoading) }
+        let session = try #require(queue.current?.session), next = try #require(queue.ahead.first), far = queue.ahead[7]
+        // Somebody else has the turn, so the next one is ready long before it is its turn
+        let place = OSAllocatedUnfairLock(initialState: 5000.0), isOver = OSAllocatedUnfairLock(initialState: false)
+        let other = Task { while !isOver.withLock({ $0 }) { _ = try await session.reopened(at: place.withLock { $0 -= 10; return $0 }) } }
+        // Nothing moves in front of it
+        queue.setInteracting(true)
+        queue.park(next)
+        next.releaseData()
+        far.releaseData()
+        far.isPrimed = false
+        queue.update()
+        await eventually("ready") { next.isReady }
+        isOver.withLock { $0 = true }
+        try await other.value
+        await eventually("the stock goes on", within: 5) { far.isPrimed }
     }
 }
 }

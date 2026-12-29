@@ -54,6 +54,7 @@ extension PlaybackQueue {
     func markPrimed(_ slot: QueueSlot, at time: Double) {
         slot.primedTime = time
         slot.isPrimed = true
+        slot.hadPieces = slot.isStored && holdsPieces(slot, from: time)
         noteBeginning(slot, time)
     }
 
@@ -410,11 +411,14 @@ extension PlaybackQueue {
             }
             slot.totalLoaded = snapshot.totalLoaded
             // What a film holds is in its session. Its player only counts the pieces that were passed on to it.
-            slot.heldBytes = slot.isStored ? slot.session?.heldBytes ?? 0 : max(slot.heldBytes, snapshot.bytes)
+            slot.assetShare?.note(snapshot.bytes)
+            slot.heldBytes = slot.isStored ? slot.session?.heldBytes ?? 0 : slot.assetShare?.bytes ?? max(slot.heldBytes, snapshot.bytes)
             slot.lastReading = snapshot
             if let remaining = snapshot.remaining { slot.length = snapshot.time + remaining }
             if abs(slot.bufferedAhead - snapshot.bufferedAhead) >= 0.25 || (snapshot.bufferedAhead == 0) != (slot.bufferedAhead == 0) { slot.bufferedAhead = snapshot.bufferedAhead }
             guard slot.state == .buffering, snapshot.status == .readyToPlay, position(slot, item) else { return }
+            // The keyframe that it begins with, which can be up to two seconds after the place that was asked for
+            noteBeginning(slot, slot.startTime > 0 ? snapshot.time : 0)
             if slot === current { playUnlessUserPaused() }
             slot.pictureDue = lacksOnlyPicture(slot, snapshot) ? slot.pictureDue ?? now : nil
             guard isReady(slot, snapshot) else { return buildWhereItIs(slot, snapshot) }
@@ -453,8 +457,10 @@ extension PlaybackQueue {
                                            "host": slot.source?.host ?? ""])
         if slot.heldBytes > 0 {
             // With an asset that others have filled too, that is not what one video takes
-            if !sharesAsset(slot) { typicalBytes = (typicalBytes * 7 + slot.heldBytes) / 8 }
-            slot.knownBytes = slot.heldBytes
+            if slot.assetShare == nil {
+                typicalBytes = (typicalBytes * 7 + slot.heldBytes) / 8
+                slot.knownBytes = slot.heldBytes
+            }
         }
         park(slot)
         markPrimed(slot, at: snapshot.time)
@@ -546,7 +552,6 @@ extension PlaybackQueue {
                                           "host": slot.source?.host ?? ""])
         slot.state = .ready
         slot.isPrimed = false
-        noteBeginning(slot, slot.startTime)
         // The players of the neighbours can hold up the main thread for half a second, just when this one begins to move
         if slot === current, lastMove == 0, flickHold != nil { flickHold = now + 0.2 }
         loadSucceeded(slot)

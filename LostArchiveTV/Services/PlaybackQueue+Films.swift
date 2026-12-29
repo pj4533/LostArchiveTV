@@ -190,10 +190,11 @@ extension PlaybackQueue {
             if let failure {
                 self.filmFailed(slot, failure)
                 self.publish()
-                self.scheduleUpdate()
             } else {
                 slot.observer?.report()
             }
+            // Also when nothing changes for this one: others with the same film wait for the end of it, see `waits`
+            self.scheduleUpdate()
         }
     }
 

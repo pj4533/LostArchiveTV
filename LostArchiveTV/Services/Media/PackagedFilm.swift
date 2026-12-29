@@ -67,6 +67,8 @@ actor PackagedFilm: StoredFilm {
     private var brokenInARow = 0
     private var lastAsked = -1
     private var aheadSeconds = 8.0
+    private static let behindSeconds = 8.0
+    private var waiting = KeptPlaces()
     /// Pieces that need not be made ahead, because they were made before.
     private var made: Set<Int> = []
     /// The films that `again(priority:)` made of this one, while they exist.
@@ -114,8 +116,16 @@ actor PackagedFilm: StoredFilm {
         }
     }
 
-    func build(from seconds: Double) async throws {
+    func build(from seconds: Double) async throws { try await build(from: seconds, isAhead: false) }
+
+    /// Without a ticket, as what is made ahead of the player: a piece that the player on screen waits for is not given up for this, and
+    /// this gives way to it.
+    func buildAhead(from seconds: Double) async throws { try await build(from: seconds, isAhead: true) }
+
+    private func build(from seconds: Double, isAhead: Bool) async throws {
         try await open()
+        waiting.building.append(seconds)
+        defer { waiting.building.remove(at: waiting.building.firstIndex(of: seconds) ?? 0) }
         entry = seconds
         let first = ledger.piece(at: seconds) ?? 0
         // What was dropped from memory is not there for the player that comes
@@ -124,7 +134,7 @@ actor PackagedFilm: StoredFilm {
             try Task.checkCancellation()
             let next = first + ledger.stretch(from: seconds).pieces
             ledger.ask(next, again: true)
-            _ = try await piece(Key(piece: next, alone: next == first), ticket: takeTicket())
+            _ = try await piece(Key(piece: next, alone: next == first), ticket: isAhead ? 0 : takeTicket())
         }
         // It has what it needs to start. Until then the memory is better used for others
         if priority.withLock({ $0 }) != .current { await rest() }
@@ -168,6 +178,9 @@ actor PackagedFilm: StoredFilm {
         aheadSeconds = seconds
         makeAhead()
     }
+
+    func keep(places: [Double]) { waiting.places = places }
+    func fittingPlaces() -> Int? { waiting.fitting }
 
     /// Bytes of the pieces in memory.
     func madeBytes() -> Int { Set(recent.map(\.piece)).reduce(0) { $0 + bytes(of: $1) } }
@@ -493,7 +506,6 @@ actor PackagedFilm: StoredFilm {
 
     private func keep(_ piece: PackagerSession.Piece, as key: Key) {
         made.insert(key.piece)
-        let kept = kept
         // Pieces that begin with a keyframe serve both ways. What lies behind the end is only for a player that jumps there
         let isBehind = end.map { (description?.marks[key.piece] ?? 0) >= $0 } ?? false
         let keys = piece.beginsWithKeyframe && !isBehind ? [Key(piece: key.piece, alone: true), Key(piece: key.piece, alone: false)] : [key]
@@ -501,13 +513,17 @@ actor PackagedFilm: StoredFilm {
             pieces[key] = piece.data
             recent.append(key)
         }
-        var bytes = madeBytes()
-        while bytes > keptBytes, let oldest = recent.firstIndex(where: { !kept.contains($0.piece) && $0.piece != key.piece }) {
-            let gone = recent[oldest].piece
-            bytes -= self.bytes(of: gone)
+        let marks = description?.marks ?? [], asked = marks.indices.contains(lastAsked) ? marks[lastAsked] : nil
+        let isNear = { (piece: Int) in asked.map { (-Self.behindSeconds...self.aheadSeconds).contains(marks[piece] - $0) } ?? false }
+        let kept = kept.union([key.piece])
+        var seen = kept
+        let others = recent.map(\.piece).filter { seen.insert($0).inserted }.map { ($0, bytes(of: $0)) }
+        for gone in waiting.surplus(of: others, most: keptBytes - kept.reduce(0) { $0 + bytes(of: $1) }, spared: isNear, needed: ledger.needed) {
             recent.removeAll { $0.piece == gone }
             pieces[Key(piece: gone, alone: true)] = nil
             pieces[Key(piece: gone, alone: false)] = nil
+            // The player on screen has it already, or asks. For all others it is not there any more.
+            if !isNear(gone), !waiting.isBuilding(gone, ledger.needed) { forget(gone) }
         }
     }
 }

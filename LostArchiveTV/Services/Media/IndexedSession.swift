@@ -29,10 +29,14 @@ actor IndexedSession: StoredFilm {
     /// The piece that the player asked for last. From there on the film is loaded ahead.
     private var lastAsked: Int?
     private var aheadSeconds = 8.0
+    private var kept = KeptPlaces()
     private var isEnded = false
 
     /// Of the fragments themselves. Their bytes are in the store as well, and there also on disk.
-    private static let mostMadeBytes = 12_000_000
+    static let keptBytes = 12_000_000
+    private let keptBytes: Int
+    /// A player asks this long before it needs a fragment.
+    private static let behindSeconds = 8.0
     /// Fragments of the film on screen that are made at the same time.
     private static let mostJobs = 3
 
@@ -44,11 +48,12 @@ actor IndexedSession: StoredFilm {
 
     /// - Parameters:
     ///   - pictures, sounds: what may be carried. Only the tests that fill `CarriedFormats` change them; nil takes everything.
-    init(_ file: StoreFile, store: RangeStore = .shared, priority: StorePriority = .stock, limits: FragmentPlan.Limits = FragmentPlan.Limits(),
+    init(_ file: StoreFile, store: RangeStore = .shared, priority: StorePriority = .stock, keptBytes: Int = IndexedSession.keptBytes, limits: FragmentPlan.Limits = FragmentPlan.Limits(),
          pictures: Set<String>? = CarriedFormats.pictures, sounds: Set<String>? = CarriedFormats.sounds) {
         self.file = file
         self.store = store
         self.limits = limits
+        self.keptBytes = keptBytes
         self.priority = OSAllocatedUnfairLock(initialState: priority)
         carried = (pictures, sounds)
     }
@@ -66,6 +71,9 @@ actor IndexedSession: StoredFilm {
         aheadSeconds = seconds
         loadAhead()
     }
+
+    func keep(places: [Double]) { kept.places = places }
+    func fittingPlaces() -> Int? { kept.fitting }
 
     /// Bytes of the fragments in memory.
     func madeBytes() -> Int { made.values.reduce(0) { $0 + $1.count } }
@@ -138,6 +146,8 @@ actor IndexedSession: StoredFilm {
 
     func build(from seconds: Double) async throws {
         let film = try await film(), stretch = ledger.stretch(from: seconds)
+        kept.building.append(seconds)
+        defer { kept.building.remove(at: kept.building.firstIndex(of: seconds) ?? 0) }
         // What was dropped from memory is not there for the player that comes
         if let first = ledger.piece(at: seconds) { forget(first..<min(first + stretch.pieces, film.plan.pieces.count)) }
         while !ledger.stretch(from: seconds).isEnough {
@@ -223,7 +233,7 @@ actor IndexedSession: StoredFilm {
         let job = Job(Task { [weak self] in
             do {
                 let data = try await film.fragment(piece)
-                await self?.finished(piece, data)
+                await self?.finished(piece, data, film)
                 return data
             } catch {
                 await self?.failed(piece, error)
@@ -234,13 +244,13 @@ actor IndexedSession: StoredFilm {
         return job
     }
 
-    private func finished(_ piece: Int, _ data: Data) {
+    private func finished(_ piece: Int, _ data: Data, _ film: IndexedFilm) {
         guard !Task.isCancelled else { return }
         jobs[piece] = nil
         made[piece] = data
         built.insert(piece)
         ledger.built(piece)
-        forgetFarPieces()
+        forgetFarPieces(film)
         loadAhead()
     }
 
@@ -266,14 +276,17 @@ actor IndexedSession: StoredFilm {
         }
     }
 
-    private func forgetFarPieces() {
-        var bytes = madeBytes()
-        guard bytes > Self.mostMadeBytes else { return }
+    private func forgetFarPieces(_ film: IndexedFilm) {
         // The player has what lies behind it, and needs what is ahead soon
-        let now = lastAsked ?? 0
-        for piece in made.keys.sorted(by: { ($0 < now ? 0 : 1, -abs($0 - now)) < ($1 < now ? 0 : 1, -abs($1 - now)) }) {
-            guard bytes > Self.mostMadeBytes, made.count > 2 else { return }
-            bytes -= made.removeValue(forKey: piece)?.count ?? 0
+        let now = lastAsked ?? 0, asked = lastAsked.map { film.plan.pieces[$0].start }
+        let order = made.keys.sorted { ($0 < now ? 0 : 1, -abs($0 - now)) < ($1 < now ? 0 : 1, -abs($1 - now)) }
+        // Its playhead is behind what it asked for
+        let isNear = { (piece: Int) in asked.map { (-Self.behindSeconds...self.aheadSeconds).contains(film.plan.pieces[piece].start - $0) } ?? false }
+        let gone = kept.surplus(of: order.map { ($0, made[$0]?.count ?? 0) }, most: keptBytes, spared: isNear, needed: ledger.needed)
+        for piece in gone.prefix(max(0, made.count - 2)) {
+            made[piece] = nil
+            // The player on screen has it already, or asks. For all others it is not there any more.
+            if !isNear(piece), !kept.isBuilding(piece, ledger.needed) { forget(piece..<piece + 1) }
         }
     }
 }

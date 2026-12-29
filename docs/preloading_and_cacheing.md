@@ -20,6 +20,7 @@ The rules it follows:
 | --- | --- |
 | `PlaybackQueue` | What views see, moving, pausing, recovery, the clock |
 | `PlaybackQueue+Planning` | Which videos come next, and which of them load |
+| `PlaybackQueue+Places` | The same video more than once: what its slots share, and where each one starts |
 | `PlaybackQueue+Loading` | Lookup, player, retries, deadlines |
 | `PlaybackQueue+Verdicts`, `Proof`, `Need` | When the queue stops trying to play a video, and what that takes |
 | `PlaybackQueue+Damage` | Damage in a film that plays, and a device that decodes nothing for a while |
@@ -30,6 +31,7 @@ The rules it follows:
 | `QueueSlot` | One place in the feed: its video, player, state and playing position |
 | `FeedSource` | Where entries come from. `RandomFeedSource` for Home, `ListFeedSource` for the lists |
 | `VideoResolver` | From identifier to playable video: file choice, addresses, start position |
+| `StartPlaces` | Chooses where a video starts, apart from its last few starts |
 | `SlotReadiness` | The one rule for "ready" |
 | `PlayerItemObserver` | Watches one player item, and looks for its first picture |
 | `PlaybackQueue+Slimming`, `SlimCopy` | Small copies in place of videos that hold a lot |
@@ -119,9 +121,21 @@ preset with one video always started at the same moment (#222).
 - **The same start** is loaded once: a favorite, a short video, "Start Videos at Beginning". The others use the data from where it
   began (`loadedFrom`), not from where the user left it. One that was watched and holds more than 16 MB is not shared.
 - **A large index** (`largeIndex`, from about 3 hours of film) is shared also when the starts differ, because it is larger than all
-  the rest. After a few places the asset is large enough, and the next one gets its own.
+  the rest. No more than 4 places use one asset (`mostPlaces`). `AssetShare` knows its bytes: every player reports what the whole
+  asset has downloaded, also through other players, but a slot without one knows only what was there until it lost its player.
 - **A film from the byte store** has one session for all places. They are prepared one after the other, so that the video on screen
-  never waits for more than one of them.
+  never waits for more than one of them. All of them share the memory for its pieces, 12 or 16 MB, which is often less than the stock
+  needs. The queue tells the film its places, the most urgent first, and those at the end lose their pieces first (`KeptPlaces`). They
+  do not count as primed any more, and only as many are prepared as fit (`fittingPlaces`). Before, a primed slot could be empty.
+
+**Random, but not the same again.** Playing begins at a keyframe, and archive films have one every 3 to 10 seconds. So in a video of a
+minute one start in five looked like the one before. `StartPlaces` keeps a new start away from the last three of the same video: by a
+quarter of the possible places from the last one, but no more than 15 seconds. Among all others every place is equally likely.
+
+**Faster than loading.** With one video everything comes from one file, and a slow server holds up every load. When a swipe follows the
+one before within 3 seconds (`borrowsWithin`) and the next slot has nothing loaded, it starts from a place of the same video that is
+loaded (`borrowPlace()`, `EVT place_borrowed`): the one that was shown longest ago, and the one just shown only if there is no other.
+Whoever watches for longer always gets a new place, also when that has to load.
 
 ### Who may keep a player
 
