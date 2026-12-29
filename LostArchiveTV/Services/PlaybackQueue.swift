@@ -76,6 +76,9 @@ final class PlaybackQueue: ObservableObject {
         var ledger: MemoryLedger?
         /// This many more are primed in the direction of travel while there is room to spare.
         var roomyExtra = 4
+        /// A swipe that follows the one before within this many seconds may find a video without anything loaded. Then it starts from
+        /// another place of the same video, if one is there. Whoever watches for longer always gets a new place.
+        var borrowsWithin = 3.0
         /// How long next and previous wait before they decode their first pictures again, see `refreshPreroll`.
         var prerollAge = 20.0
         /// A paused player goes on downloading, whatever its forward buffer is set to. With this much, a video that is not
@@ -445,6 +448,7 @@ final class PlaybackQueue: ObservableObject {
         lastInterval = now - lastMove
         if lastInterval < 0.25 { flickHold = now + 0.15 }
         lastMove = now
+        if isForward { borrowPlace(for: target, after: current) }
         land(on: target, how: direction.rawValue)
         return target
     }
@@ -985,12 +989,7 @@ final class PlaybackQueue: ObservableObject {
     }
 
     /// What all videos hold together. Two can share one asset, or one film.
-    var heldBytes: Int64 {
-        Dictionary(allSlots.compactMap { slot -> (ObjectIdentifier, Int64)? in
-            if let session = slot.session { return (ObjectIdentifier(session), session.heldBytes) }
-            return slot.video.map { (ObjectIdentifier($0.asset), slot.heldBytes) }
-        }, uniquingKeysWith: max).values.reduce(0, +)
-    }
+    var heldBytes: Int64 { heldBytes(of: allSlots) }
 
     private func logDepth() {
         func ready(_ slots: some Sequence<QueueSlot>) -> Int { slots.prefix { $0.isReady }.count }

@@ -24,8 +24,12 @@ struct PictureCrop: Equatable, Sendable {
         return least.x > 0 || least.y > 0 ? least : nil
     }
 
-    /// Whether a picture with these bars would lose something.
-    func cuts(_ bars: PictureBars) -> Bool { min(bars[.left], bars[.right]) < x || min(bars[.top], bars[.bottom]) < y }
+    /// Whether a picture with these bars would lose something. Less than half a line is the rounding between pictures of different
+    /// sizes: the one that is kept of a film 854 wide has 853 columns.
+    func cuts(_ bars: PictureBars) -> Bool {
+        func isLess(_ edge: PictureBars.Edge, than cut: Double) -> Bool { bars[edge] < cut - bars.grain(edge) / 2 }
+        return isLess(.left, than: x) || isLess(.right, than: x) || isLess(.top, than: y) || isLess(.bottom, than: y)
+    }
 }
 
 /// The black bars of one picture, see docs/black_bars.md.
@@ -34,6 +38,8 @@ struct PictureBars: Equatable, Sendable {
 
     /// The bar at each edge, as a fraction of the width or the height. By `Edge`.
     private(set) var bars: [Double]
+    /// How far each edge has nothing that counts as picture. More than the bar in a small picture whose bright edge throws a shadow.
+    private(set) var empty: [Double]
     /// Whether the picture is lit along its edge, so that it does end there. A title on black or a dark scene says nothing
     /// about where the picture ends.
     private(set) var witnesses: [Bool]
@@ -47,16 +53,18 @@ struct PictureBars: Equatable, Sendable {
 
     /// Brighter than this is no black. The bars of old tapes are up to 6.
     static let black: UInt8 = 9
+    /// Beside a bright edge a JPEG can leave a shadow of it in the bar, up to so bright and, in its blocks of 8, so many lines wide.
+    private static let ringing: (brightest: UInt8, lines: Int) = (24, 9)
     /// So much of a line may be brighter, for the noise in a bar.
     private static let noise = 0.005
     /// So much of the first line of a picture has to be.
     private static let lit = 0.4
 
     /// - Returns: nil for a picture that is all black.
-    init?(_ picture: PixelBlock) {
+    init?(_ picture: PixelBlock, over black: UInt8 = PictureBars.black) {
         let width = picture.width, height = picture.height
         guard width > 0, height > 0 else { return nil }
-        let bright = picture.brightPixels(over: Self.black)
+        let bright = picture.brightPixels(over: black)
         let isLitRow = bright.rows.map { Double($0) > Self.noise * Double(width) }
         let isLitColumn = bright.columns.map { Double($0) > Self.noise * Double(height) }
         guard let top = isLitRow.firstIndex(of: true), let last = isLitRow.lastIndex(of: true),
@@ -65,6 +73,7 @@ struct PictureBars: Equatable, Sendable {
         rows = height
         bars = [Double(left) / Double(width), Double(top) / Double(height),
                 Double(width - 1 - end) / Double(width), Double(height - 1 - last) / Double(height)]
+        empty = bars
 
         // Not the very first line, which is often half black
         let inside = max(1, Int((Double(min(width, height)) * 0.008).rounded()))
@@ -73,10 +82,19 @@ struct PictureBars: Equatable, Sendable {
             return
         }
         let across = left...end, down = top...last
-        witnesses = [picture.share(over: Self.black, columns: (left + inside)...(left + inside), rows: down),
-                     picture.share(over: Self.black, columns: across, rows: (top + inside)...(top + inside)),
-                     picture.share(over: Self.black, columns: (end - inside)...(end - inside), rows: down),
-                     picture.share(over: Self.black, columns: across, rows: (last - inside)...(last - inside))].map { $0 >= Self.lit }
+        witnesses = [picture.share(over: black, columns: (left + inside)...(left + inside), rows: down),
+                     picture.share(over: black, columns: across, rows: (top + inside)...(top + inside)),
+                     picture.share(over: black, columns: (end - inside)...(end - inside), rows: down),
+                     picture.share(over: black, columns: across, rows: (last - inside)...(last - inside))].map { $0 >= Self.lit }
+    }
+
+    /// Only where real black lies outside the shadow: whatever reaches the edge of the file is picture.
+    private mutating func leaveOutShadows(_ picture: PixelBlock) {
+        guard bars.contains(where: { $0 > 0 }), let bright = PictureBars(picture, over: Self.ringing.brightest) else { return }
+        for edge in Edge.allCases where self[edge] > 0 {
+            let shadow = Int(((bright[edge] - self[edge]) / grain(edge)).rounded())
+            if shadow <= Self.ringing.lines { empty[edge.rawValue] = bright[edge] }
+        }
     }
 
     /// Of a picture that a film was decoded to. It has the shape of the film.
@@ -87,7 +105,10 @@ struct PictureBars: Equatable, Sendable {
 
     /// Of one of the Archive's small pictures.
     static func small(_ data: Data, ofShape aspect: Double) -> PictureBars? {
-        PixelBlock(data).flatMap { PictureBars($0.withoutPadding(for: aspect)) }
+        guard let film = PixelBlock(data)?.withoutPadding(for: aspect) else { return nil }
+        var bars = PictureBars(film)
+        bars?.leaveOutShadows(film)
+        return bars
     }
 }
 
@@ -170,15 +191,23 @@ struct PixelBlock {
         guard aspect > 0, abs(shape / aspect - 1) > 0.03 else { return nil }
         let isTall = shape < aspect
         let edge = Int((isTall ? (Double(height) - Double(width) / aspect) / 2 : (Double(width) - Double(height) * aspect) / 2).rounded())
-        let columns = isTall ? 0..<width : edge..<width - edge, rows = isTall ? edge..<height - edge : 0..<height
         guard edge >= 2 else { return nil }
+        // The Archive makes the film a line or two larger than that, because its size has to be even
+        for edge in stride(from: edge, through: max(1, edge - 2), by: -1) {
+            let columns = isTall ? 0..<width : edge..<width - edge, rows = isTall ? edge..<height - edge : 0..<height
+            if isGrey(outside: columns, rows) { return (columns, rows) }
+        }
+        return nil
+    }
+
+    private func isGrey(outside columns: Range<Int>, _ rows: Range<Int>) -> Bool {
         var outer: [Double] = []
         for row in 0..<height {
             for column in 0..<width where !(rows.contains(row) && columns.contains(column)) { outer.append(Double(pixels[row * width + column])) }
         }
         let mean = outer.reduce(0, +) / Double(outer.count)
         let spread = (outer.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(outer.count)).squareRoot()
-        return mean > Double(Self.darkest) && spread < 2 ? (columns, rows) : nil
+        return mean > Double(Self.darkest) && spread < 2
     }
 
     private static let darkest = PictureBars.black

@@ -45,7 +45,8 @@ Measured on macOS 27.2 and in the simulator. Each of these cost a wrong picture 
   the one before (`alone`) gets them.
   In the middle of a file such a piece has pictures twice, and `AVAssetExportSession` fails with -16364. So a clip for the
   trim screen is made by a film of its own (`ownForClip`), in one pass from the bytes that are stored, not from the pieces of the player.
-- **`#EXT-X-START`** lets the player begin at the start position. Without it, it first loads the beginning of the film.
+- **`#EXT-X-START`** lets the player begin at the start position. Without it, it first loads the beginning of the film. There is one for
+  the whole film, so when several places in a feed show it, the queue also seeks to a start at 0 (`mustSeek`).
 - **A piece needs sound and pictures**, if the film has both. The player waits 15 seconds, skips to where both are, or ends
   the film. So `fill.c` adds silence, and pictures that stay.
 - **Pieces of unknown length** are accepted, in chunks or until the connection closes.
@@ -54,6 +55,10 @@ Measured on macOS 27.2 and in the simulator. Each of these cost a wrong picture 
   there the player would wait for ever, so it gets one second of the last picture and then ends. When it already had the
   empty piece, it does not ask again: **send every jump through `PackagedFilm.reachable`**.
 - **The player ends with the last time of decoding**, which is before the last pictures. The last one lasts longer for that.
+
+**Whose piece is made first.** One at a time. A piece that the player asks for goes before all others, and what is in the works for
+somewhere else is given up for it. Pieces for places in the stock (`buildAhead(from:)`) and those ahead of the player never do that. The next and
+previous video still can when they get their player, if they are other places in the same film.
 
 ## Finding a place
 

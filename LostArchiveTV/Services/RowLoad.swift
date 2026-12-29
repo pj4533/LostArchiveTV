@@ -20,7 +20,7 @@ final class RowLoad {
     private(set) var first: AssetPrimer
     private(set) var second: (primer: AssetPrimer, source: PlaybackSource)?
     /// What the video starts with, by the player that decoded it.
-    private var pictures: [ObjectIdentifier: Data] = [:]
+    private var pictures: [ObjectIdentifier: LatePicture] = [:]
 
     private let patience: AssetPrimer.Patience
     private let secondAfter: Double
@@ -79,17 +79,12 @@ final class RowLoad {
 
     private func start(_ primer: AssetPrimer) {
         // The player's observer keeps this closure, so it must not keep the player
-        let id = ObjectIdentifier(primer)
+        let id = ObjectIdentifier(primer), late = LatePicture()
+        pictures[id] = late
         Task {
-            let primed = await primer.run { [weak self] picture in self?.keep(picture, of: id) }
+            let primed = await primer.run { late.picture = $0 }
             self.primerEnded(primer, primed)
         }
-    }
-
-    private func keep(_ picture: Data, of primer: ObjectIdentifier) {
-        pictures[primer] = picture
-        // It can come later than the result
-        if isStopped, primer == ObjectIdentifier(first) { onPicture(picture) }
     }
 
     /// The same file from another server that holds it. The permanent address is slow, and leads to one of these. A film from the
@@ -123,7 +118,8 @@ final class RowLoad {
         }
         second = nil
         end(primed)
-        if let picture = pictures[ObjectIdentifier(primer)] { onPicture(picture) }
+        // It can come later than the result, when this object is gone
+        pictures[ObjectIdentifier(primer)]?.taker = onPicture
     }
 
     /// Nobody will use its asset. Its requests go on for a minute otherwise, also without a player.
@@ -141,10 +137,10 @@ final class RowLoad {
 
     // MARK: - After a tap
 
-    /// A player that goes on loading, with its picture when it is known.
+    /// A player that goes on loading, with its picture when it is known, or soon.
     struct Player {
         let primer: AssetPrimer
-        let picture: Data?
+        let picture: LatePicture
     }
 
     /// Gives the players to the queue, with everything that is on its way. Nil when none is left.
@@ -162,7 +158,16 @@ final class RowLoad {
         return (player(first), other)
     }
 
-    private func player(_ primer: AssetPrimer) -> Player { Player(primer: primer, picture: pictures[ObjectIdentifier(primer)]) }
+    private func player(_ primer: AssetPrimer) -> Player { Player(primer: primer, picture: pictures[ObjectIdentifier(primer)] ?? LatePicture()) }
+}
+
+/// The first picture of a player that changes hands. It is made in the background, so it can come after that, and then the new owner gets it.
+@MainActor
+final class LatePicture {
+    var picture: Data? { didSet { pass() } }
+    var taker: (@MainActor (Data) -> Void)? { didSet { pass() } }
+
+    private func pass() { if let picture { taker?(picture) } }
 }
 
 private extension ResolvedVideo {

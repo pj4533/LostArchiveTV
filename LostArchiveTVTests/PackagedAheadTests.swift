@@ -1,5 +1,6 @@
 #if canImport(Packager)
 import Foundation
+import os
 import Testing
 @testable import LATV
 
@@ -56,6 +57,28 @@ struct PackagedAheadTests {
         #expect(bytes > 0)
         await clip.film.dropMemory()
         #expect(await clip.film.madeBytes() < bytes)
+    }
+
+    /// Slots in the stock show the same film at other places. What is made for them came later, and took the turn of the piece that the
+    /// player on screen was waiting for.
+    @Test func pieceForThePlayer_goesBeforeThoseOfTheStock() async throws {
+        let isSilent = OSAllocatedUnfairLock(initialState: false)
+        let clip = try await PackagedClip("", type: "", content: try QueueSuites.PackagedFilmTests.padded(), script: { _ in isSilent.withLock { $0 } ? .silence : .content })
+        try await clip.film.build(from: 0)
+        isSilent.withLock { $0 = true }
+        await clip.film.dropMemory()
+        await clip.store.dropMemory()
+
+        let asking = Task { _ = try await clip.served("9.m4s"); return ProcessInfo.processInfo.systemUptime }
+        #expect(await eventually { clip.film.ledger.stretch(from: 18.5).isAwaited })
+        let stock = Task { try await clip.film.buildAhead(from: 4); return ProcessInfo.processInfo.systemUptime }
+        try await Task.sleep(for: .milliseconds(300))
+        isSilent.withLock { $0 = false }
+        await clip.store.suspend()
+        await clip.store.resume()
+
+        let played = try await asking.value, prepared = try await stock.value
+        #expect(played < prepared)
     }
 
     @Test func jump_takesTheLoadingWithIt() async throws {

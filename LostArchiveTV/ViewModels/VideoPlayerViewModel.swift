@@ -38,7 +38,7 @@ class VideoPlayerViewModel: QueueFeedViewModel {
         let archiveService = ArchiveService()
         #if DEBUG
         if let fixed = FixedFeed.active {
-            return makeQueue(fixed.source(), VideoResolver(archiveService: archiveService, startShare: { FixedFeed.startShare($0) }))
+            return makeQueue(fixed.source(), VideoResolver(archiveService: archiveService, startShare: { identifier, _, _ in FixedFeed.startShare(identifier) }))
         }
         #endif
         return makeQueue(RandomFeedSource(archiveService: archiveService), VideoResolver(archiveService: archiveService))

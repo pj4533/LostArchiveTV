@@ -8,9 +8,9 @@ import Foundation
 /// Where the picture is in each file, for the views that show it without the black bars that are part of the file.
 ///
 /// It measures the picture that every way of playing makes for `QueueSlot.picture`. Unless that one is lit up to its edges, it loads
-/// a few of the Archive's small pictures, 40 to 220 kB. When they do not show the whole file either, it loads nearly all the
-/// others, because a scene in another shape or a text in a bar can be anywhere. Kept in memory only, so that nothing wrong outlives
-/// the launch.
+/// a few of the Archive's small pictures, 40 to 220 kB, and decides. When they do not show the whole file either, it loads nearly all
+/// the others, because a scene in another shape or a text in a bar can be anywhere, and the first of these brings the whole file back.
+/// Kept in memory only, so that nothing wrong outlives the launch.
 @MainActor
 final class PictureShapes {
     static let shared = PictureShapes()
@@ -23,6 +23,8 @@ final class PictureShapes {
         var crop: PictureCrop?
         /// The small pictures that have not answered: a few, and then the others. Nil before anybody has asked for them.
         var missing: [[URL]]?
+        /// The few have answered, which is enough to decide.
+        var isSampled = false
         var isLoading = false
         /// Whether a list row still wants to know.
         var isWanted: (@MainActor () -> Bool)?
@@ -85,13 +87,15 @@ final class PictureShapes {
 
     /// Loads what is missing for a proof, and then decides.
     private func lookFurther(_ key: VideoKey, _ video: CachedVideo) async {
-        guard let film = films[key], !film.isLoading else { return }
-        guard film.evidence.mayHaveBars, film.missing?.isEmpty != true else { return decide(key) }
+        // Also while the others load: this picture can be the one that shows something in a bar
+        decide(key)
+        guard let film = films[key], !film.isLoading, film.evidence.mayHaveBars, film.missing?.isEmpty != true else { return }
         films[key]?.isLoading = true
         filmsBegun += 1
         let began = filmsBegun
         var pauses = pauses[...]
-        if film.missing == nil {
+        // A favorite whose files could not be listed now can have them later
+        if film.missing == nil, !video.metadata.files.isEmpty {
             let addresses = await Self.measured { Self.smallPictures(of: video) }
             films[key]?.missing = [addresses.few, addresses.others].filter { !$0.isEmpty }
         }
@@ -99,15 +103,17 @@ final class PictureShapes {
             let missing = await load(addresses, for: key, began, ofShape: film.evidence.aspect)
             if missing.isEmpty {
                 films[key]?.missing?.removeFirst()
+                films[key]?.isSampled = true
+                decide(key)
                 continue
             }
             films[key]?.missing?[0] = missing
-            // After the last pause they are asked for again when the film has another picture
-            guard distances()[key] != nil, let pause = pauses.popFirst() else { break }
+            // The last pause again and again, as long as somebody has the film: the network can come back at any time
+            guard distances()[key] != nil, let pause = pauses.first else { break }
+            if pauses.count > 1 { pauses.removeFirst() }
             try? await Task.sleep(for: pause)
         }
         films[key]?.isLoading = false
-        decide(key)
     }
 
     // MARK: - Taking turns
@@ -170,7 +176,10 @@ final class PictureShapes {
             for await result in group {
                 addNext()
                 if result.isAnswered { missing.removeAll { $0 == result.url } }
-                if let bars = result.bars { films[key]?.evidence.add(small: bars) }
+                if let bars = result.bars {
+                    films[key]?.evidence.add(small: bars)
+                    decide(key)
+                }
             }
         }
         return missing
@@ -179,8 +188,8 @@ final class PictureShapes {
     // MARK: - What is known
 
     private func decide(_ key: VideoKey) {
-        guard let film = films[key], !film.isLoading else { return }
-        let crop = film.missing?.isEmpty == true ? film.evidence.crop : nil
+        guard let film = films[key], film.isSampled else { return }
+        let crop = film.evidence.crop
         guard crop != film.crop else { return }
         films[key]?.crop = crop
         SwipeMetrics.event("crop", ["id": key.item, "x": String(format: "%.4f", crop?.x ?? 0), "y": String(format: "%.4f", crop?.y ?? 0)])
@@ -191,7 +200,10 @@ final class PictureShapes {
         guard films[key] == nil else { return }
         films[key] = Film()
         order.append(key)
-        if order.count > Self.mostFilms { films[order.removeFirst()] = nil }
+        guard order.count > Self.mostFilms else { return }
+        // Not one that somebody has. Its slot would keep the crop, and nothing could end that any more.
+        let distances = distances()
+        if let oldest = order.firstIndex(where: { distances[$0] == nil && $0 != key }) { films[order.remove(at: oldest)] = nil }
     }
 
     /// - Returns: a few that are far apart, with the first two, because an opening can have another shape than the film. Then others,

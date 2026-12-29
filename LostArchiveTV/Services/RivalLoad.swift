@@ -26,6 +26,8 @@ final class RivalLoad {
     private(set) var isPositioned: Bool
     private(set) var isReady = false
     private(set) var bytes: Int64 = 0
+    /// What its video starts with. It is there before the slot has the player.
+    let picture: LatePicture
     private var isStopped = false
     private var toldPriority: StorePriority?
     private let onChange: @MainActor (RivalLoad, PlaybackFailure?) -> Void
@@ -38,15 +40,19 @@ final class RivalLoad {
         self.source = source
         self.start = start
         self.onChange = onChange
+        picture = LatePicture()
         began = ProcessInfo.processInfo.systemUptime
         isPositioned = start == 0
         play(source.asset)
     }
 
     /// Goes on with what a list row has begun.
-    init(_ primer: AssetPrimer, source: PlaybackSource, onChange: @escaping @MainActor (RivalLoad, PlaybackFailure?) -> Void) {
+    /// - Parameter picture: gets its first picture, or has it.
+    init(_ primer: AssetPrimer, source: PlaybackSource, picture: LatePicture, onChange: @escaping @MainActor (RivalLoad, PlaybackFailure?) -> Void) {
         self.source = source
         self.onChange = onChange
+        self.picture = picture
+        picture.taker = nil
         start = primer.start
         began = primer.began
         asset = primer.asset
@@ -66,6 +72,7 @@ final class RivalLoad {
         self.start = start
         self.onChange = onChange
         self.session = session
+        picture = LatePicture()
         began = ProcessInfo.processInfo.systemUptime
         isPositioned = start == 0
         session.retain()
@@ -109,6 +116,7 @@ final class RivalLoad {
                 self.onChange(self, nil)
             }
         }
+        observer.onPicture = { [picture] in picture.picture = $0 }
         self.observer = observer
     }
 
