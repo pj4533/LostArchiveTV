@@ -31,11 +31,19 @@ enum PictureFit {
     }
 
     /// - Parameter shown: the crop that `area` shows, and `zoom` what comes of it.
-    /// - Returns: how large the picture was before it grew, as a part of its size now. Nil when it has that size at once.
-    static func growth(_ shown: ShownCrop, zoom: CGFloat, in area: CGRect, mayStickOut: Bool, reducesMotion: Bool) -> CGFloat? {
-        guard shown.grows, !reducesMotion else { return nil }
-        let before = place(shown.former, in: area, mayStickOut: mayStickOut).zoom / zoom
-        return before < 1 ? before : nil
+    /// - Returns: nil when the size has not changed while somebody watched.
+    static func change(_ shown: ShownCrop, zoom: CGFloat, in area: CGRect, mayStickOut: Bool, reducesMotion: Bool) -> Change? {
+        guard shown.hasChanged else { return nil }
+        guard shown.grows, !reducesMotion else { return Change(zoom: zoom, from: 1) }
+        return Change(zoom: zoom, from: min(1, place(shown.former, in: area, mayStickOut: mayStickOut).zoom / zoom))
+    }
+
+    /// Another size of the video, while somebody watches.
+    struct Change: Equatable {
+        /// See `place`.
+        var zoom: CGFloat
+        /// How large it was before it grew, as a part of its size now. 1 when it has the new size at once.
+        var from: CGFloat
     }
 }
 
@@ -84,8 +92,8 @@ struct PicturePlace<Content: View>: View {
     var mayStickOut = false
     /// - Parameters:
     ///   - raised: how far the lower edge of the video's view is above that of its place.
-    ///   - growsFrom: see `PictureFit.growth`.
-    @ViewBuilder let content: (_ fills: Bool, _ raised: CGFloat, _ growsFrom: CGFloat?) -> Content
+    ///   - change: see `PictureFit.change`.
+    @ViewBuilder let content: (_ fills: Bool, _ raised: CGFloat, _ change: PictureFit.Change?) -> Content
 
     @Environment(\.pagesAreStill) private var pagesAreStill
     @Environment(\.accessibilityReduceMotion) private var reducesMotion
@@ -96,8 +104,8 @@ struct PicturePlace<Content: View>: View {
             let shown = shown.next(ShownCrop(file: slot.video?.mp4File.name, area: geometry.size, crop: slot.crop), isCurrent: isCurrent,
                                    areStill: pagesAreStill, showsFilm: hasPicture || slot.picture != nil, mayGrow: slot.isCropSeen)
             let area = CGRect(origin: .zero, size: geometry.size), place = PictureFit.place(shown.crop, in: area, mayStickOut: mayStickOut)
-            let growth = PictureFit.growth(shown, zoom: place.zoom, in: area, mayStickOut: mayStickOut, reducesMotion: reducesMotion)
-            ZStack { content(place.fills, geometry.size.height - place.frame.maxY, growth) }
+            let change = PictureFit.change(shown, zoom: place.zoom, in: area, mayStickOut: mayStickOut, reducesMotion: reducesMotion)
+            ZStack { content(place.fills, geometry.size.height - place.frame.maxY, change) }
                 .frame(width: place.frame.width, height: place.frame.height)
                 .offset(x: place.frame.minX, y: place.frame.minY)
                 .onChange(of: shown, initial: true) { self.shown = shown }

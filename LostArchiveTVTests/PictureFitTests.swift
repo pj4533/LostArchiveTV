@@ -129,15 +129,15 @@ struct PictureFitTests {
 
     @Test
     func onlyGrowth_isDrawnStepByStep_andNotWithReducedMotion() {
-        func growth(_ shown: ShownCrop, in area: CGRect = Self.upright, reducesMotion: Bool = false) -> CGFloat? {
-            PictureFit.growth(shown, zoom: PictureFit.place(shown.crop, in: area).zoom, in: area, mayStickOut: false, reducesMotion: reducesMotion)
+        func from(_ shown: ShownCrop, in area: CGRect = Self.upright, reducesMotion: Bool = false) -> CGFloat? {
+            PictureFit.change(shown, zoom: PictureFit.place(shown.crop, in: area).zoom, in: area, mayStickOut: false, reducesMotion: reducesMotion)?.from
         }
         let grown = Self.shown(0.125, 0, hasChanged: true, grows: true)
-        #expect(growth(grown).map { abs($0 - 0.75) < 0.001 } == true, "\(String(describing: growth(grown)))")
-        #expect(growth(grown, reducesMotion: true) == nil)
-        #expect(growth(grown, in: Self.sideways) == nil, "nothing is won there")
-        #expect(growth(Self.shown(0.125, 0)) == nil, "the phone turns")
-        #expect(growth(Self.shown(0, 0, hasChanged: true)) == nil, "something was cut off")
+        #expect(from(grown).map { abs($0 - 0.75) < 0.001 } == true, "\(String(describing: from(grown)))")
+        #expect(from(grown, reducesMotion: true) == 1)
+        #expect(from(grown, in: Self.sideways) == 1, "nothing is won there")
+        #expect(from(Self.shown(0.125, 0)) == nil, "the phone turns")
+        #expect(from(Self.shown(0, 0, hasChanged: true)) == 1, "something was cut off")
     }
 
     /// Then the app knows that it cuts off a part of the picture.

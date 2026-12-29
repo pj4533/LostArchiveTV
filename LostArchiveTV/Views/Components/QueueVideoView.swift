@@ -38,9 +38,9 @@ struct QueueVideoView: View {
 
             // The whole screen of a phone on its side: a picture that is wide enough reaches both ends of it
             VideoPlacement(isWide: isWide, sideMargin: 0) {
-                PicturePlace(slot: slot, isCurrent: isCurrent, hasPicture: hasPicture, mayStickOut: isWide) { [slot] fills, raised, growth in
+                PicturePlace(slot: slot, isCurrent: isCurrent, hasPicture: hasPicture, mayStickOut: isWide) { [slot] fills, raised, change in
                     if let player = slot.player, mayBuild || built == ObjectIdentifier(player) {
-                        PlayerSurface(player: player, controls: controls, isWide: isWide, fills: fills, growsFrom: growth,
+                        PlayerSurface(player: player, controls: controls, isWide: isWide, fills: fills, change: change,
                                       keepsClear: PlayerSurface.clearance(below: insets.systemControls, raised: raised)) { [weak slot] in
                             // The picture of a player that is still on its way to the start would be the wrong one
                             guard slot?.player === player else { return }
@@ -53,7 +53,8 @@ struct QueueVideoView: View {
                     }
                     StillFrameView(slot: slot, fills: fills)
                         .opacity(hasPicture ? 0 : 1)
-                        .animation(.easeOut(duration: 0.15), value: hasPicture)
+                        // At once when another player takes over: the view of that is black until it has its picture
+                        .animation(hasPicture ? .easeOut(duration: 0.15) : nil, value: hasPicture)
                         .allowsHitTesting(false)
                 }
             }
@@ -131,8 +132,8 @@ struct PlayerSurface: UIViewControllerRepresentable {
     let isWide: Bool
     /// Whether the edges of the video are cut off to fill the view, see `PictureFit`.
     var fills = false
-    /// Set when the video has become larger while somebody watches: how large it was, as a part of its size now.
-    var growsFrom: CGFloat?
+    /// Set when the video has got another size while somebody watched.
+    var change: PictureFit.Change?
     /// What the system's controls keep clear of at the edges of the player's view, upright.
     var keepsClear = UIEdgeInsets.zero
     let onPicture: @MainActor () -> Void
@@ -143,8 +144,9 @@ struct PlayerSurface: UIViewControllerRepresentable {
         /// The system's own full screen, opened from its controls. It needs them for the way back.
         private var isFullScreen = false
         weak var host: PlayerHost?
-        /// Nil until the size of the video is on screen for the first time.
-        private var hasGrown: Bool?
+        private var change: PictureFit.Change?
+        /// A new view has its size from the start.
+        private var isNew = true
 
         init(_ surface: PlayerSurface) { self.surface = surface }
 
@@ -152,9 +154,10 @@ struct PlayerSurface: UIViewControllerRepresentable {
             let settings = PlayerSurface.settings(surface.controls, isWide: surface.isWide && !isFullScreen)
             // The system's full screen has another shape than the view, and would cut the picture itself off
             let gravity: AVLayerVideoGravity = surface.fills && !isFullScreen ? .resizeAspectFill : .resizeAspect
+            if !isNew, !isFullScreen, let new = surface.change, new != change { host?.resize(from: new.from, gravity) }
             if controller.videoGravity != gravity { controller.videoGravity = gravity }
-            if hasGrown == false, !isFullScreen, let size = surface.growsFrom { host?.grow(from: size) }
-            hasGrown = surface.growsFrom != nil
+            change = surface.change
+            isNew = false
             host?.margin = PlayerSurface.margin(isWide: surface.isWide)
             // Sideways the system shows its controls only on its own full screen, which has its own edges
             host?.keepsClear = surface.isWide || isFullScreen ? .zero : surface.keepsClear

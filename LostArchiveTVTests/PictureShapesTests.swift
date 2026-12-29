@@ -242,7 +242,7 @@ struct PictureShapesTests {
         shapes.note(try BarredPicture.letterbox.jpeg(), of: Self.video("last", url: url)) { true }
         await eventually("all measured", within: 40) { shapes.crop(of: Self.video("last", url: url)) != nil }
         let image = try BarredPicture.whole.image(), pixels = try #require(PixelBlock(image)), bars = try #require(PictureBars(pixels))
-        slot.measured([bars], confirms: nil)
+        slot.measured([bars], isAll: false)
         #expect(slot.crop == nil)
     }
 
@@ -351,6 +351,13 @@ struct PictureShapesTests {
         return player.videoGravity == .resizeAspectFill ? filled : whole
     }
 
+    /// AVFoundation can move the video inside of its view as well, which `filmWidth` does not show: one that grows would become smaller first.
+    private func movesInside(_ screen: Screen) -> Bool {
+        func moves(_ layer: CALayer) -> Bool { (layer.sublayers ?? []).contains { $0.animationKeys()?.isEmpty == false || moves($0) } }
+        let player = screen.window.rootViewController.flatMap { Self.descendants(of: $0).lazy.compactMap { $0 as? AVPlayerViewController }.first }
+        return player?.viewIfLoaded.map { moves($0.layer) } == true
+    }
+
     /// For a test that fails.
     private static func steps(_ widths: [CGFloat]) -> [Int] {
         widths.map { Int($0.rounded()) }.reduce(into: []) { steps, width in if steps.last != width { steps.append(width) } }
@@ -399,6 +406,7 @@ struct PictureShapesTests {
         let end = Date().addingTimeInterval(8)
         while Date() < end, abs((widths.last ?? 0) - 531) > 4 {
             if let width = filmWidth(in: screen) { widths.append(width) }
+            #expect(!movesInside(screen))
             try await Task.sleep(for: .milliseconds(5))
         }
         // And stays there
@@ -424,6 +432,50 @@ struct PictureShapesTests {
         let between = widths.count { $0 > 410 && $0 < 522 }
         #expect(reducesMotion ? between == 0 : between > 3, "\(Self.steps(widths))")
         #expect(slot.attempts == 0 && slot.player?.timeControlStatus == .playing)
+    }
+
+    /// The first look at the film finds a little more picture than the small ones showed. The picture grows all the same, to what is left.
+    @Test
+    func aCropThatTheFirstLookMakesSmaller_isUsedToo() async throws {
+        let smalls = try await Smalls { _ in Self.pillarbox }
+        smalls.broken.withLock { $0 = true }
+        // Beside the picture, after the one that the film starts with
+        let film = Self.pillarbox.with { $0.late = .init(mark: CGRect(x: 72, y: 0, width: 8, height: 360), from: 6) }
+        let (queue, end) = try await open(.firstOfTheLaunch, film, smalls)
+        defer { end() }
+        let slot = try #require(queue.current ?? queue.ahead.first)
+        let screen = try Screen(Self.uprightPage, isWide: false, page(slot, isCurrent: true))
+        defer { screen.close() }
+        var crops: [Double] = []
+        let subscription = slot.$crop.sink { crops.append($0?.x ?? 0) }
+        defer { subscription.cancel() }
+        let widths = try await widths(of: slot, in: screen, smalls)
+        let last = try #require(slot.crop).x
+        #expect(last < 72.5 / 640 && (crops.max() ?? 0) > 75.0 / 640, "\(crops)")
+        #expect(slot.isCropSeen && abs((widths.last ?? 0) - 402 / (1 - 2 * last)) < 4, "\(Self.steps(widths))")
+    }
+
+    /// A second server wins while the picture of the first is on screen. The new player has none yet, and its view is black.
+    @Test
+    func whenAnotherPlayerTakesOver_theStillIsThereAtOnce() async throws {
+        let film = Self.pillarbox, smalls = try await Smalls { _ in nil }, slot = try slot(smalls.shapes())
+        let player = AVPlayer(url: try await film.film())
+        slot.state = .ready
+        slot.picture = try film.jpeg()
+        let screen = try Screen(Self.uprightPage, isWide: false, page(slot, isCurrent: true))
+        defer { screen.close() }
+        _ = try await screen.picture()
+        slot.player = player
+        let root = try #require(screen.window.rootViewController)
+        await eventually("the player has its picture") { Self.descendants(of: root).contains { ($0 as? AVPlayerViewController)?.isReadyForDisplay == true } }
+        try await Task.sleep(for: .milliseconds(300))
+        await eventually("the still is gone") { !screen.fades() }
+        slot.player = AVPlayer()
+        for _ in 0..<10 {
+            #expect(!screen.fades())
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(screen.lit() != nil)
     }
 
     /// No small picture shows the text, but the film does at this moment.
@@ -593,15 +645,31 @@ struct PictureShapesTests {
             window.rootViewController = nil
         }
 
-        /// The lit part, in points. Nil while all of it is black.
-        func lit() -> CGRect? {
+        /// Whether something is on its way in or out at this moment.
+        func fades() -> Bool {
+            func fades(_ layer: CALayer) -> Bool {
+                let opacity = (layer.presentation() ?? layer).opacity
+                return opacity > 0.001 && opacity < 0.98 || layer.animationKeys()?.contains("opacity") == true || (layer.sublayers ?? []).contains(where: fades)
+            }
+            window.layoutIfNeeded()
+            CATransaction.flush()
+            return fades(window.layer)
+        }
+
+        private func drawn() -> PixelBlock? {
             let page = window.bounds.size
             window.layoutIfNeeded()
             let format = UIGraphicsImageRendererFormat()
             format.scale = 1
             format.preferredRange = .standard
             let image = UIGraphicsImageRenderer(size: page, format: format).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
-            guard let pixels = image.cgImage.flatMap({ PixelBlock($0) }), let bars = PictureBars(pixels) else { return nil }
+            return image.cgImage.flatMap { PixelBlock($0) }
+        }
+
+        /// The lit part, in points. Nil while all of it is black.
+        func lit() -> CGRect? {
+            let page = window.bounds.size
+            guard let pixels = drawn(), let bars = PictureBars(pixels) else { return nil }
             return CGRect(x: bars[.left] * page.width, y: bars[.top] * page.height, width: (1 - bars[.left] - bars[.right]) * page.width,
                           height: (1 - bars[.top] - bars[.bottom]) * page.height)
         }

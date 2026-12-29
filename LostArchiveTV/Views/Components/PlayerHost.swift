@@ -32,9 +32,20 @@ final class PlayerHost: UIViewController {
         didSet { if keepsClear != oldValue { apply() } }
     }
 
-    /// Call when the player gets its new size. It has that at once, and is drawn as large as it was at first. The system does the
-    /// rest: nothing is laid out again on the way, and the main thread has nothing to do for it.
-    func grow(from size: CGFloat) {
+    /// The next layout is one that the video follows at once.
+    private var isResizing = false
+
+    /// Call when the player gets another size while somebody watches. It has that at once, and is drawn as large as it was at first. The
+    /// system does the rest: nothing is laid out again on the way, and the main thread has nothing to do for it.
+    /// - Parameters:
+    ///   - size: how large the video was, as a part of its size now. 1 when nobody is to see it grow.
+    ///   - gravity: how the video lies in its new frame, which it gets with the next layout.
+    func resize(from size: CGFloat, _ gravity: AVLayerVideoGravity) {
+        Self.atOnce { player.videoGravity = gravity }
+        isResizing = true
+        viewIfLoaded?.setNeedsLayout()
+        player.view.layer.removeAnimation(forKey: "growth")
+        guard size < 1 else { return }
         let growth = CABasicAnimation(keyPath: "transform.scale")
         growth.fromValue = size
         growth.toValue = 1
@@ -43,6 +54,15 @@ final class PlayerHost: UIViewController {
         // Or a frame that is drawn before it begins shows the new size
         growth.fillMode = .backwards
         player.view.layer.add(growth, forKey: "growth")
+    }
+
+    /// AVFoundation moves the video to a new gravity or size in 0.25 s by itself. Together with the growth, the video would become
+    /// smaller first.
+    private static func atOnce(_ change: () -> Void) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        change()
+        CATransaction.commit()
     }
 
     /// Only the player takes touches.
@@ -72,6 +92,12 @@ final class PlayerHost: UIViewController {
         super.viewDidLayoutSubviews()
         let frame = CGRect(x: 0, y: margin, width: view.bounds.width, height: max(0, view.bounds.height - 2 * margin))
         if player.view.frame != frame { player.view.frame = frame }
+        guard isResizing else { return }
+        isResizing = false
+        Self.atOnce {
+            player.view.setNeedsLayout()
+            player.view.layoutIfNeeded()
+        }
     }
 
     override func viewSafeAreaInsetsDidChange() {

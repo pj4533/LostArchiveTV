@@ -48,7 +48,8 @@ therefore keep the whole file. Another copy of a video is another file, and is m
 
 These rules were tried on 426 films of the Archive, with up to seven first pictures of each: 98 films lose their bars. Eight small pictures were
 never wrong in the 89 films that lost them before the rule about shadows, when the last one was among them. With five, two films
-would have lost an end card.
+would have lost an end card. In a second sample of 111 films, 38 lose them, and in one of these a later small picture ends the crop that the
+first eight allow: `CBBCMorningContinuity…`, with noise of the tape at the upper edge.
 
 ## While the film plays
 
@@ -106,8 +107,12 @@ grows while somebody watches, in 0.35 s, or at once with Reduce Motion. That hap
 - the pages are at rest and no finger moves them;
 - the size has not changed yet since somebody came to the film. It never becomes smaller and then larger again.
 
+The picture on screen counts as seen when it was looked at while it was still ahead: the output mostly has nothing for it any more once
+it was asked for a later one. When a look makes the crop smaller, the picture grows to what is left.
+
 The player gets its final size in one step. It is only drawn smaller at first, exactly as large as it was, so AVKit lays it out once
-and the main thread does nothing on the way (`PlayerHost.grow`). Upright
+and the main thread does nothing on the way (`PlayerHost.resize`). AVFoundation moves the video to a new `videoGravity` in 0.25 s by itself,
+which is switched off for this change. Both together made the video smaller for a tenth of a second before it grew. Upright
 the controls of the system are drawn with it.
 
 A crop that turns out to be wrong is different: when a later picture of the film shows something in the bar, the page on screen shows
@@ -124,7 +129,10 @@ The trim screen, the saved clip and the full screen of the system. For that the 
   anywhere, and for films wider than 1920, which would need too much memory. `PictureWatch` was tried in the simulator only, with iOS 27.2 and 26.2. What it
   costs in power on a phone is not measured.
 - One of the first eight small pictures that the server never gives keeps the whole file. One of the others does not, and `PictureWatch` still looks.
-- A crop that only the later small pictures speak against is on screen for a second or two. It was not seen in the 89 films above.
+- A film that begins with a title in another shape, which no small picture shows, loses a part of it for about a second when it is played from
+  its beginning. One in 136 films did: `LibyansIssacharAndJudah…`, 0.8 s. Then the whole file comes back and stays.
+- In a film that is not quite still in its frame, the crop can become about 1% smaller some seconds after the picture grew, with a small step.
+- A crop that only the later small pictures speak against is on screen for a second or two. That was so in one of the 127 films above.
 - A larger scene that is less than one line of a small picture larger, 0.9% of the height at 160 by 110, can lose up to 0.4% at each edge.
 - In a wide window with the UI shown, the tab bar lies on the captions of the system. One tap hides it. That was so before.
 - The system places captions in the view of the player, so they can lie partly on the picture.

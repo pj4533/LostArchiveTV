@@ -130,7 +130,7 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - **PlayerUIState**: Whether that UI is shown. One tap on the video hides all of it, and the next brings all of it back. There is one for each `AppContainer`. An iPad that turns keeps the UI hidden. With VoiceOver or Switch Control it always stays. Whatever is new on the player needs `.hidesWithPlayerUI()`, or it stays on the picture
 - **WidePlayerControls**: The player's controls wherever the video has the whole window, and the keys of a keyboard. Those of AVKit are off there: nobody can tell whether AVKit shows its own. **PlayerRemote** is what they do. The keys reach the whole window: a screen that covers a player and is not one of its own must say so with `PlayerUIState.set(_:_:)`
 - **QueuePagerView**: The pages and the swipe gesture. **QueueVideoView** is the video of one page
-- **PictureFit**, **PicturePlace**: Make the picture, not the file, as large as the layout allows. While somebody watches, the video grows once at most, and only after `PictureWatch` has seen that nothing is in the bars
+- **PictureFit**, **PicturePlace**: Make the picture, not the file, as large as the layout allows. While somebody watches, the video grows once at most, and only after `PictureWatch` has seen that nothing is in the bars, except in films wider than 1920
 - **PlayerHost**: Holds the system player of a page and says where its controls go upright. Without it they depend on where the page was built
 - **SearchFeedView**, **FavoritesFeedView**, **SimilarView**: The lists that open a player
 - **VideoTrimView**: The trim screen. **TrimTimelineView** is its strip with handles, zoom and VoiceOver, **TrimStripGestures** its recognisers

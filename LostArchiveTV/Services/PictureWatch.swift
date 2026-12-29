@@ -8,8 +8,8 @@ import AVFoundation
 /// Looks at a film with black bars while it plays, and a little ahead of what is on screen. The Archive's small pictures can miss a
 /// text in a bar, or a scene in another shape. Here it is found before it is shown.
 ///
-/// Only for films whose bars are cut off: the player keeps about eight more decoded pictures for this, 25 MB for a film of 1920 by
-/// 1080 and 3 MB for one of 640 by 360.
+/// Only for films with proven bars, whether they are cut off already or not: the player keeps about eight more decoded pictures for
+/// this, 25 MB for a film of 1920 by 1080 and 3 MB for one of 640 by 360.
 @MainActor
 final class PictureWatch {
     /// How far ahead it looks, in seconds of film at the normal speed. The player decodes that far when it is asked to.
@@ -25,6 +25,14 @@ final class PictureWatch {
     private var playsSince: Double?
     private var lastCall = -Double.infinity
     private var isLooking = false
+    /// A picture that was looked at, and where it is in the film. Without bars when it is black.
+    private struct Look {
+        let time: Double, bars: PictureBars?
+    }
+    /// The last ones. Those from ahead tell what is on screen a little later.
+    private var looks: [Look] = []
+    /// Two looks are up to half a second of film apart, at double speed.
+    private static let nearby = 0.3, mostLooks = 40
 
     var isOn: Bool { output != nil }
 
@@ -43,8 +51,8 @@ final class PictureWatch {
 
     /// - Parameters:
     ///   - alsoNow: whether to look at the picture on screen as well.
-    ///   - found: gets the bars of every picture that is not black, and whether all pictures were there. A film that is too wide is not
-    ///     looked at, and its small pictures have to do.
+    ///   - found: gets the bars of every picture that is not black, and whether both the picture on screen and the one ahead
+    ///     are known. A film that is too wide is not looked at, and its small pictures have to do.
     func look(rate: Double, alsoNow: Bool, then found: @escaping @MainActor (_ bars: [PictureBars], _ isAll: Bool) -> Void) {
         let time = keepTime()
         guard let output else {
@@ -56,17 +64,23 @@ final class PictureWatch {
         isLooking = true
         queue.async { [weak self, item] in
             let place = item.currentTime(), ahead = CMTime(seconds: Self.lead * max(1, rate), preferredTimescale: 600)
-            func picture(at time: CMTime) -> PixelBlock? { output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil).flatMap { PixelBlock($0) } }
+            func look(at time: CMTime) -> Look? {
+                output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil).flatMap { PixelBlock($0) }.map { Look(time: time.seconds, bars: PictureBars($0)) }
+            }
             // The output forgets what lies before the picture that it was asked for last
-            let shown = alsoNow ? picture(at: place) : nil
+            let shown = alsoNow ? look(at: place) : nil
             // Nothing that far ahead when little is loaded, or near the end
-            let next = picture(at: place + ahead) ?? (alsoNow ? nil : picture(at: place))
-            let bars = [shown, next].compactMap { $0 }.compactMap { PictureBars($0) }, isAll = next != nil && (shown != nil || !alsoNow)
+            let next = look(at: place + ahead), instead = next == nil && !alsoNow ? look(at: place) : nil
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.isLooking = false
-                    if self.output === output { found(bars, isAll) }
+                    guard self.output === output else { return }
+                    let new = [shown ?? instead, next].compactMap { $0 }
+                    // Somebody looked at the picture on screen when it was still ahead
+                    let now = shown ?? self.looks.last { abs($0.time - place.seconds) <= Self.nearby }
+                    self.looks = (self.looks + new).suffix(Self.mostLooks)
+                    found((new + (shown == nil ? [now].compactMap { $0 } : [])).compactMap(\.bars), now != nil && next != nil)
                 }
             }
         }

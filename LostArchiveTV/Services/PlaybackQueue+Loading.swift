@@ -754,12 +754,12 @@ extension PlaybackQueue {
         guard player.timeControlStatus == .playing, !isInteracting, let item = player.currentItem else { return }
         let watch = slot.watch ?? PictureWatch(item)
         slot.watch = watch
-        guard let crop = slot.crop else {
+        guard slot.crop != nil else {
             watch.keepTime()
             return
         }
         watch.look(rate: Double(player.rate), alsoNow: !slot.isCropSeen) { [weak slot, file = slot.video?.mp4File.name] bars, isAll in
-            if let slot, slot.video?.mp4File.name == file { slot.measured(bars, confirms: isAll ? crop : nil) }
+            if let slot, slot.video?.mp4File.name == file { slot.measured(bars, isAll: isAll) }
         }
     }
 
