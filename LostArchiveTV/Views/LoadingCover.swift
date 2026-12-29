@@ -23,7 +23,7 @@ extension View {
 
     /// For the player of a list: when the video that was tapped takes a moment. Swiping to another one never shows it.
     func listLoadingCover(_ queue: PlaybackQueue, isOn: Bool) -> some View {
-        modifier(ListLoadingCover(queue: queue, isOn: isOn))
+        modifier(ListLoadingCover(queue: queue, video: queue.current?.id, isOffline: queue.health == .offline, isOn: isOn))
     }
 }
 
@@ -112,6 +112,9 @@ private struct HomeLoadingCover: ViewModifier {
 
 private struct ListLoadingCover: ViewModifier {
     let queue: PlaybackQueue
+    // Values: SwiftUI would not call this again for the same queue
+    let video: QueueSlot.ID?
+    let isOffline: Bool
     let isOn: Bool
     @State private var phase = FirstSignalPhase.finished
     @State private var theme = SignalTheme.launch
@@ -121,7 +124,7 @@ private struct ListLoadingCover: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .loadingCover($phase, theme: theme, until: queue, isShown: queue.health != .offline)
+            .loadingCover($phase, theme: theme, until: queue, isShown: !isOffline)
             .task {
                 guard isOn, let tapped = queue.current else { return }
                 // Most waits are over before this
@@ -133,7 +136,7 @@ private struct ListLoadingCover: ViewModifier {
                 phase.update(ready: true, hasPicture: true)
             }
             // With the keys of a keyboard
-            .onChange(of: queue.current?.id) { phase = .finished }
+            .onChange(of: video) { phase = .finished }
     }
 }
 

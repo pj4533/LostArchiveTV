@@ -47,6 +47,7 @@ extension QueueSuites.PlayerAccessibilityTests {
                 while let next = view, !(next is UITabBar) { view = next.superview }
                 return view != nil
             }
+            await eventually("the tab bar is there") { tabs(window.rootViewController)?.tabBar.frame.contains(tabBar) == true }
             #expect(!isTabBarHit())
 
             // Act
@@ -162,14 +163,15 @@ extension QueueSuites.PlayerAccessibilityTests {
     }
 
     /// - Parameter slow: the videos that wait for the gate.
-    private func openList(_ gate: ResponseGate, slow: Set<String>, _ body: @MainActor (UIWindow, ListFeedViewModel) async throws -> Void) async throws {
+    private func openList(_ gate: ResponseGate, slow: Set<String>, connectivity: AsyncStream<NetworkConditions>? = nil,
+                          _ body: @MainActor (UIWindow, ListFeedViewModel) async throws -> Void) async throws {
         try await withAccessibility {
             let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30))
             var configuration = PlaybackQueue.Configuration.quick
             configuration.lookupDeadline = 30
             let model = ListFeedViewModel(feedName: "test", source: ListFeedSource(items: { identifiers(["a", "b", "c"]) }),
                                           favoritesManager: try .isolated(), configuration: configuration,
-                                          connectivity: AsyncStream { $0.yield(NetworkConditions()) }) {
+                                          connectivity: connectivity ?? AsyncStream { $0.yield(NetworkConditions()) }) {
                 if slow.contains($0.identifier.identifier) { await gate.wait() }
                 return try await library.resolve($0)
             }
@@ -218,6 +220,25 @@ extension QueueSuites.PlayerAccessibilityTests {
             model.showNextVideo()
             #expect(model.feedQueue.current?.identifier == "b")
             await always("only the small spinner", for: 0.8) { !isLoading(window) && model.feedQueue.current?.isReady == false }
+        }
+        await gate.open()
+    }
+
+    enum Interruption: CaseIterable { case swipe, offline }
+
+    /// The keys of a keyboard still work, and the player says that there is no connection.
+    @Test(arguments: Interruption.allCases)
+    func list_animationEnds_whenItIsNotAboutTheVideoAnyMore(how: Interruption) async throws {
+        let gate = ResponseGate(), (connectivity, connection) = AsyncStream.makeStream(of: NetworkConditions.self)
+        connection.yield(NetworkConditions())
+        try await openList(gate, slow: ["a", "b", "c"], connectivity: connectivity) { window, model in
+            await eventually("the animation") { isLoading(window) }
+            switch how {
+            case .swipe: model.showNextVideo()
+            case .offline: connection.yield(NetworkConditions(isSatisfied: false))
+            }
+            await eventually("gone", within: 3) { !isLoading(window) && labels(window).contains("Open on Archive.org") }
+            await always("for good", for: 0.6) { !isLoading(window) }
         }
         await gate.open()
     }
