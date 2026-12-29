@@ -22,8 +22,6 @@ extension PlaybackSource {
 @MainActor
 final class AssetShare {
     private(set) var bytes: Int64
-    /// How many places of the video were loaded into it, also by slots that are gone.
-    var places = 1
 
     init(of slot: QueueSlot) { bytes = slot.heldBytes }
 
@@ -357,7 +355,6 @@ final class QueueSlot: ObservableObject, Identifiable {
             let share = other.assetShare ?? AssetShare(of: other)
             (other.assetShare, assetShare) = (share, share)
             knownBytes = other.knownBytes
-            if time == nil { share.places += 1 }
         }
         guard let time else { return }
         if let resumeTime, abs(resumeTime - time) > 1 { return }

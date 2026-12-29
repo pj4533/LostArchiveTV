@@ -119,9 +119,10 @@ preset with one video always started at the same moment (#222).
 - **Different starts** load their own first seconds, each into an asset of its own, like different videos. That costs as much data as
   a feed of different videos does, and the same limits apply. One asset for all would never forget anything and grow with every swipe.
 - **The same start** is loaded once: a favorite, a short video, "Start Videos at Beginning". The others use the data from where it
-  began (`loadedFrom`), not from where the user left it. One that was watched and holds more than 16 MB is not shared.
+  began (`loadedFrom`), not from where the user left it. One that was watched and holds more than 16 MB is not shared,
+  so from then on the next round loads for itself, also while that one is still on screen.
 - **A large index** (`largeIndex`, from about 3 hours of film) is shared also when the starts differ, because it is larger than all
-  the rest. No more than 4 places use one asset (`mostPlaces`). `AssetShare` knows its bytes: every player reports what the whole
+  the rest. No more than 4 slots use one asset (`mostPlaces`), and the next ones on the way get it first. `AssetShare` knows its bytes: every player reports what the whole
   asset has downloaded, also through other players, but a slot without one knows only what was there until it lost its player.
 - **A film from the byte store** has one session for all places. They are prepared one after the other, so that the video on screen
   never waits for more than one of them. They also share the memory for its pieces, 12 or 16 MB, which is often less than the stock
@@ -136,9 +137,12 @@ quarter of the possible places from the last one, but no more than 15 seconds. A
 **Faster than loading.** With one video everything comes from one file, and a slow server holds up every load. When a swipe follows the
 one before within 3 seconds (`borrowsWithin`) and the next slot has nothing loaded, it starts from a place of the same video that is
 loaded (`borrowPlace()`, `EVT place_borrowed`): the one that was shown longest ago, and the one just shown only if there is no other.
-Whoever watches for longer always gets a new place, also when that has to load.
+Whoever watches for longer always gets a new place, also when that has to load. A favorite or a video that begins at 0 borrows only the
+data from its own start, never the place where it was left.
 Measured with one indexed film from archive.org and a swipe a second, in four pairs of runs of 33 landings: without borrowing 0, 2, 8 and
-23 of them never showed a moving picture before the next swipe (the Mac was busy during the last two), with it none in any run. How often it happens depends on the server.
+23 of them never showed a moving picture before the next swipe (the Mac was busy during the last two), with it none in any run. In a later series of 7 runs
+it was 1 of 217: that slot was primed and had a player, whose item took 1.3 seconds longer to open, and a primed slot does not borrow. Why it
+took so long is not known. How often any of this happens depends on the server.
 
 ### Who may keep a player
 

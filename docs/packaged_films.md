@@ -57,7 +57,8 @@ Measured on macOS 27.2 and in the simulator. Each of these cost a wrong picture 
 - **The player ends with the last time of decoding**, which is before the last pictures. The last one lasts longer for that.
 
 **Whose piece is made first.** One at a time. A piece that the player asks for goes before all others, and what is in the works for
-somewhere else is given up for it. Pieces for places in the stock (`buildAhead(from:)`) and those ahead of the player never do that.
+somewhere else is given up for it. Pieces for places in the stock (`buildAhead(from:)`) and those ahead of the player never do that. The next and
+previous video still can when they get their player, if they are other places in the same film.
 
 ## Finding a place
 

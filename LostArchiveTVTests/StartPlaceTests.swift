@@ -271,6 +271,29 @@ struct StartPlaceTests {
         }
     }
 
+    /// The videos that come next need the index, and not those that the user saw long ago. Slots that are gone take no place.
+    @Test func indexOfALongRecording_goesToTheNearestOnTheWay() async throws {
+        let scene = try await scene(Self.preset(["only"]), stated: 40_000), queue = scene.queue
+        defer { scene.end() }
+        queue.start()
+        for _ in 0..<5 {
+            _ = try await landing(queue)
+            await eventually("stocked") { queue.ahead.prefix(8).allSatisfy(\.isSwipeReady) }
+            queue.advance()
+        }
+        _ = try await landing(queue)
+        await eventually("next") { queue.ahead.first?.isReady == true }
+        let next = try #require(queue.ahead.first), asset = try #require(next.video?.asset)
+        for slot in queue.behind + queue.ahead.dropFirst() {
+            queue.park(slot)
+            slot.releaseData()
+        }
+        queue.shareData()
+        #expect(queue.ahead.dropFirst().prefix(2).allSatisfy { $0.video?.asset === asset })
+        #expect(!queue.behind.contains { $0.video?.asset === asset })
+        #expect(queue.allSlots.filter { $0.video?.asset === asset }.count == 4)
+    }
+
     /// Every place brings bytes into the asset that all of them use, and they stay there when the slot that brought them is gone.
     @Test func bytesOfASharedAsset_areThoseOfAllItsPlaces() async throws {
         let scene = try await scene(Self.preset(["only"]), behaviour: "paced-2000000", stated: 40_000, seconds: 600), queue = scene.queue
@@ -322,7 +345,9 @@ struct StartPlaceTests {
                 #expect(start == last.min { $0.value < $1.value }?.key, "\(start) at step \(step) after \(shown)")
             }
             shown.append(start)
-            await eventually("plays") { slot.isReady && queue.isPlayingCurrent }
+            // Where one was left is a little later each time
+            let place = try await landing(queue).start
+            #expect(place > start - 2.1 && place < start + 8, "\(place) instead of \(start) at step \(step)")
             try await Task.sleep(for: .milliseconds(200))
         }
         #expect(borrowed >= 8, "\(borrowed) borrowed")
@@ -361,6 +386,43 @@ struct StartPlaceTests {
             #expect(own == nil || queue.current?.video?.startPosition == own)
             try await Task.sleep(for: .milliseconds(200))
         }
+    }
+
+    /// A favorite, or a video that begins at 0, comes round again before it has loaded. It borrows as well, but never the place where
+    /// the user left it.
+    @Test(arguments: [40.0, 0]) func quickFlicks_startAFavoriteAtItsPlace_andNotWhereItWasLeft(start: Double) async throws {
+        // The stock is so small that the second round is not loaded in time, and the first one is too large to be shared. The list is so
+        // long that the first one has lost its player by then.
+        let names = ["a", "b", "c", "d", "e", "f"], scene = try await scene(Self.list(names), start: start, behaviour: "flaky-3000000") {
+            $0.primeDepth = 2; $0.primeOther = 2; $0.flickExtra = 0; $0.roomyExtra = 0; $0.stallDeadline = 30; $0.directStallDeadline = 30
+            $0.fullBytes = 500_000; $0.slimsAfter = 60; $0.settledAfter = 60
+        }, queue = scene.queue
+        defer { scene.end() }
+        queue.start()
+        let (first, began) = try await landing(queue)
+        await eventually("watched") { (first.lastReading?.time ?? 0) > began + 4 && queue.ahead.prefix(3).allSatisfy(\.isSwipeReady) }
+        #expect(!(queue.behind + queue.ahead).contains { $0.isSameVideo(as: first) && $0.holdsData }, "Another round could lend its place")
+        scene.server.isCutOff = true
+        for _ in names {
+            queue.advance()
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        let slot = try #require(queue.current)
+        #expect(first.player == nil && first.isPrimed)
+        #expect(slot.isSameVideo(as: first) && slot !== first && (first.resumeTime ?? 0) > began + 3)
+        #expect(slot.isPrimed || slot.isReady, "It had nothing to start from")
+        #expect(abs(slot.startTime - start) < 1.1, "\(slot.startTime)")
+        #expect(abs(try await landing(queue).start - start) < 1.1)
+    }
+
+    /// Nobody can use what the video on screen has loaded once that is too much. Its next round must not wait for the end of it.
+    @Test func videoWithAFixedStart_loadsForTheNextRound_whileItIsOnScreen() async throws {
+        let scene = try await scene(Self.list(["a", "b", "c", "d"]), start: 40) { $0.fullBytes = 500_000; $0.slimsAfter = 60; $0.settledAfter = 60 }
+        defer { scene.end() }
+        scene.queue.start()
+        let (slot, _) = try await landing(scene.queue)
+        await eventually("the next round is loaded") { scene.queue.ahead.count > 3 && scene.queue.ahead[3].isSwipeReady }
+        #expect(scene.queue.current === slot && scene.queue.ahead[3].isSameVideo(as: slot))
     }
 
     // MARK: - Short videos
