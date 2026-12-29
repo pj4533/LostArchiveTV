@@ -17,12 +17,12 @@ struct AppContainer<Content: View>: View {
             // Main app content
             content
             
-            // Preloading indicator overlay
+            // Preloading indicator overlay. Who hides the player's UI still sees whether the next video is ready.
             RetroEdgePreloadIndicator(
                 state: preloadingIndicatorManager.state
             )
             .allowsHitTesting(false) // Ensure the indicator doesn't block interaction
-            .hidesWithPlayerUI()
+            .accessibilityHidden(true)
         }
         .hidesSystemUIWithPlayerUI()
         .environment(ui)

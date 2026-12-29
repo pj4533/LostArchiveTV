@@ -5,11 +5,12 @@
 
 import SwiftUI
 
-/// Whether the player's UI is shown. In a wide window, see `PlayerShape`, one tap leaves nothing but the video, and another brings
-/// everything back.
+/// Whether the player's UI is shown. In a wide window, see `PlayerShape`, one tap leaves nothing but the video and the coloured
+/// screen edge, and another brings everything back.
 ///
-/// There is one for each `AppContainer`, and everything on that screen reads it: details, buttons, player controls, tab bar,
-/// home indicator and screen edge. So no part can be there without the others.
+/// There is one for each `AppContainer`, and everything on that screen reads it: details, buttons, player controls, tab bar
+/// and home indicator. So no part can be there without the others. The screen edge always stays: it tells whether the next video
+/// is ready.
 @Observable @MainActor
 final class PlayerUIState {
     private(set) var isHidden = false
@@ -35,7 +36,10 @@ final class PlayerUIState {
     private(set) var isTurning = false
     @ObservationIgnored private var turn: Task<Void, Never>?
 
-    func beginTurn(for time: Duration = .milliseconds(350)) {
+    /// As long as the system takes to turn the screen.
+    static let turnTime = Duration.milliseconds(350)
+
+    func beginTurn(for time: Duration = turnTime) {
         isTurning = true
         turn?.cancel()
         turn = Task {

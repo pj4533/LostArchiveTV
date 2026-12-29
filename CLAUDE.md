@@ -14,7 +14,7 @@ It supports the current iOS and one version back, now 27 and 26. When a new iOS 
 - **Favorites**: saved videos, newest first, that play as a feed of their own
 - **Trim**: save a part of a video to Photos
 - **Double speed** while a finger is held on the video
-- **Full screen**: on an iPad, and on a phone on its side, one tap leaves nothing but the video
+- **Full screen**: on an iPad, and on a phone on its side, one tap leaves nothing but the video and the coloured screen edge
 - **Keyboard**: space, arrows and escape on an iPad
 - **Settings**: presets, iCloud sync, starting videos at the beginning, a buffer display
 - **iCloud sync** of presets and favorites, off until the user turns it on
@@ -135,7 +135,7 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - **ContentView**: The three tabs, and the Similar screens on top of them
 - **SwipeablePlayerView**: The player of every feed. **SwipeableVideoView** wraps it for Home, with the error screen
 - **PlayerLayout**: Where the video and the UI go. The size of the window decides, never the device or a size class: see `PlayerShape`. Only in an upright, narrow window the UI has room of its own. In all others the video has the whole window and the UI lies on top of it. `SwipeablePlayerView` measures the window once and passes the shape down as `\.playerShape`
-- **PlayerUIState**: Whether that UI is shown. One tap on the video hides all of it, and the next brings all of it back. There is one for each `AppContainer`. An iPad that turns keeps the UI hidden. With VoiceOver or Switch Control it always stays. Whatever is new on the player needs `.hidesWithPlayerUI()`, or it stays on the picture
+- **PlayerUIState**: Whether that UI is shown. One tap on the video hides all of it, and the next brings all of it back. Only the coloured screen edge is always there. There is one for each `AppContainer`. An iPad that turns keeps the UI hidden. With VoiceOver or Switch Control it always stays. Whatever is new on the player needs `.hidesWithPlayerUI()`, or it stays on the picture
 - **WidePlayerControls**: The player's controls wherever the video has the whole window, and the keys of a keyboard. Those of AVKit are off there: nobody can tell whether AVKit shows its own. **PlayerRemote** is what they do. The keys reach the whole window: a screen that covers a player and is not one of its own must say so with `PlayerUIState.set(_:_:)`
 - **QueuePagerView**: The pages and the swipe gesture. **QueueVideoView** is the video of one page
 - **PictureFit**, **PicturePlace**: Make the picture, not the file, as large as the layout allows. While somebody watches, the video grows once at most, and only after `PictureWatch` has seen that nothing is in the bars, except in films wider than 1920
@@ -144,7 +144,7 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - **VideoTrimView**: The trim screen. **TrimTimelineView** is its strip with handles, zoom and VoiceOver, **TrimStripGestures** its recognisers
 - **RowPlaces**: Keeps the rows of the favorites in their place when another device adds some above them
 - **HomeTab**: The home feed under the loading screen
-- **RetroEdgePreloadIndicator**: The coloured screen edge
+- **RetroEdgePreloadIndicator**: The coloured screen edge. A tap on the video never hides it. Only while the device turns, the pulsing one is not there
 
 Never start an endless animation with `withAnimation`: every layout change of the same moment is then repeated for ever too. Use `.animation(_:body:)` on the one modifier. `EndlessAnimationTests` checks this.
 

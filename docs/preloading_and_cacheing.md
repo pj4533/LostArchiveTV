@@ -360,7 +360,7 @@ The login cookie goes only to archive.org hosts over HTTPS, see `ArchiveAddress`
 ## What the user sees
 
 - The coloured edge (`PreloadingIndicatorManager`) is green exactly while the next video is ready. It follows the
-  Home queue, or the queue of the list player while that is open.
+  Home queue, or the queue of the list player while that is open. It is always there, also while a tap has hidden the player's UI.
 - The buffer display (Settings, "Show Buffer Indicators") shows previous, current and next. Yellow and green mean
   ready. Orange and red mean loading.
 

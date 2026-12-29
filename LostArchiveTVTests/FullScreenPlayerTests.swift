@@ -45,8 +45,12 @@ extension QueueSuites.PlayerAccessibilityTests {
         #expect(elements(in: window).first { $0.accessibilityLabel == Self.tapLayer }?.accessibilityActivate() == true)
     }
 
-    /// Which parts of the screen beside a 4:3 picture are lit: the first pixels at the left edge, and all the others.
-    private func light(_ window: UIWindow) throws -> (edge: Int, rest: Int) {
+    /// How many pixels beside a 4:3 picture are lit: those of the coloured edge, how many of them are green, and all the others.
+    private struct Light {
+        var edge = 0, green = 0, rest = 0
+    }
+
+    private func light(_ window: UIWindow) throws -> Light {
         let size = window.bounds.size
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -54,14 +58,28 @@ extension QueueSuites.PlayerAccessibilityTests {
             window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
         }
         let image = try #require(picture.cgImage)
-        var gray = [UInt8](repeating: 0, count: image.width * image.height)
-        let context = try #require(CGContext(data: &gray, width: image.width, height: image.height, bitsPerComponent: 8,
-                                             bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(),
-                                             bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        let width = image.width
+        var pixels = [UInt8](repeating: 0, count: width * image.height * 4)
+        let context = try #require(CGContext(data: &pixels, width: width, height: image.height, bitsPerComponent: 8,
+                                             bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
         context.draw(image, in: CGRect(origin: .zero, size: size))
         let film = AVMakeRect(aspectRatio: CGSize(width: 4, height: 3), insideRect: window.bounds).insetBy(dx: -2, dy: -2)
-        let lit = gray.indices.filter { gray[$0] > 24 }.map { CGPoint(x: $0 % image.width, y: $0 / image.width) }.filter { !film.contains($0) }
-        return (lit.filter { $0.x < 6 }.count, lit.filter { $0.x >= 6 }.count)
+        // The edge follows the round corners of the screen
+        let inside = UIBezierPath(roundedRect: window.bounds.insetBy(dx: 10, dy: 10), cornerRadius: max(0, ScreenCorners.radius - 10))
+        var light = Light()
+        for index in 0..<(width * image.height) {
+            let red = Int(pixels[index * 4]), green = Int(pixels[index * 4 + 1]), blue = Int(pixels[index * 4 + 2])
+            let place = CGPoint(x: index % width, y: index / width)
+            guard red * 3 + green * 6 + blue > 240, !film.contains(place) else { continue }
+            if inside.contains(place) {
+                light.rest += 1
+            } else {
+                light.edge += 1
+                if green > 2 * max(red, blue) { light.green += 1 }
+            }
+        }
+        return light
     }
 
     private func hidesHomeIndicator(_ window: UIWindow) -> Bool {
@@ -70,30 +88,31 @@ extension QueueSuites.PlayerAccessibilityTests {
         return controller?.prefersHomeIndicatorAutoHidden == true
     }
 
-    /// One tap leaves nothing but the picture, and another brings everything back.
+    /// One tap leaves nothing but the picture and the coloured edge, and another brings everything back.
     private func checkTaps(_ window: UIWindow, needs: [String]) async throws {
         // The system names its picture later than the rest
         await eventually("all there") { (needs + ["Video"]).allSatisfy(labels(window).contains) }
-        var light = try light(window)
-        await eventually("fades in") { light = (try? self.light(window)) ?? light; return light.edge > 100 && light.rest > 500 }
+        @MainActor func light() -> Light { (try? self.light(window)) ?? Light() }
+        await eventually("fades in") { let light = light(); return light.edge > 100 && light.rest > 500 }
         let before = labels(window)
         // What is only there for a keyboard
         #expect(!before.contains("Show Controls"))
 
         tap(window)
+        await always("the edge does not even fade", for: 1) { light().edge > 100 }
         await eventually("nothing else") { Set(labels(window)) == [Self.tapLayer, "Video"] }
-        await eventually("dark") { light = (try? self.light(window)) ?? light; return light == (0, 0) }
+        await eventually("dark but for the edge") { let light = light(); return light.edge > 100 && light.rest == 0 }
         await eventually("no home indicator") { hidesHomeIndicator(window) }
 
         tap(window)
         await eventually("everything is back") { labels(window) == before }
         let missing = Set(before).subtracting(labels(window)), new = Set(labels(window)).subtracting(before)
         #expect(missing.isEmpty && new.isEmpty, "missing \(missing), new \(new)")
-        await eventually("lit again") { light = (try? self.light(window)) ?? light; return light.edge > 100 && light.rest > 500 }
+        await eventually("lit again") { let light = light(); return light.edge > 100 && light.rest > 500 }
     }
 
     @Test(arguments: Wide.allCases)
-    func home_oneTapLeavesOnlyThePicture(wide: Wide) async throws {
+    func home_oneTapLeavesOnlyThePictureAndTheEdge(wide: Wide) async throws {
         try await withAccessibility {
             let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30))
             let queue = makeQueue(countingSource(), library)
@@ -228,7 +247,7 @@ extension QueueSuites.PlayerAccessibilityTests {
     }
 
     @Test(arguments: Wide.allCases)
-    func list_oneTapLeavesOnlyThePicture_alsoWithANotice(wide: Wide) async throws {
+    func list_oneTapLeavesOnlyThePictureAndTheEdge_alsoWithANotice(wide: Wide) async throws {
         try await withAccessibility {
             let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30))
             let model = ListFeedViewModel(feedName: "test", source: ListFeedSource(items: { identifiers(["a", "b", "c"]) }),
@@ -250,6 +269,64 @@ extension QueueSuites.PlayerAccessibilityTests {
             await eventually("the notice is there") { labels(window).contains("Dismiss") }
             tap(window)
             await eventually("not even that", within: 1) { Set(labels(window)) == [Self.tapLayer, "Video"] }
+        }
+    }
+
+    /// Issue #226: who only watches also sees whether the next video is ready.
+    @Test
+    func edge_tellsOfTheNextVideo_whileTheUIIsHidden() async throws {
+        try await withAccessibility {
+            // Arrange
+            let library = Library(good: try await QueueTestClips.shared.clip(seconds: 30), ["stuck": .never])
+            let model = ListFeedViewModel(feedName: "test", source: ListFeedSource(items: { identifiers(["a", "b", "stuck"]) }),
+                                          favoritesManager: try .isolated(), configuration: .quick,
+                                          connectivity: AsyncStream { $0.yield(NetworkConditions()) }) { try await library.resolve($0) }
+            model.play(at: 0)
+            let queue = model.feedQueue, window = try openWindow(List(model: model))
+            defer {
+                close(window)
+                model.close()
+                PreloadingIndicatorManager.shared.showHome()
+            }
+            @MainActor func light() -> Light { (try? self.light(window)) ?? Light() }
+            @MainActor func isHidden() -> Bool { Set(labels(window)) == [Self.tapLayer, "Video"] }
+            await eventually("playing") { queue.isPlayingCurrent && queue.readyAhead(1) && labels(window).contains("Pause") }
+            tap(window)
+            await eventually("hidden") { isHidden() }
+            // Until what hides has faded
+            try await Task.sleep(for: .seconds(0.5))
+            await eventually("ready") { let light = light(); return light.edge > 100 && light.green == light.edge }
+
+            // Act and assert
+            queue.advance()
+            await eventually("loading") { let light = light(); return light.edge > 100 && light.green == 0 }
+            queue.goBack()
+            await eventually("ready again") { let light = light(); return light.edge > 100 && light.green == light.edge }
+
+            // The device turns
+            window.frame.size = Wide.iPadUpright.size
+            await eventually("round the new window") { let light = light(); return light.edge > 1000 && light.green == light.edge && light.rest == 0 }
+            #expect(isHidden())
+        }
+    }
+
+    /// While the device turned, the pulsing edge already had its new shape and lay across the picture.
+    @Test(arguments: [PreloadingState.preloading, .preloaded])
+    func edge_whileTheDeviceTurns(state: PreloadingState) async throws {
+        let upright = CGSize(width: Wide.phone.size.height, height: Wide.phone.size.width)
+        let window = try openWindow(ZStack { Color.black; RetroEdgePreloadIndicator(state: state) }.ignoresSafeArea(), size: upright)
+        defer { close(window) }
+        @MainActor func edge() -> Int { (try? light(window))?.edge ?? 0 }
+        await eventually("there") { edge() > 100 }
+        for size in [Wide.phone.size, upright] {
+            window.frame.size = size
+            window.layoutIfNeeded()
+            if state == .preloading {
+                await eventually("not in its new shape before the screen has it", within: 1) { edge() == 0 }
+            } else {
+                await always("turns with the screen", for: 0.5) { edge() > 100 }
+            }
+            await eventually("there again") { edge() > 100 }
         }
     }
 

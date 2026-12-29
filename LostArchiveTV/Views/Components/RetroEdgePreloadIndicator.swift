@@ -144,6 +144,11 @@ struct AnimatedBorderView: View {
     /// Steps round the colour wheel. A full turn in one step would show nothing, because it ends where it starts.
     private static let hues = Array(stride(from: 0.0, to: 360, by: 30))
     
+    /// The device turns. A new border has its new shape at once and the screen has not, so it would lie across the picture.
+    /// The green border is the same one all the time and turns with the screen.
+    @State private var isTurning = false
+    @State private var turn: Task<Void, Never>?
+    
     var body: some View {
         // A new border for a new size, so that the size never changes while the endless animation begins. The old one goes
         // at once, see above.
@@ -154,6 +159,15 @@ struct AnimatedBorderView: View {
             .phaseAnimator(Self.hues) { border, hue in
                 border.hueRotation(.degrees(hue))
             } animation: { _ in .linear(duration: 13.5 / Double(Self.hues.count)) }
+            .animation(isTurning ? nil : PlayerUIState.fade) { $0.opacity(isTurning ? 0 : 1) }
+            .onChange(of: size.width > size.height) {
+                isTurning = true
+                turn?.cancel()
+                turn = Task {
+                    do { try await Task.sleep(for: PlayerUIState.turnTime) } catch { return }
+                    isTurning = false
+                }
+            }
     }
 }
 
