@@ -143,7 +143,9 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - **SearchFeedView**, **FavoritesFeedView**, **SimilarView**: The lists that open a player
 - **VideoTrimView**: The trim screen. **TrimTimelineView** is its strip with handles, zoom and VoiceOver, **TrimStripGestures** its recognisers
 - **RowPlaces**: Keeps the rows of the favorites in their place when another device adds some above them
-- **HomeTab**: The home feed under the loading screen
+- **HomeTab**: The home feed. `ContentView` puts the loading animation on top of it, the tab bar and the edge
+- **FirstSignalView**, **SignalArtwork**, **SignalWorld**, **SignalTheme**: The six full-screen loading animations. They are copied from the owner's app Surf and meant to stay the same as there
+- **LoadingCover**: Where they are shown: until the first video of Home, in a new search and Similar, and for a video opened from a list that takes longer than 0.4 s. The screen opens from its centre when there is something to see, for a video when `QueueSlot.isOnDisplay` says that its picture is there. Swiping never shows them
 - **RetroEdgePreloadIndicator**: The coloured screen edge
 
 Never start an endless animation with `withAnimation`: every layout change of the same moment is then repeated for ever too. Use `.animation(_:body:)` on the one modifier. `EndlessAnimationTests` checks this.
