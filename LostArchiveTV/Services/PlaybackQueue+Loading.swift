@@ -54,6 +54,11 @@ extension PlaybackQueue {
     func markPrimed(_ slot: QueueSlot, at time: Double) {
         slot.primedTime = time
         slot.isPrimed = true
+        noteBeginning(slot, time)
+    }
+
+    private func noteBeginning(_ slot: QueueSlot, _ time: Double) {
+        if slot.loadedFrom == nil, slot.resumeTime == nil { slot.loadedFrom = time }
     }
 
     /// Before the start position is reached, the playhead says nothing about where the user was.
@@ -314,7 +319,7 @@ extension PlaybackQueue {
         slot.observer?.mayLoadGap = gapCheck(for: slot)
         if slot.lacksOwnPicture { slot.observer?.onPicture = pictureHandler(for: slot) }
         // Seek before anything is loaded, so that no data is wasted on the beginning of the file
-        if slot.startTime > 0 { seek(slot) }
+        if mustSeek(slot) { seek(slot) }
         guard slot === current else { return }
         announceCurrentPlayer()
         // Somebody has just tapped on it. It takes a moment, and even less without five others beside it.
@@ -361,6 +366,10 @@ extension PlaybackQueue {
     /// A film is made from the piece that holds its start. The keyframe after it begins the next one, and then the first piece would
     /// be for nothing, and one more missing.
     static func toleranceAfter(isStored: Bool) -> CMTime { isStored ? .zero : firstTolerance.after }
+
+    /// A player begins at 0 by itself. Only that of a packaged film begins where the film was last prepared for, and that can have been
+    /// for another place in the feed.
+    private func mustSeek(_ slot: QueueSlot) -> Bool { slot.startTime > 0 || slot.session.map { $0.owners > 1 } ?? false }
 
     private func seek(_ slot: QueueSlot) {
         slot.isSeeking = true
@@ -443,7 +452,8 @@ extension PlaybackQueue {
                                            "why": snapshot.summary,
                                            "host": slot.source?.host ?? ""])
         if slot.heldBytes > 0 {
-            typicalBytes = (typicalBytes * 7 + slot.heldBytes) / 8
+            // With an asset that others have filled too, that is not what one video takes
+            if !sharesAsset(slot) { typicalBytes = (typicalBytes * 7 + slot.heldBytes) / 8 }
             slot.knownBytes = slot.heldBytes
         }
         park(slot)
@@ -476,7 +486,7 @@ extension PlaybackQueue {
         }
         if slot.isPositioned { return true }
         if slot.isSeeking { return false }
-        if slot.startTime > 0, slot.seekAttempts < 4 {
+        if mustSeek(slot), slot.seekAttempts < 4 {
             seek(slot)
             return false
         }
@@ -536,6 +546,7 @@ extension PlaybackQueue {
                                           "host": slot.source?.host ?? ""])
         slot.state = .ready
         slot.isPrimed = false
+        noteBeginning(slot, slot.startTime)
         // The players of the neighbours can hold up the main thread for half a second, just when this one begins to move
         if slot === current, lastMove == 0, flickHold != nil { flickHold = now + 0.2 }
         loadSucceeded(slot)
@@ -609,6 +620,7 @@ extension PlaybackQueue {
         slot.isPrimed = false
         slot.resumeTime = nil
         slot.startsOver = true
+        slot.loadedFrom = nil
         slot.state = .idle
         publish()
         scheduleUpdate()

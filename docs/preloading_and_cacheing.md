@@ -105,9 +105,23 @@ need special care.
   cellular it is only one while the video on screen is still loading.
 - After 6 seconds of loading a video is slow. Others load beyond it, and it goes on loading next to them. In Home, a
   video that is ready or primed may move in front of a slow one, unless a finger is on the screen.
-- A list that is shorter than the stock comes round. A video that is in it twice is loaded once, and both places share the
-  asset. So it goes on where the user left it.
+- A small preset, and a list that is shorter than the stock, come round, so one video is in the queue several times. See below.
 - 50 places on each side are remembered with their position.
+
+### The same video more than once
+
+Every place in the queue starts where its own lookup says, and that is a new random place each time. Only the place that the user
+swipes back to goes on where it was left. `shareData()` used to hand the place on together with the data, so from the third time on a
+preset with one video always started at the same moment (#222).
+
+- **Different starts** load their own first seconds, each into an asset of its own, like different videos. That costs as much data as
+  a feed of different videos does, and the same limits apply. One asset for all would never forget anything and grow with every swipe.
+- **The same start** is loaded once: a favorite, a short video, "Start Videos at Beginning". The others use the data from where it
+  began (`loadedFrom`), not from where the user left it. One that was watched and holds more than 16 MB is not shared.
+- **A large index** (`largeIndex`, from about 3 hours of film) is shared also when the starts differ, because it is larger than all
+  the rest. After a few places the asset is large enough, and the next one gets its own.
+- **A film from the byte store** has one session for all places. They are prepared one after the other, so that the video on screen
+  never waits for more than one of them.
 
 ### Who may keep a player
 

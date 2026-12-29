@@ -45,7 +45,8 @@ Measured on macOS 27.2 and in the simulator. Each of these cost a wrong picture 
   the one before (`alone`) gets them.
   In the middle of a file such a piece has pictures twice, and `AVAssetExportSession` fails with -16364. So a clip for the
   trim screen is made by a film of its own (`ownForClip`), in one pass from the bytes that are stored, not from the pieces of the player.
-- **`#EXT-X-START`** lets the player begin at the start position. Without it, it first loads the beginning of the film.
+- **`#EXT-X-START`** lets the player begin at the start position. Without it, it first loads the beginning of the film. There is one for
+  the whole film, so when several places in a feed show it, the queue also seeks to a start at 0 (`mustSeek`).
 - **A piece needs sound and pictures**, if the film has both. The player waits 15 seconds, skips to where both are, or ends
   the film. So `fill.c` adds silence, and pictures that stay.
 - **Pieces of unknown length** are accepted, in chunks or until the connection closes.

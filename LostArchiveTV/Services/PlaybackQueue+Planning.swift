@@ -151,9 +151,13 @@ extension PlaybackQueue {
         let anchor = source.descriptor(at: old)?.position ?? old
         current.descriptor.position = anchor
         var pool = ahead + behind
+        let seen = Set(behind.filter(\.isVisited).map(\.id))
 
-        func take(_ descriptor: FeedDescriptor) -> QueueSlot {
-            guard let index = pool.firstIndex(where: { $0.identifier == descriptor.identifier.identifier }) else {
+        func take(_ descriptor: FeedDescriptor, isAhead: Bool) -> QueueSlot {
+            // One that the user has seen goes on where it was left, and only the way back leads there. Ahead the video starts anew.
+            guard let index = pool.firstIndex(where: {
+                $0.identifier == descriptor.identifier.identifier && !(isAhead && seen.contains($0.id))
+            }) else {
                 return QueueSlot(descriptor: descriptor, shapes: configuration.shapes)
             }
             let slot = pool.remove(at: index)
@@ -168,13 +172,13 @@ extension PlaybackQueue {
         behind = []
         while behind.count < behindCount,
               let descriptor = source.descriptor(before: behind.first?.descriptor.position ?? anchor) {
-            behind.insert(take(descriptor), at: 0)
+            behind.insert(take(descriptor, isAhead: false), at: 0)
         }
         pool.reverse()
         ahead = []
         while ahead.count < aheadCount,
               let descriptor = source.descriptor(after: ahead.last?.descriptor.position ?? anchor, context: context) {
-            ahead.append(take(descriptor))
+            ahead.append(take(descriptor, isAhead: true))
         }
         pool.forEach(discard)
         return true
@@ -260,7 +264,7 @@ extension PlaybackQueue {
         if network.isExpensive {
             // A player that has a fast connection takes much more than the first seconds, up to 33 MB of one video. So what counts is what
             // is there already, and not only how many.
-            let waiting = (direction == .forward ? ahead : behind).reduce(0) { $0 + heldBytes(of: $1) }
+            let waiting = heldBytes(of: direction == .forward ? ahead : behind)
             if waiting > configuration.meteredBytes { travel = min(travel, Self.fewPrimed) }
             other = min(other, Self.fewPrimed)
         }
@@ -335,8 +339,17 @@ extension PlaybackQueue {
         slot.isStored ? slot.session.map(ObjectIdentifier.init) : slot.video.map { ObjectIdentifier($0.asset) }
     }
 
-    /// A film grows and shrinks without its slot, which has no player to tell it.
-    private func heldBytes(of slot: QueueSlot) -> Int64 { slot.isStored ? slot.session?.heldBytes ?? 0 : slot.heldBytes }
+    /// A film grows and shrinks without its slot, which has no player to tell it. An asset grows with every slot that uses it.
+    private func heldBytes(of slot: QueueSlot) -> Int64 {
+        if slot.isStored { return slot.session?.heldBytes ?? 0 }
+        guard slot.holdsData, let asset = slot.video?.asset else { return slot.heldBytes }
+        return allSlots.reduce(slot.heldBytes) { $1.video?.asset === asset ? max($0, $1.heldBytes) : $0 }
+    }
+
+    func sharesAsset(_ slot: QueueSlot) -> Bool {
+        guard !slot.isStored, let asset = slot.video?.asset else { return false }
+        return allSlots.contains { $0 !== slot && $0.video?.asset === asset }
+    }
 
     /// What these videos hold together. What two of them share counts once.
     func heldBytes(of slots: [QueueSlot]) -> Int64 {
@@ -430,26 +443,71 @@ extension PlaybackQueue {
         publish()
     }
 
-    /// A list that is shorter than the stock comes round again, so its videos are in the queue more than once. They load
-    /// once, and all of them use that.
+    /// A small preset, and a list that is shorter than the stock, come round again, so the same video is in the queue more than once.
+    /// Each time it starts where its own lookup says, which is somewhere else every time. Only those that start at the same place, such
+    /// as a favorite or a short video, load once, and all of them use that.
     private func shareData() {
         for slot in behind + ahead where slot.state == .idle && slot.player == nil && !slot.holdsData && slot.video != nil {
-            for other in allSlots where other !== slot && other !== current && other.holdsData && other.isSameVideo(as: slot) {
-                if let time = other.primedTime, other.isPrimed {
-                    slot.share(other, from: time)
-                } else if other.isReady, let reading = other.lastReading, isEnoughToPrime(other, reading) {
-                    slot.share(other, from: reading.time)
-                } else { continue }
+            let others = allSlots.filter { $0 !== slot && $0 !== current && $0.holdsData && $0.isSameVideo(as: slot) && hasLoaded($0) }
+            for other in others {
+                guard let place = commonPlace(slot, other) else { continue }
+                slot.share(other, from: place)
                 break
             }
+            guard !slot.holdsData, let other = others.first(where: { lendsIndex($0, to: slot) }) else { continue }
+            slot.share(other, from: nil)
         }
     }
 
-    /// The same video is on its way for a nearer slot.
+    private func hasLoaded(_ slot: QueueSlot) -> Bool {
+        slot.isPrimed || slot.isReady && slot.lastReading.map { isEnoughToPrime(slot, $0) } == true
+    }
+
+    /// Where a slot can begin with what another one has loaded. Never where the user left that one, unless this one was left there too.
+    private func commonPlace(_ slot: QueueSlot, _ other: QueueSlot) -> Double? {
+        if let resume = slot.resumeTime {
+            guard let place = other.isPrimed ? other.primedTime : other.lastReading?.time, abs(place - resume) <= 1 else { return nil }
+            return place
+        }
+        guard slot.firstStart == other.firstStart, let place = other.loadedFrom else { return nil }
+        guard other.isVisited else { return place }
+        // A film may have let go of its first pieces since. And an asset that somebody has watched is large, and could not be
+        // replaced by a small copy as long as others begin somewhere else in it.
+        let isGood = other.isStored ? other.session?.stretch(from: place).isEnough == true : heldBytes(of: other) <= configuration.fullBytes
+        return isGood ? place : nil
+    }
+
+    /// About how much the index of a file takes for each second. See `openingTime`.
+    private static let indexBytesPerSecond = 800.0
+    /// From this size on, an index is not loaded again for every place in the feed.
+    private static let largeIndex = 8_000_000.0
+
+    private func largeIndexBytes(_ slot: QueueSlot) -> Double? {
+        guard !slot.isStored, let duration = slot.video?.mp4File.duration else { return nil }
+        let bytes = duration * Self.indexBytesPerSecond
+        return bytes >= Self.largeIndex ? bytes : nil
+    }
+
+    /// The index of a recording of many hours is larger than everything else that is loaded of it. An asset never forgets anything, so
+    /// after a few places in it the next slot gets a new one.
+    private func lendsIndex(_ other: QueueSlot, to slot: QueueSlot) -> Bool {
+        guard let index = largeIndexBytes(slot), !other.isStored else { return false }
+        return Double(heldBytes(of: other)) < index * 2 + Double(configuration.fullBytes)
+    }
+
+    /// Whether a slot is better off when it waits for what another one is loading.
+    private func waits(_ slot: QueueSlot, for other: QueueSlot) -> Bool {
+        guard other !== slot, other.isSameVideo(as: slot) else { return false }
+        if slot.resumeTime == nil, slot.firstStart == other.firstStart, other === current || !hasLoaded(other) { return true }
+        // A film does one thing at a time. With all of them in line, the video that the user comes to next would wait for all.
+        if slot.isStored { return other.opening != nil }
+        return largeIndexBytes(slot) != nil && other !== current && !hasLoaded(other)
+    }
+
+    /// What this slot needs is on its way for a nearer one.
     private func isLoadingElsewhere(_ slot: QueueSlot, _ neighbours: [QueueSlot]) -> Bool {
-        // One with a place of its own has to load that for itself
         guard !slot.holdsData, slot !== ahead.first, slot !== behind.last else { return false }
-        return neighbours.contains { $0 !== slot && $0.state == .buffering && !$0.isSlow && $0.isSameVideo(as: slot) }
+        return neighbours.contains { $0.state == .buffering && !$0.isSlow && waits(slot, for: $0) }
     }
 
     /// Slow videos do not use up the count, wherever they are by now: in Home the others go ahead of them.
@@ -492,7 +550,7 @@ extension PlaybackQueue {
                 guard active < limit, total < most,
                       primesWithoutPlayer(slot) ? preparing < configuration.mostPreparing
                           : players < configuration.mostPlayers || (total > active && freePlace()),
-                      slot.holdsData || !nearer.contains(where: { $0.isSameVideo(as: slot) }) else { continue }
+                      slot.holdsData || !nearer.contains(where: { waits(slot, for: $0) }) else { continue }
                 startLoading(slot)
                 active += 1
                 total += 1

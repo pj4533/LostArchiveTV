@@ -91,6 +91,11 @@ final class QueueSlot: ObservableObject, Identifiable {
     @Published var isPrimed = false
     /// Where those seconds begin. A player that starts anywhere else, even at a keyframe nearby, has to ask the server.
     var primedTime: Double?
+    /// Where the data begins that was loaded for the first landing. Another place in the feed that starts there too can use it, wherever
+    /// this one is by now. Nil when it was loaded for a visit later.
+    var loadedFrom: Double?
+    /// Where its first landing begins, whatever has happened since.
+    var firstStart: Double { startsOver ? 0 : video?.startPosition ?? 0 }
 
     var isReady: Bool { state == .ready }
     /// A swipe to it plays at once, or a moment later.
@@ -319,9 +324,10 @@ final class QueueSlot: ObservableObject, Identifiable {
         return file == other.video?.mp4File.name
     }
 
-    /// Uses what another slot has loaded of the same video, from the place where that one is. Not when the user left this one
-    /// somewhere else: then it still has to load its own seconds, but the index is there.
-    func share(_ other: QueueSlot, from time: Double) {
+    /// Uses what another slot has loaded of the same video.
+    /// - Parameter time: where this one can begin with it. Nil when it begins somewhere else. Then it still has to load its own seconds,
+    ///   but the index is there. The same when the user has left this one somewhere else.
+    func share(_ other: QueueSlot, from time: Double?) {
         guard let source = other.source, let asset = other.video?.asset, other.session != nil || !source.isStored else { return }
         // Before the old one is let go: it can be the same
         other.session?.retain()
@@ -332,9 +338,11 @@ final class QueueSlot: ObservableObject, Identifiable {
         holdsData = true
         // The film is counted where it was loaded
         heldBytes = source.isStored ? 0 : other.heldBytes
+        guard let time else { return }
         if let resumeTime, abs(resumeTime - time) > 1 { return }
         primedTime = time
-        picture = other.isPrimed ? other.picture : nil
+        loadedFrom = resumeTime == nil ? time : nil
+        picture = other.isPrimed && other.primedTime == time ? other.picture : nil
         isPrimed = true
     }
 
@@ -345,6 +353,7 @@ final class QueueSlot: ObservableObject, Identifiable {
         heldBytes = 0
         if player == nil, bufferedAhead != 0 { bufferedAhead = 0 }
         primedTime = nil
+        loadedFrom = nil
         if picture != nil { picture = nil }
         if isPrimed { isPrimed = false }
         primesWithPlayer = false
