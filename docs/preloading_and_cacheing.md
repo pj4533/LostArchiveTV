@@ -137,8 +137,8 @@ quarter of the possible places from the last one, but no more than 15 seconds. A
 one before within 3 seconds (`borrowsWithin`) and the next slot has nothing loaded, it starts from a place of the same video that is
 loaded (`borrowPlace()`, `EVT place_borrowed`): the one that was shown longest ago, and the one just shown only if there is no other.
 Whoever watches for longer always gets a new place, also when that has to load.
-Measured with one indexed film from archive.org and a swipe a second, in four pairs of runs: without borrowing 33 of 132 landings never
-showed a moving picture before the next swipe, with it none, and the slowest took 0.4 seconds. How often it happens depends on the server.
+Measured with one indexed film from archive.org and a swipe a second, in four pairs of runs of 33 landings: without borrowing 0, 2, 8 and
+23 of them never showed a moving picture before the next swipe (the Mac was busy during the last two), with it none in any run. How often it happens depends on the server.
 
 ### Who may keep a player
 
