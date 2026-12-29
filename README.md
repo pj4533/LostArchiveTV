@@ -32,7 +32,7 @@ LostArchiveTV reimagines how we explore the vast [Internet Archive](https://arch
 ## 🚀 Key Features
 
 - **Swiping** - Up for the next video, down for the one before, in every feed
-- **Preloading** - The videos next to the current one are loaded before you get there. The screen edge turns green when the next one is ready
+- **Preloading** - The videos next to the current one are loaded before you get there. The screen edge turns green when the next one is ready, also while the controls are hidden
 - **Semantic Search** - Describe what you are looking for, and limit it to a range of years
 - **Similar Videos** - Find more like the video you are watching
 - **Presets** - Decide which collections and videos the home feed plays
