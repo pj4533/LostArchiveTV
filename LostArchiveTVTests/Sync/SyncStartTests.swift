@@ -69,6 +69,31 @@ struct SyncStartTests {
         }
     }
 
+    /// Sync was off here, and the name is the one from before. So the other name is a rename, and this one is none.
+    @Test
+    func merge_keepsARenameThatWasMadeElsewhereWhileSyncWasOff() {
+        let here = SyncLists.of([.sync("p", "Trains", videos: ["v"]), .sync("q", "Fast Cars", videos: ["w"])])
+        let there = SyncState.started(.of([.sync("p", "Old Railways", videos: ["v"]), .sync("q", "Cars", videos: ["w"])]), device: other)
+
+        let result = SyncStart.apply(.merge, lists: here, cloud: there, mine: SyncState(), isFirst: true, seeds: .giveWay, alfWasDeleted: false,
+                                     knownNames: ["p": "Trains", "q": "Cars"], device: me, now: syncTestDate)
+
+        // "Fast Cars" was typed here while sync was off
+        #expect(result.lists.presets.map(\.name) == ["Old Railways", "Fast Cars"])
+        // Without any knowledge the device is taken to have the newer name
+        #expect(apply(.merge, here, cloud: there).lists.presets.map(\.name) == ["Trains", "Fast Cars"])
+    }
+
+    @Test
+    func turningOff_remembersTheNames() {
+        var memory = SyncMemory(isOn: true, device: me, state: .started(.of([.sync("p", "Trains")]), device: me), libraries: ["l"])
+        memory.turnOff()
+        #expect(memory.namesWhenOff == ["p": "Trains"])
+        // Off already: nothing is known any more that could replace them
+        memory.turnOff()
+        #expect(memory.namesWhenOff == ["p": "Trains"])
+    }
+
     @Test
     func useCloud_givesExactlyWhatICloudHas() {
         var random = SyncRandom(2)

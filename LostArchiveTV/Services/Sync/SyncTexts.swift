@@ -26,8 +26,10 @@ enum SyncTexts {
         count == 0 ? nil : number(count, one)
     }
 
-    private static func removed(_ changes: SyncChanges) -> String {
-        list([part(changes.presetsRemoved.count, "preset"), part(changes.favoritesRemoved, "favorite"),
+    /// - Parameter naming: Says which presets, for a text that does not name them elsewhere
+    private static func removed(_ changes: SyncChanges, naming: Bool = false) -> String {
+        let presets = part(changes.presetsRemoved.count, "preset").map { naming ? "\($0) (\(names(changes.presetsRemoved)))" : $0 }
+        return list([presets, part(changes.favoritesRemoved, "favorite"),
               changes.videosRemoved == 0 ? nil : number(changes.videosRemoved, "video") + " in other presets",
               changes.collectionsRemoved == 0 ? nil : number(changes.collectionsRemoved, "collection") + " in other presets"])
     }
@@ -106,7 +108,7 @@ enum SyncTexts {
     // MARK: - What has happened
 
     static func done(_ changes: SyncChanges) -> String {
-        let added = added(changes), removed = removed(changes)
+        let added = added(changes), removed = removed(changes, naming: true)
         let sentences = [added.isEmpty ? nil : "Added from iCloud: \(added).",
                          changes.presetsJoined.isEmpty ? nil : "Joined presets with the same name: \(names(changes.presetsJoined)).",
                          removed.isEmpty ? nil : "Removed here: \(removed)."].compactMap { $0 }
@@ -137,14 +139,26 @@ enum SyncTexts {
     /// A large removal that was held back.
     static func hold(_ hold: SyncHold, kind: String) -> String {
         let from = hold.from.isEmpty ? "Another device" : "Your \(list(hold.from))"
-        let gonePresets = Set(hold.already.compactMap { if case .preset(let id) = $0 { id } else { nil } })
-        let goneVideos = hold.already.filter { if case .video(_, let id) = $0 { !gonePresets.contains(id) } else { false } }.count
-        let goneFavorites = hold.already.filter { $0.presetID == nil }.count
-        let gone = list([part(gonePresets.count, "preset"), part(goneFavorites, "favorite"), part(goneVideos, "video")])
+        let gone = gone(before: hold)
         let presets = hold.removes.presetsRemoved.isEmpty ? "" : " Presets: \(names(hold.removes.presetsRemoved))."
         return "\(from) removed \(removed(hold.removes)). They are still on this \(kind).\(presets)"
             + (gone.isEmpty ? "" : " \(gone) went before that. “Keep Them” brings these back too.")
             + " “Keep Them” also puts all of it back on your other devices."
+    }
+
+    /// What was removed here before the limit was reached: "1 preset and 2 favorites"
+    private static func gone(before hold: SyncHold) -> String {
+        let presets = Set(hold.already.compactMap { if case .preset(let id) = $0 { id } else { nil } })
+        let videos = hold.already.filter { if case .video(_, let id) = $0 { !presets.contains(id) } else { false } }.count
+        let favorites = hold.already.filter { $0.presetID == nil }.count
+        return list([part(presets.count, "preset"), part(favorites, "favorite"), part(videos, "video")])
+    }
+
+    /// After “Keep Them”. Whether anything has arrived in iCloud is not known.
+    static func kept(_ hold: SyncHold) -> String {
+        let gone = gone(before: hold)
+        return "Kept \(removed(hold.removes))." + (gone.isEmpty ? "" : " Brought back \(gone) that went before.")
+            + " All of it is put back on your other devices too."
     }
 
     static func confirmation(_ hold: SyncHold, kind: String) -> String {

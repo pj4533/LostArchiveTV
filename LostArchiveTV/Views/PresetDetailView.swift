@@ -8,6 +8,8 @@ struct PresetDetailView: View {
     @StateObject private var identifiersViewModel: IdentifiersSettingsViewModel
     @State private var showEditNameAlert = false
     @State private var editingName: String = ""
+    /// The name when the alert opened. Another device may change it while the alert is open.
+    @State private var nameWhenOpened = ""
     
     private var preset: FeedPreset? {
         viewModel.presets.first { $0.id == presetId }
@@ -69,6 +71,7 @@ struct PresetDetailView: View {
                 Button(action: {
                     showEditNameAlert = true
                     editingName = preset?.name ?? ""
+                    nameWhenOpened = editingName
                 }) {
                     Text("Rename")
                 }
@@ -108,9 +111,15 @@ struct PresetDetailView: View {
     }
     
     private func savePresetName() {
-        if let currentPreset = preset,
-           !editingName.isEmpty && editingName != currentPreset.name {
-            viewModel.renamePreset(withId: presetId, to: editingName)
+        if let name = Self.newName(typed: editingName, opened: nameWhenOpened, now: preset?.name) {
+            viewModel.renamePreset(withId: presetId, to: name)
         }
+    }
+
+    /// The name to save, or nil when the user has not changed it. A text that was only left as it was is no rename,
+    /// also when another device has renamed the preset in the meantime.
+    static func newName(typed: String, opened: String, now: String?) -> String? {
+        guard let now, !typed.isEmpty, typed != opened, typed != now else { return nil }
+        return typed
     }
 }

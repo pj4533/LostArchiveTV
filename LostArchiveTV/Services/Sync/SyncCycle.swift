@@ -78,6 +78,8 @@ struct SyncMemory: Codable, Equatable {
     var unread: [DeviceID] = []
     /// The last day on which a copy was made because of small removals
     var lastCopyDay: String?
+    /// The names of the presets when sync was last turned off, by id. A name that is still the same was not changed here.
+    var namesWhenOff: [String: String]?
 }
 
 extension SyncMemory {
@@ -111,8 +113,9 @@ extension SyncMemory {
 
     /// The lists, the pages in iCloud and the copies all stay.
     mutating func turnOff() {
-        isOn = false
         if !retired.contains(device) { retired.append(device) }
+        if isOn { namesWhenOff = state.presets.filter { $0.value.presence.isPresent }.mapValues(\.name.value) }
+        isOn = false
         state = SyncState()
         incoming = nil
         libraries = []

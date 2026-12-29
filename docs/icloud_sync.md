@@ -53,7 +53,7 @@ Whoever carries out `SyncStep.apply` has to keep this order. `ICloudSync.carryOu
 4. Save the new memory.
 5. Delete old sets of this device, write the pages, and read them back.
 
-An answer about another library (`SyncMemory.adopt`) has the same order. When a step fails there, the lists and the memory are taken back, because the user reads that nothing was changed.
+An answer about another library (`SyncMemory.adopt`) has the same order. When a step fails there, the lists and the memory are taken back, because the user reads that nothing was changed. Turning on does the same: when the memory can't be saved after the lists, the old lists are saved again and sync stays off.
 
 Without step 2, a kill between 3 and 4 makes things that have just arrived look like additions of the user. When they are deleted elsewhere, they come back. Without the libraries in it, the same question is asked again after a kill, and "Merge Both" then carries out half of the first answer. Without the window, the guard forgets what was just removed.
 
@@ -66,6 +66,8 @@ A deletion of the user is noted with `SyncMemory.note` after its list was saved.
 3. Something found: Merge Both, Use iCloud or Use This iPhone, each with the exact numbers of what it adds and removes. A choice with the same result as merging is not offered, and the screen says why. A device without own presets and favorites takes what is there, and equal lists are not asked about.
 4. An answer only counts for the numbers that were on screen. If something has changed, the user sees the new ones.
 5. A copy of both lists is kept before anything changes. "Use This iPhone" also keeps a copy of what iCloud had.
+
+"Merge Both" has to pick one name when a preset has two. Turning sync off keeps the names of that moment (`SyncMemory.namesWhenOff`). A preset that still has its name from then was not renamed here, so the name in iCloud stays. Any other name of this device counts as the newer one, also at the very first turning on.
 
 Two devices that both started alone have two libraries. Then the first one that sees the other asks the same question. Its status is "Needs Your Choice", and an orange dot is on the Settings button.
 

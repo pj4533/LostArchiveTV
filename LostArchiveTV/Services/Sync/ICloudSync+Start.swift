@@ -109,7 +109,8 @@ extension ICloudSync {
 
     private func decision(about found: Found) -> SyncDecision {
         SyncStart.decide(lists: lists, sets: found.sets, mine: SyncState(), isFirst: true, reading: found.reading,
-                         alfWasDeleted: preferences.alfWasDeleted, device: found.device, now: now())
+                         alfWasDeleted: preferences.alfWasDeleted, knownNames: memory?.namesWhenOff ?? [:], device: found.device,
+                         now: now())
     }
 
     private func decideStart() {
@@ -154,6 +155,7 @@ extension ICloudSync {
         let pages = new.pages(besides: found.reading, kind: kind, now: now())
         // Otherwise old sets could fill iCloud for good: they are normally deleted while sync is on
         let outdated = fits(pages, of: new) ? [] : new.outdatedByNextPages(in: found.reading)
+        let old = lists
         do {
             guard fits(pages, of: new, without: outdated) else { throw Failure.noRoom }
             let isFirst = !files.copies().contains { $0.kind == .first }
@@ -162,6 +164,8 @@ extension ICloudSync {
             try saveLists(outcome.lists, state: outcome.state)
             guard save(new) else { throw Failure.notSaved }
         } catch {
+            // The user is told that nothing was changed
+            try? saveLists(old, state: SyncState())
             logger.error("Sync was not turned on: \(String(describing: error))")
             offer = .failed(error as? Failure ?? .notSaved)
             return

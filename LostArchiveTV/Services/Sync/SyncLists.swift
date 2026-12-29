@@ -150,9 +150,10 @@ extension SyncState {
     /// - Returns: The ids of the presets that were left out, see `Seeds`
     @discardableResult
     mutating func absorb(_ lists: SyncLists, base: SyncState, incoming: SyncState?, ticker: inout Ticker,
-                         everything: Bool, seeds: Seeds) -> Set<String> {
+                         everything: Bool, seeds: Seeds, knownNames: [String: String] = [:]) -> Set<String> {
         let leftOut = lists.presets.filter { preset in
-            !absorb(preset, base: base, incoming: incoming, ticker: &ticker, everything: everything, seeds: seeds)
+            !absorb(preset, base: base, incoming: incoming, ticker: &ticker, everything: everything, seeds: seeds,
+                    knownName: knownNames[preset.id])
         }
         // The list has the newest first
         for favorite in lists.favorites.reversed() {
@@ -172,7 +173,7 @@ extension SyncState {
 
     /// - Returns: False when the preset was left out
     private mutating func absorb(_ preset: FeedPreset, base: SyncState, incoming: SyncState?, ticker: inout Ticker,
-                                 everything: Bool, seeds: Seeds) -> Bool {
+                                 everything: Bool, seeds: Seeds, knownName: String?) -> Bool {
         let key = preset.id
         let isKnown = base.hasPreset(key) || incoming?.hasPreset(key) == true
         if seeds != .keep, !isKnown, SyncSeed.isUntouched(preset) {
@@ -188,7 +189,8 @@ extension SyncState {
         let earlier = isBack ? [] : [base.presets[key], incoming?.presets[key]].compactMap { $0 }
         var isChanged = everything || !(isKnown || entry.presence.isPresent)
 
-        if entry.name.value != preset.name, !earlier.contains(where: { $0.name.value == preset.name }) {
+        // A name that this device already had when it last synced is no rename, so the other name is the newer one
+        if entry.name.value != preset.name, preset.name != knownName, !earlier.contains(where: { $0.name.value == preset.name }) {
             entry.name = Field(value: preset.name, stamp: ticker.next())
             isChanged = true
         }

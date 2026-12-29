@@ -356,7 +356,11 @@ final class ICloudSync: ObservableObject {
             return
         }
         // What was said before no longer fits the numbers next to it
-        if !changes.isEmpty { notice = SyncTexts.done(changes) }
+        if answer == .keep, let hold {
+            notice = SyncTexts.kept(hold)
+        } else if !changes.isEmpty {
+            notice = SyncTexts.done(changes)
+        }
         hold = nil
         looking?.cancel()
         offer = nil
@@ -403,6 +407,8 @@ final class ICloudSync: ObservableObject {
         foreignSince = nil
         write(pages, of: new, isUrgent: true)
         notice = SyncTexts.done(choice, outcome, kind: kind)
+        // The devices of that library are known from now on
+        showOthers(in: reading(cloud), of: new)
     }
 
     /// The user has answered the question about another library.

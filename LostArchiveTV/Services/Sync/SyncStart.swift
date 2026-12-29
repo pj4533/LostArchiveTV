@@ -141,8 +141,10 @@ enum SyncStart {
     ///   - isFirst: Sync is being turned on
     ///   - alfWasDeleted: The user deleted the ALF preset on this device at some time
     ///   - isAnswer: False when the user is not asked
+    ///   - knownNames: `SyncMemory.namesWhenOff`. Merging keeps iCloud's name for a preset that still has its name from then.
     static func apply(_ choice: SyncChoice, lists: SyncLists, cloud: SyncState, mine: SyncState, isFirst: Bool,
-                      seeds: SyncState.Seeds, alfWasDeleted: Bool, isAnswer: Bool = true, device: DeviceID, now: Date) -> SyncOutcome {
+                      seeds: SyncState.Seeds, alfWasDeleted: Bool, isAnswer: Bool = true, knownNames: [String: String] = [:],
+                      device: DeviceID, now: Date) -> SyncOutcome {
         var state = cloud.joined(mine)
         var ticker = Ticker(after: state, now: now, device: device)
         let pairing = Pairing(lists: lists, cloud: cloud, mine: mine, folds: choice != .useCloud)
@@ -171,7 +173,8 @@ enum SyncStart {
                 let made = SyncSeed.isUntouched(here) ? there : here
                 state.match(id, SyncLists.PresetContent(made), renaming: false, ticker: &ticker)
             }
-            state.absorb(pairing.lists, base: mine, incoming: nil, ticker: &ticker, everything: isFirst, seeds: seeds)
+            state.absorb(pairing.lists, base: mine, incoming: nil, ticker: &ticker, everything: isFirst, seeds: seeds,
+                         knownNames: knownNames)
         case .useCloud:
             // Added again first, like below: the other side may be choosing the same
             state.absorb(cloudLists, base: SyncState(), incoming: nil, ticker: &ticker, everything: !isFirst, seeds: .keep)
@@ -203,7 +206,7 @@ enum SyncStart {
     ///
     /// - Parameter sets: The sets to decide about: all of them when sync is off, the foreign ones when it is on
     static func decide(lists: SyncLists, sets: [DeviceSet], mine: SyncState, isFirst: Bool, reading: CloudReading,
-                       alfWasDeleted: Bool, device: DeviceID, now: Date) -> SyncDecision {
+                       alfWasDeleted: Bool, knownNames: [String: String] = [:], device: DeviceID, now: Date) -> SyncDecision {
         if reading.needsNewerApp { return .needsNewerApp }
         if sets.isEmpty { return .nothingFound }
 
@@ -211,7 +214,7 @@ enum SyncStart {
         let cloudLists = cloud.lists(keeping: SyncLists(presets: [], favorites: []))
         func outcome(_ choice: SyncChoice, seeds: SyncState.Seeds = .giveWay, isAnswer: Bool = true) -> SyncOutcome {
             apply(choice, lists: lists, cloud: cloud, mine: mine, isFirst: isFirst, seeds: seeds,
-                  alfWasDeleted: alfWasDeleted, isAnswer: isAnswer, device: device, now: now)
+                  alfWasDeleted: alfWasDeleted, isAnswer: isAnswer, knownNames: knownNames, device: device, now: now)
         }
         func ask(_ choices: [SyncChoice], isIncomplete: Bool) -> SyncDecision {
             let decided = Set(sets.map(\.device)).union([device])

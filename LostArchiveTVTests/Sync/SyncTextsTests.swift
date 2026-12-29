@@ -56,6 +56,24 @@ struct SyncTextsTests {
         #expect(SyncTexts.done(changes) == "Added from iCloud: 1 video in other presets. Joined presets with the same name: “Cars”.")
     }
 
+    /// Nobody is asked about a single preset, so the text has to say which one went.
+    @Test
+    func aRemovedPreset_isNamed() {
+        let old = SyncLists.of([.sync("a", "Space"), .sync("b", "Cars")], favorites: ["f", "g"])
+        let changes = SyncChanges(from: old, to: .of([.sync("b", "Cars")], favorites: ["f"]))
+        #expect(SyncTexts.done(changes) == "Removed here: 1 preset (“Space”) and 1 favorite.")
+    }
+
+    @Test
+    func keepThem_saysWhatWasKeptAndBroughtBack() {
+        let old = SyncLists.of([.sync("p", "P"), .sync("q", "Q")], favorites: (0..<12).map { "f\($0)" })
+        let removes = SyncChanges(from: old, to: .of([.sync("q", "Q")]))
+        #expect(SyncTexts.kept(SyncHold(removes: removes, already: [], from: ["iPad"]))
+            == "Kept 1 preset and 12 favorites. All of it is put back on your other devices too.")
+        #expect(SyncTexts.kept(SyncHold(removes: removes, already: [.preset("r"), .favorite("x")], from: ["iPad"]))
+            == "Kept 1 preset and 12 favorites. Brought back 1 preset and 1 favorite that went before. All of it is put back on your other devices too.")
+    }
+
     @Test
     func longListsOfNames_areCutShort() {
         #expect(SyncTexts.names(["A"]) == "“A”")

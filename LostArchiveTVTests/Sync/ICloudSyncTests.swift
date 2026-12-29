@@ -611,6 +611,38 @@ struct ICloudSyncTests {
         #expect(!phone.lists.favoriteNames.contains("f1"))
     }
 
+    /// The lists were saved, and then what sync knows can't be. The screen says that sync was left as it was.
+    @Test(arguments: [SyncChoice.useCloud, .merge])
+    func aStartThatFailsHalfWay_putsTheListsBack(choice: SyncChoice) async throws {
+        // Arrange
+        let pad = try pad(), phone = try phone()
+        try await pad.startAlone()
+        phone.cloud.receive()
+        await phone.turnOn()
+        let before = phone.lists
+        let file = phone.folder.appendingPathComponent("memory.json")
+        phone.defaults.onSave = {
+            try? FileManager.default.createDirectory(at: file.appendingPathComponent("in the way"), withIntermediateDirectories: true)
+        }
+
+        // Act
+        phone.sync.choose(choice, basis: try #require(phone.preview).basis)
+        phone.defaults.onSave = nil
+
+        // Assert
+        #expect(phone.asks == .failed(.notSaved))
+        #expect(!phone.sync.isOn)
+        #expect(phone.lists.sameStored(as: before))
+        #expect(phone.lists.favorites.map(\.description) == before.favorites.map(\.description))
+        #expect(phone.presets.currentPreset?.id == "p1")
+        #expect(phone.cloud.writes.isEmpty)
+        // The next try asks the same again
+        try FileManager.default.removeItem(at: file)
+        phone.sync.cancelOffer()
+        await phone.turnOn()
+        #expect(phone.asks == .question)
+    }
+
     @Test
     func aFullOrDeafStore_isTold_andTheListsStay() async throws {
         let (phone, pad) = try await pair()
@@ -835,6 +867,8 @@ struct ICloudSyncTests {
         #expect(phone.lists.favorites.count == (removes ? 5 : 20))
         #expect(pad.lists.favorites.count == (removes ? 5 : 20))
         if removes { #expect(phone.copies.contains { $0.kind == .choice && $0.counts.favorites == 20 }) }
+        #expect(phone.sync.notice == (removes ? "Removed here: 15 favorites."
+                                              : "Kept 15 favorites. All of it is put back on your other devices too."))
     }
 
     @Test
@@ -884,7 +918,23 @@ struct ICloudSyncTests {
         #expect(pad.lists.favoriteNames == ["both", "f1", "f2", "g1", "own"])
         #expect(pad.lists.named("Cars").count == 1)
         // Nothing was removed there: two presets named "Cars" became one
-        #expect(pad.sync.copies.map(\.reason) == ["before joining presets with the same name", "before turning on"])
+        // Both have the time of the test's clock, so their order says nothing
+        #expect(Set(pad.sync.copies.map(\.reason)) == ["before joining presets with the same name", "before turning on"])
+    }
+
+    /// Before the answer the other device was in another library, so it was not listed.
+    @Test(arguments: [SyncChoice.merge, .useDevice])
+    func afterAnAnswerAboutAnotherLibrary_itsDevicesAreListed(choice: SyncChoice) async throws {
+        let phone = try phone(), pad = try pad()
+        try await phone.startAlone()
+        try await pad.startAlone()
+        phone.receiveAndCycle()
+        #expect(phone.sync.others.isEmpty)
+
+        phone.sync.choose(choice, basis: try #require(phone.preview).basis)
+
+        #expect(phone.sync.status == .on)
+        #expect(phone.sync.others.map(\.kind) == ["iPad"])
     }
 
     /// Both devices still ask, and the user answers on both.
@@ -1026,6 +1076,31 @@ struct ICloudSyncTests {
         #expect(phone.memory?.device != device)
         exchange(pad, phone)
         #expect(pad.lists.favoriteNames == ["both", "f2", "g1"])
+    }
+
+    /// Merging takes the name that was changed, on whichever side that was.
+    @Test(arguments: [true, false])
+    func aRenameWhileSyncWasOff_staysAfterMerging(isElsewhere: Bool) async throws {
+        // Arrange
+        let (phone, pad) = try await pair()
+        phone.sync.turnOff()
+        phone.launch()
+        (isElsewhere ? pad : phone).preferences.renamePreset(withId: "p2", to: "Old Railways")
+        pad.heart("new")
+        pad.sync.cycle(.user)
+
+        // Act
+        phone.cloud.receive()
+        await phone.turnOn()
+        phone.sync.choose(.merge, basis: try #require(phone.preview).basis)
+        exchange(phone, pad)
+
+        // Assert
+        #expect(phone.sync.status == .on)
+        for app in [phone, pad] {
+            #expect(app.lists.presets.first { $0.id == "p2" }?.name == "Old Railways")
+            #expect(app.lists.named("Trains").isEmpty)
+        }
     }
 
     @Test
