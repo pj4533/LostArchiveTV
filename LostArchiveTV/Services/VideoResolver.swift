@@ -101,8 +101,10 @@ struct VideoResolver: Sendable {
     let archiveService: ArchiveService
     var servers = ServerRecord.shared
     var startsAtBeginning: @Sendable () -> Bool = { PlaybackPreferences.shared.alwaysStartAtBeginning }
-    /// Which of the possible places a video starts from, see `StartPositionPolicy`.
-    var startShare: @Sendable (_ identifier: String) -> Double = { _ in .random(in: 0..<1) }
+    /// Which of the possible places a video starts from, see `StartPositionPolicy`. `seconds` is how much of it those are in.
+    var startShare: @Sendable (_ identifier: String, _ file: String, _ seconds: Double) -> Double = {
+        StartPlaces.shared.share(for: "\($0)/\($1)", seconds: $2)
+    }
     /// The ways of playing that are switched on. Read for each video.
     var routing: @Sendable () -> MethodRouter.Settings = { .app }
     /// What was found out about files before. Nothing is examined here: a lookup never waits for that.
@@ -124,7 +126,7 @@ struct VideoResolver: Sendable {
         var left = files, reason: PlaybackFailure?
         while let file = await choose(from: left, for: descriptor) {
             let start = StartPositionPolicy.startPosition(duration: file.duration, startsAtBeginning: startsAtBeginning(),
-                                                          share: startShare(identifier.identifier))
+                                                          share: startShare(identifier.identifier, file.name, StartPositionPolicy.latestStart(duration: file.duration ?? 0)))
             do {
                 return try Self.resolved(identifier: identifier, metadata: metadata, file: file, totalFiles: files.count,
                                          startPosition: start, servers: servers, settings: settings, kinds: known)
@@ -181,7 +183,13 @@ struct VideoResolver: Sendable {
             Logger.metadata.warning("No metadata for favorite \(identifier), using its stored address")
             return try await stored(favorite, name: name, start: start, totalFiles: favorite.totalFiles)
         }
+        return try await resolve(favorite: favorite, in: metadata, isRetry: isRetry)
+    }
 
+    /// The same with the answer of the Archive.
+    func resolve(favorite: CachedVideo, in metadata: ArchiveMetadata, isRetry: Bool = false) async throws -> ResolvedVideo {
+        let identifier = favorite.identifier, start = startsAtBeginning() ? 0 : favorite.startPosition
+        let name = ArchiveAddress.fileName(inDownloadURL: favorite.videoURL, identifier: identifier)
         if metadata.files.isEmpty, isRetry { throw PlaybackFailure.itemMissing }
         let settings = routing(), count = PlayableFileSelector.selectFiles(from: metadata.files, settings: settings).count
         guard let file = Self.file(ofFavorite: name, known: favorite.mp4File, in: metadata.files, settings: settings) else {
@@ -195,9 +203,12 @@ struct VideoResolver: Sendable {
             identifier: ArchiveIdentifier(identifier: identifier, collection: favorite.collection),
             metadata: metadata, file: file, totalFiles: max(count, 1), startPosition: start,
             servers: servers, settings: settings, kinds: await known(of: [file], identifier, metadata, settings))
+        // With the list of files, which a stored favorite has not. Its small pictures are in there. The texts stay as they were stored.
+        var listed = ArchiveMetadata(files: metadata.files, metadata: favorite.metadata.metadata ?? metadata.metadata)
+        (listed.server, listed.dir, listed.alternates) = (metadata.server, metadata.dir, metadata.alternates)
         return ResolvedVideo(
             video: favorite.replacing(asset: current.video.asset, startPosition: start, totalFiles: max(count, 1),
-                                      videoURL: current.video.videoURL, mp4File: file),
+                                      videoURL: current.video.videoURL, mp4File: file, metadata: listed),
             sources: current.sources, stillFrames: current.stillFrames)
     }
 
@@ -309,6 +320,9 @@ extension CachedVideo {
 
     /// Cleans the title and description up now, in the background. The main thread finds them ready.
     fileprivate func prepareText() { _ = (title, description) }
+
+    /// The same video from another start.
+    func starting(at place: Double) -> CachedVideo { replacing(asset: asset, startPosition: place) }
 
     fileprivate func replacing(asset: AVURLAsset, startPosition: Double, totalFiles: Int? = nil, videoURL: URL? = nil,
                                mp4File: ArchiveFile? = nil, metadata: ArchiveMetadata? = nil) -> CachedVideo {

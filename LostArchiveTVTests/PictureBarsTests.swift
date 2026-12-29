@@ -7,6 +7,7 @@ import AVFoundation
 import CoreGraphics
 import Foundation
 import Testing
+import UIKit
 @testable import LATV
 
 /// How the black bars of a file are found and when they are believed. Issue #216.
@@ -70,6 +71,61 @@ struct PictureBarsTests {
                 #expect(squeezed.isWitness(edge) && padded.isWitness(edge))
             }
         }
+    }
+
+    /// A small picture of 160 by 90 without loss: black at both sides up to column 20, and something else in some columns of the left bar.
+    private func small(_ level: UInt8, in columns: Range<Int>, size: (width: Int, height: Int) = (160, 90), grey: Int = 0) throws -> Data {
+        let height = size.height
+        var pixels = [UInt8](repeating: 0, count: size.width * height)
+        for row in 0..<height {
+            for column in 0..<size.width {
+                let isPadding = row < grey || row >= height - grey, isPicture = (20..<140).contains(column)
+                pixels[row * size.width + column] = isPadding ? 16 : isPicture ? 180 : columns.contains(column) && row % 9 == 4 ? level : 0
+            }
+        }
+        let provider = try #require(CGDataProvider(data: Data(pixels) as CFData))
+        let image = try #require(CGImage(width: size.width, height: height, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: size.width, space: CGColorSpaceCreateDeviceGray(),
+                                         bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue), provider: provider, decode: nil, shouldInterpolate: false,
+                                         intent: .defaultIntent))
+        return try #require(UIImage(cgImage: image).pngData())
+    }
+
+    /// Issue #216: `themindmachinesreel1.mp4` stayed small for good. In one of its 28 small pictures a few pixels of the bar were 10
+    /// of 255 bright, beside a bright edge.
+    @Test
+    func theShadowOfABrightEdge_isNoPicture() throws {
+        let film = BarredPicture.whole.with { $0.picture = CGRect(x: 80, y: 0, width: 480, height: 360) }
+        func crop(_ level: UInt8, _ columns: Range<Int>) throws -> PictureCrop? {
+            var evidence = try evidence([film], three(film))
+            evidence.add(small: try #require(PictureBars.small(try small(level, in: columns), ofShape: 16 / 9)))
+            return evidence.crop
+        }
+        #expect(try #require(try crop(12, 16..<20)).x > 0.12)
+        #expect(try #require(try crop(20, 11..<20)).x > 0.12)
+        // Whatever else is in the bar is picture
+        #expect(try (crop(40, 16..<20)?.x ?? 0) < 0.11, "too bright")
+        #expect(try (crop(20, 6..<20)?.x ?? 0) < 0.05, "too wide")
+        #expect(try crop(20, 0..<20) == nil, "it reaches the edge of the file")
+        #expect(try (crop(40, 8..<12)?.x ?? 0) < 0.06, "it is not at the edge")
+    }
+
+    /// Issue #216: the grey was one line narrower than the size of the film said, and then all of it counted as picture.
+    @Test
+    func greyThatIsALineNarrower_isTakenAwayToo() throws {
+        // 11.25 lines by calculation
+        let bars = try #require(PictureBars.small(try small(0, in: 0..<0, size: (160, 150), grey: 10), ofShape: 160 / 127.5))
+        #expect(bars.rows == 130 && bars[.left] == 20.0 / 160 && bars[.right] == 20.0 / 160 && bars[.top] == 0)
+        // Dark grey that is part of the film is not taken away
+        let film = try #require(PictureBars.small(try small(0, in: 0..<0, size: (160, 150), grey: 6), ofShape: 160 / 127.5))
+        #expect(film.rows == 150)
+    }
+
+    /// A picture that is kept of a film 854 wide has 853 columns.
+    @Test
+    func theRoundingBetweenTwoSizes_isNoLoss() throws {
+        let image = try BarredPicture.whole.with { $0.picture = CGRect(x: 80, y: 0, width: 480, height: 360) }.image()
+        let bars = try #require(PixelBlock(image).flatMap { PictureBars($0) })
+        #expect(!PictureCrop(aspect: 16 / 9, x: 80.3 / 640, y: 0).cuts(bars) && PictureCrop(aspect: 16 / 9, x: 81.0 / 640, y: 0).cuts(bars))
     }
 
     // MARK: - The proof

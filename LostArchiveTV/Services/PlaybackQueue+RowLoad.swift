@@ -28,7 +28,7 @@ extension PlaybackQueue {
         slot.holdsData = true
         slot.isSlim = false
         slot.heldBytes = primer.bytes
-        slot.picture = lead.picture
+        slot.picture = lead.picture.picture
         slot.player = primer.player
         slot.startTime = primer.start
         slot.isPositioned = primer.isPositioned
@@ -45,9 +45,10 @@ extension PlaybackQueue {
         primer.observer.handler = handler(for: slot, item)
         primer.observer.mayLoadGap = gapCheck(for: slot)
         primer.observer.onPicture = pictureHandler(for: slot)
+        if lead.picture.picture == nil { lead.picture.taker = pictureHandler(for: slot) }
         if let other {
             slot.hadRival = true
-            slot.rival = RivalLoad(other.player.primer, source: other.source, onChange: rivalHandler(for: slot, other.source))
+            slot.rival = RivalLoad(other.player.primer, source: other.source, picture: other.player.picture, onChange: rivalHandler(for: slot, other.source))
         }
         if slot === current {
             announceCurrentPlayer()

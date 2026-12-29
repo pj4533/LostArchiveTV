@@ -98,7 +98,7 @@ final class FilmSession {
     /// - Throws: see `FilmFailure`. With `.needsPlayer` everything is loaded, and only the picture is missing.
     func prepare(from seconds: Double) async throws -> PrimedStart {
         try await turns.run {
-            try await self.film.build(from: seconds)
+            try await self.film.buildAhead(from: seconds)
             let first = try await self.film.picture(at: seconds)
             let place = if let first { first.seconds } else { await self.film.reachable(seconds) }
             let picture = await Self.encoded(first)

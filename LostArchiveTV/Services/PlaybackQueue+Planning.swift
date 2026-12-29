@@ -151,9 +151,13 @@ extension PlaybackQueue {
         let anchor = source.descriptor(at: old)?.position ?? old
         current.descriptor.position = anchor
         var pool = ahead + behind
+        let seen = Set(behind.filter(\.isVisited).map(\.id))
 
-        func take(_ descriptor: FeedDescriptor) -> QueueSlot {
-            guard let index = pool.firstIndex(where: { $0.identifier == descriptor.identifier.identifier }) else {
+        func take(_ descriptor: FeedDescriptor, isAhead: Bool) -> QueueSlot {
+            // One that the user has seen goes on where it was left, and only the way back leads there. Ahead the video starts anew.
+            guard let index = pool.firstIndex(where: {
+                $0.identifier == descriptor.identifier.identifier && !(isAhead && seen.contains($0.id))
+            }) else {
                 return QueueSlot(descriptor: descriptor, shapes: configuration.shapes)
             }
             let slot = pool.remove(at: index)
@@ -168,13 +172,13 @@ extension PlaybackQueue {
         behind = []
         while behind.count < behindCount,
               let descriptor = source.descriptor(before: behind.first?.descriptor.position ?? anchor) {
-            behind.insert(take(descriptor), at: 0)
+            behind.insert(take(descriptor, isAhead: false), at: 0)
         }
         pool.reverse()
         ahead = []
         while ahead.count < aheadCount,
               let descriptor = source.descriptor(after: ahead.last?.descriptor.position ?? anchor, context: context) {
-            ahead.append(take(descriptor))
+            ahead.append(take(descriptor, isAhead: true))
         }
         pool.forEach(discard)
         return true
@@ -260,7 +264,7 @@ extension PlaybackQueue {
         if network.isExpensive {
             // A player that has a fast connection takes much more than the first seconds, up to 33 MB of one video. So what counts is what
             // is there already, and not only how many.
-            let waiting = (direction == .forward ? ahead : behind).reduce(0) { $0 + heldBytes(of: $1) }
+            let waiting = heldBytes(of: direction == .forward ? ahead : behind)
             if waiting > configuration.meteredBytes { travel = min(travel, Self.fewPrimed) }
             other = min(other, Self.fewPrimed)
         }
@@ -335,8 +339,8 @@ extension PlaybackQueue {
         slot.isStored ? slot.session.map(ObjectIdentifier.init) : slot.video.map { ObjectIdentifier($0.asset) }
     }
 
-    /// A film grows and shrinks without its slot, which has no player to tell it.
-    private func heldBytes(of slot: QueueSlot) -> Int64 { slot.isStored ? slot.session?.heldBytes ?? 0 : slot.heldBytes }
+    /// A film grows and shrinks without its slot, which has no player to tell it. An asset grows with every slot that uses it.
+    func heldBytes(of slot: QueueSlot) -> Int64 { slot.isStored ? slot.session?.heldBytes ?? 0 : slot.assetShare?.bytes ?? slot.heldBytes }
 
     /// What these videos hold together. What two of them share counts once.
     func heldBytes(of slots: [QueueSlot]) -> Int64 {
@@ -430,28 +434,6 @@ extension PlaybackQueue {
         publish()
     }
 
-    /// A list that is shorter than the stock comes round again, so its videos are in the queue more than once. They load
-    /// once, and all of them use that.
-    private func shareData() {
-        for slot in behind + ahead where slot.state == .idle && slot.player == nil && !slot.holdsData && slot.video != nil {
-            for other in allSlots where other !== slot && other !== current && other.holdsData && other.isSameVideo(as: slot) {
-                if let time = other.primedTime, other.isPrimed {
-                    slot.share(other, from: time)
-                } else if other.isReady, let reading = other.lastReading, isEnoughToPrime(other, reading) {
-                    slot.share(other, from: reading.time)
-                } else { continue }
-                break
-            }
-        }
-    }
-
-    /// The same video is on its way for a nearer slot.
-    private func isLoadingElsewhere(_ slot: QueueSlot, _ neighbours: [QueueSlot]) -> Bool {
-        // One with a place of its own has to load that for itself
-        guard !slot.holdsData, slot !== ahead.first, slot !== behind.last else { return false }
-        return neighbours.contains { $0 !== slot && $0.state == .buffering && !$0.isSlow && $0.isSameVideo(as: slot) }
-    }
-
     /// Slow videos do not use up the count, wherever they are by now: in Home the others go ahead of them.
     ///
     /// - Parameter widest: the most that `depth` can be. It is larger while the user flicks and while there is memory to spare, and
@@ -492,7 +474,7 @@ extension PlaybackQueue {
                 guard active < limit, total < most,
                       primesWithoutPlayer(slot) ? preparing < configuration.mostPreparing
                           : players < configuration.mostPlayers || (total > active && freePlace()),
-                      slot.holdsData || !nearer.contains(where: { $0.isSameVideo(as: slot) }) else { continue }
+                      slot.holdsData || !nearer.contains(where: { waits(slot, for: $0) }) else { continue }
                 startLoading(slot)
                 active += 1
                 total += 1

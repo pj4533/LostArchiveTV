@@ -114,7 +114,13 @@ actor PackagedFilm: StoredFilm {
         }
     }
 
-    func build(from seconds: Double) async throws {
+    func build(from seconds: Double) async throws { try await build(from: seconds, isAhead: false) }
+
+    /// Without a ticket, as what is made ahead of the player: a piece that the player on screen waits for is not given up for this, and
+    /// this gives way to it.
+    func buildAhead(from seconds: Double) async throws { try await build(from: seconds, isAhead: true) }
+
+    private func build(from seconds: Double, isAhead: Bool) async throws {
         try await open()
         entry = seconds
         let first = ledger.piece(at: seconds) ?? 0
@@ -124,7 +130,7 @@ actor PackagedFilm: StoredFilm {
             try Task.checkCancellation()
             let next = first + ledger.stretch(from: seconds).pieces
             ledger.ask(next, again: true)
-            _ = try await piece(Key(piece: next, alone: next == first), ticket: takeTicket())
+            _ = try await piece(Key(piece: next, alone: next == first), ticket: isAhead ? 0 : takeTicket())
         }
         // It has what it needs to start. Until then the memory is better used for others
         if priority.withLock({ $0 }) != .current { await rest() }

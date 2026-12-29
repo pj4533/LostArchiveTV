@@ -17,6 +17,17 @@ extension PlaybackSource {
     var way: Way { Way(file: file.name, method: method) }
 }
 
+/// What several slots have loaded into one asset. Each player on it reports the bytes of all of them, but a slot without one knows only
+/// those until it lost its player. And nothing makes the asset forget, also when the slot that loaded the most has let go of it.
+@MainActor
+final class AssetShare {
+    private(set) var bytes: Int64
+
+    init(of slot: QueueSlot) { bytes = slot.heldBytes }
+
+    func note(_ bytes: Int64) { self.bytes = max(self.bytes, bytes) }
+}
+
 /// One video of a feed, from the moment it is planned until it leaves the queue.
 ///
 /// Only `PlaybackQueue` changes a slot. Views may observe it, for example to show `stillFrames` until `isReady`.
@@ -76,7 +87,12 @@ final class QueueSlot: ObservableObject, Identifiable {
     }
 
     /// Where the picture is in the file of `video`, when that is proven to have black bars. Stays when the player goes.
-    @Published private(set) var crop: PictureCrop?
+    @Published private(set) var crop: PictureCrop? {
+        didSet { if crop != oldValue, isCropSeen { isCropSeen = false } }
+    }
+    /// The film plays, and `watch` has found nothing in the bars that `crop` cuts off, neither now nor a little later. So the picture on
+    /// screen may become larger.
+    @Published private(set) var isCropSeen = false
     private let shapes: PictureShapes
     /// Looks at the film while it plays, when its bars are cut off.
     var watch: PictureWatch?
@@ -86,6 +102,11 @@ final class QueueSlot: ObservableObject, Identifiable {
     @Published var isPrimed = false
     /// Where those seconds begin. A player that starts anywhere else, even at a keyframe nearby, has to ask the server.
     var primedTime: Double?
+    /// Where the data begins that was loaded for the first landing. Another place in the feed that starts there too can use it, wherever
+    /// this one is by now. Nil when it was loaded for a visit later.
+    var loadedFrom: Double?
+    /// Where its first landing begins, whatever has happened since.
+    var firstStart: Double { startsOver ? 0 : video?.startPosition ?? 0 }
 
     var isReady: Bool { state == .ready }
     /// A swipe to it plays at once, or a moment later.
@@ -189,6 +210,8 @@ final class QueueSlot: ObservableObject, Identifiable {
     var holdsData = false
     /// How much, about.
     var heldBytes: Int64 = 0
+    /// Set when other slots use, or have used, the same asset.
+    var assetShare: AssetShare?
     /// How much its first seconds took, for the decision whether it fits in again. Not what it grew to while it had a player:
     /// that made a video that was watched look five times as large as it would be when it loads again.
     var knownBytes: Int64?
@@ -271,8 +294,12 @@ final class QueueSlot: ObservableObject, Identifiable {
     }
 
     /// The same for bars that were found while the film plays.
-    func measured(_ bars: PictureBars) {
-        if let video { shapes.note(bars, of: video) }
+    /// - Parameter isAll: whether these are enough to know that nothing is lost now.
+    func measured(_ bars: [PictureBars], isAll: Bool) {
+        guard let video else { return }
+        for bars in bars { shapes.note(bars, of: video) }
+        // These bars can just have made the crop smaller
+        if isAll, !isCropSeen, let crop, !bars.contains(where: crop.cuts) { isCropSeen = true }
     }
 
     /// For `PictureShapes`, when it knows more about a file.
@@ -311,9 +338,10 @@ final class QueueSlot: ObservableObject, Identifiable {
         return file == other.video?.mp4File.name
     }
 
-    /// Uses what another slot has loaded of the same video, from the place where that one is. Not when the user left this one
-    /// somewhere else: then it still has to load its own seconds, but the index is there.
-    func share(_ other: QueueSlot, from time: Double) {
+    /// Uses what another slot has loaded of the same video.
+    /// - Parameter time: where this one can begin with it. Nil when it begins somewhere else. Then it still has to load its own seconds,
+    ///   but the index is there. The same when the user has left this one somewhere else.
+    func share(_ other: QueueSlot, from time: Double?) {
         guard let source = other.source, let asset = other.video?.asset, other.session != nil || !source.isStored else { return }
         // Before the old one is let go: it can be the same
         other.session?.retain()
@@ -324,9 +352,16 @@ final class QueueSlot: ObservableObject, Identifiable {
         holdsData = true
         // The film is counted where it was loaded
         heldBytes = source.isStored ? 0 : other.heldBytes
+        if !source.isStored {
+            let share = other.assetShare ?? AssetShare(of: other)
+            (other.assetShare, assetShare) = (share, share)
+            knownBytes = other.knownBytes
+        }
+        guard let time else { return }
         if let resumeTime, abs(resumeTime - time) > 1 { return }
         primedTime = time
-        picture = other.isPrimed ? other.picture : nil
+        loadedFrom = resumeTime == nil ? time : nil
+        picture = other.isPrimed && other.primedTime == time ? other.picture : nil
         isPrimed = true
     }
 
@@ -335,8 +370,10 @@ final class QueueSlot: ObservableObject, Identifiable {
         holdsData = false
         isSlim = false
         heldBytes = 0
+        assetShare = nil
         if player == nil, bufferedAhead != 0 { bufferedAhead = 0 }
         primedTime = nil
+        loadedFrom = nil
         if picture != nil { picture = nil }
         if isPrimed { isPrimed = false }
         primesWithPlayer = false

@@ -8,6 +8,9 @@ import OSLog
 
 /// A `StoredFilm` with everything that `FilmSession` needs besides playing it. A part of it can be saved as well.
 protocol PlayableFilm: StoredFilm, ClipPieces {
+    /// The same as `build(from:)` for a place that nobody waits for yet. What a player asks for goes first.
+    func buildAhead(from seconds: Double) async throws
+
     /// Who waits for the film. Counts for what it loads from now on, also before it is open.
     func setPriority(_ priority: StorePriority) async
 
@@ -34,6 +37,9 @@ protocol PlayableFilm: StoredFilm, ClipPieces {
 }
 
 extension PlayableFilm {
+    /// Its pieces are made side by side.
+    func buildAhead(from seconds: Double) async throws { try await build(from: seconds) }
+
     /// Most films are not converted.
     func converterMemory() async -> (held: Int, room: Int) { (0, 0) }
 }

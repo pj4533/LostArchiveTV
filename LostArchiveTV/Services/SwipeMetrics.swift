@@ -95,6 +95,7 @@ enum SwipeMetrics {
                     } else if time > before.time + 0.03, time < before.time + 5, !isFrozen(slot) {
                         let now = elapsed
                         event("playing", ["id": slot.identifier, "slot": "\(slot.number)", "muted": "\(slot.player?.isMuted == true)",
+                                          "start": String(format: "%.2f", slot.startTime),
                                           "ms": "\(Int(now * 1000))"])
                         return watch.begins(at: now, playhead: time)
                     }
