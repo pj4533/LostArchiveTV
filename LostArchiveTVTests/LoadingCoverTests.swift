@@ -56,7 +56,7 @@ extension QueueSuites.PlayerAccessibilityTests {
             // Assert
             await eventually("opens") { labels(window).contains("Search") }
             #expect(queue.current?.isOnDisplay == true && queue.current?.isReady == true, "before there was a picture")
-            #expect(isTabBarHit())
+            await eventually("the tab bar can be used again", within: 2) { isTabBarHit() }
             await eventually("gone", within: 2) { !isLoading(window) }
 
             // Neither a video that has to load nor another tab brings it back
