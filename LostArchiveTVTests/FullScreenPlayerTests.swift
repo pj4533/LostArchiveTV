@@ -102,7 +102,9 @@ extension QueueSuites.PlayerAccessibilityTests {
                 close(window)
                 queue.endSession()
             }
-            await eventually("playing") { queue.isPlayingCurrent && queue.readyAhead(2) }
+            await eventually("playing, and the loading animation is over") {
+                queue.isPlayingCurrent && queue.readyAhead(2) && !labels(window).contains("Loading video")
+            }
             try await checkTaps(window, needs: ["Home", "Search", "Favorites", "Settings", "Pause"])
         }
     }
