@@ -137,6 +137,7 @@ Tests are in `LostArchiveTVTests/`, with shared code in `Helpers/` and stored da
 - **PlayerHost**: Holds the system player of a page and says where its controls go upright. Without it they depend on where the page was built
 - **SearchFeedView**, **FavoritesFeedView**, **SimilarView**: The lists that open a player
 - **VideoTrimView**: The trim screen. **TrimTimelineView** is its strip with handles, zoom and VoiceOver, **TrimStripGestures** its recognisers
+- **RowPlaces**: Keeps the rows of the favorites in their place when another device adds some above them
 - **HomeTab**: The home feed under the loading screen
 - **RetroEdgePreloadIndicator**: The coloured screen edge
 

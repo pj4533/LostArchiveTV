@@ -65,6 +65,18 @@ enum SyncPageCoder {
     }
 }
 
+/// Remembers the page in each value. Most values are the same as the last time, and reading one takes a while.
+final class SyncPageCache {
+    private var pages: [String: (data: Data, page: Result<SyncPage, SyncPageFailure>)] = [:]
+
+    func page(_ data: Data, forKey key: String) -> Result<SyncPage, SyncPageFailure> {
+        if let known = pages[key], known.data == data { return known.page }
+        let page = SyncPageCoder.page(data)
+        pages[key] = (data, page)
+        return page
+    }
+}
+
 /// The keys in iCloud. They never change after a release.
 enum SyncKey {
     #if DEBUG
@@ -100,6 +112,7 @@ struct DeviceSet {
     /// A set with a page missing says less than its device knows, and nothing about what is missing
     var isComplete: Bool { pages.count == SyncState.pageCount }
     var libraries: Set<String> { Set(pages.values.flatMap(\.libraries)) }
+    func keys(prefix: String) -> [String] { pages.keys.sorted().map { SyncKey.page($0, of: device, prefix: prefix) } }
     var written: Date? { pages.values.map(\.written).max() }
     var kind: String { pages.values.max { $0.written < $1.written }?.kind ?? "" }
     var state: SyncState {
@@ -115,18 +128,20 @@ struct CloudReading {
     private(set) var needsNewerApp = false
     private(set) var reset: String?
     private var sizes: [String: Int]
+    private let prefix: String
 
     /// iCloud takes 1 MB. This leaves room for the pages of other devices that have not arrived yet.
     static let byteLimit = 700_000
     static let keyLimit = 1024
 
-    init(values: [String: Data], prefix: String) {
+    init(values: [String: Data], prefix: String, cache: SyncPageCache = SyncPageCache()) {
         sizes = values.reduce(into: [:]) { $0[$1.key] = $1.key.utf8.count + $1.value.count }
+        self.prefix = prefix
         reset = values[SyncKey.reset(prefix: prefix)].flatMap { String(data: $0, encoding: .utf8) }
 
         for (key, value) in values {
             guard let place = SyncKey.parse(key, prefix: prefix) else { continue }
-            switch SyncPageCoder.page(value) {
+            switch cache.page(value, forKey: key) {
             case .success(let page):
                 sets[place.device, default: DeviceSet(device: place.device, pages: [:])].pages[place.page] = page
             case .failure(.needsNewerApp):
@@ -140,8 +155,10 @@ struct CloudReading {
     /// Everything in the store, whether it is ours or not
     var bytes: Int { sizes.values.reduce(0, +) }
 
-    func hasRoom(for values: [String: Data]) -> Bool {
-        let after = sizes.merging(values.map { ($0.key, $0.key.utf8.count + $0.value.count) }, uniquingKeysWith: { $1 })
+    /// - Parameter outdated: Sets that are deleted as soon as the values are there
+    func hasRoom(for values: [String: Data], without outdated: [DeviceSet] = []) -> Bool {
+        let leaving = Set(outdated.flatMap { $0.keys(prefix: prefix) })
+        let after = sizes.filter { !leaving.contains($0.key) }.merging(values.map { ($0.key, $0.key.utf8.count + $0.value.count) }, uniquingKeysWith: { $1 })
         return after.values.reduce(0, +) <= Self.byteLimit && after.count <= Self.keyLimit
     }
 

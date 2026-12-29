@@ -12,6 +12,9 @@ class FavoritesFeedViewModel: BaseFeedViewModel<FavoritesFeedItem> {
     let favoritesViewModel: FavoritesViewModel
     private var changes: AnyCancellable?
     
+    /// Another device can add favorites at any time
+    override var keepsPlace: Bool { true }
+    
     init(favoritesManager: FavoritesManager, favoritesViewModel: FavoritesViewModel) {
         self.favoritesManager = favoritesManager
         self.favoritesViewModel = favoritesViewModel
@@ -26,7 +29,12 @@ class FavoritesFeedViewModel: BaseFeedViewModel<FavoritesFeedItem> {
     /// Hearts can change in every player. Shows as many entries as before, so that the list does not jump.
     private func favoritesDidChange() {
         guard currentPage > 0 else { return }
-        items = favoritesManager.favorites.prefix(currentPage * pageSize).map { FavoritesFeedItem(cachedVideo: $0) }
+        let favorites = favoritesManager.favorites
+        // What was on the list stays on it, also when many have come above it
+        let last = items.last { item in favorites.contains { $0.identifier == item.cachedVideo.identifier } }
+        let end = last.flatMap { last in favorites.firstIndex { $0.identifier == last.cachedVideo.identifier } } ?? 0
+        currentPage = max(currentPage, end / pageSize + 1)
+        items = favorites.prefix(currentPage * pageSize).map { FavoritesFeedItem(cachedVideo: $0) }
         hasMoreItems = favoritesManager.hasMoreFavorites(currentCount: items.count)
     }
     

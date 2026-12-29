@@ -36,6 +36,23 @@ struct SyncTextsTests {
     func aChoiceThatRemovesNothing_isNotOffered() throws {
         let preview = try preview(.of(favorites: ["a"]), .of(favorites: ["a", "b"]))
         #expect(preview.offered == [.merge, .useDevice])
+        #expect(SyncTexts.missing(in: preview, kind: "iPhone")?.contains("everything on this iPhone is also in iCloud") == true)
+        #expect(try #require(preview.outcomes[.merge]).lists.sameContent(as: try #require(preview.outcomes[.useCloud]).lists))
+    }
+
+    /// Here nothing is removed either, but the name is another one.
+    @Test
+    func aChoiceThatOnlyChangesANames_isOffered() throws {
+        let preview = try preview(.of([.sync("p", "Mine", videos: ["v"])]), .of([.sync("p", "Theirs", videos: ["v"])]))
+        #expect(preview.offered == [.merge, .useCloud])
+        #expect(try text(.useCloud, preview) == "Removes nothing. Names and details are those in iCloud.")
+    }
+
+    @Test
+    func whatWasJoined_isNotCalledRemoved() {
+        let old = SyncLists.of([.sync("z", "Cars", videos: ["v"])]), new = SyncLists.of([.sync("a", "Cars", videos: ["v", "w"])])
+        let changes = SyncChanges(from: old, to: new, joins: ["z": "a"])
+        #expect(SyncTexts.done(changes) == "Added from iCloud: 1 video in other presets. Joined presets with the same name: “Cars”.")
     }
 
     @Test
@@ -48,6 +65,10 @@ struct SyncTextsTests {
     func aHeldRemoval_saysWhoAndWhat() {
         let old = SyncLists.of([.sync("p", "P"), .sync("q", "Q")], favorites: (0..<12).map { "f\($0)" })
         let hold = SyncHold(removes: SyncChanges(from: old, to: .nothing), already: [.favorite("x"), .favorite("y")], from: ["iPad"])
+        #expect(SyncTexts.confirmation(hold, kind: "iPhone").hasSuffix(" from this iPhone. A copy is kept on this iPhone."))
+        // Videos of a preset that has gone are not counted besides it
+        let more = SyncHold(removes: hold.removes, already: [.preset("r"), .video("v", preset: "r"), .video("v", preset: "s"), .video("w", preset: "s")], from: ["iPad"])
+        #expect(SyncTexts.hold(more, kind: "iPhone").contains(" 1 preset and 2 videos went before that."))
         #expect(SyncTexts.hold(hold, kind: "iPhone")
             == "Your iPad removed 2 presets and 12 favorites. They are still on this iPhone. Presets: “P” and “Q”. 2 favorites went before that. “Keep Them” brings these back too.")
     }

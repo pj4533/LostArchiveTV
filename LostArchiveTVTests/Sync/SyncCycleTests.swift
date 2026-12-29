@@ -340,6 +340,77 @@ struct SyncCycleTests {
         for device in [phone, pad] { #expect(device.lists.favoriteNames == ["f1", "f2", "f9"]) }
     }
 
+    // MARK: - Old sets
+
+    private func bytes() -> Int { account.values.values.reduce(0) { $0 + $1.count } }
+
+    /// Every turning on makes a new set. Without cleaning up, this would fill iCloud for good.
+    @Test
+    func setsFromEarlierTurningsOn_areDeleted_onceTheNewOnesAreConfirmed() throws {
+        // Arrange
+        let (phone, pad) = try pair(sample)
+        let padKeys = account.values.keys.filter { $0.contains(pad.device) }
+        var old: [DeviceID] = []
+        for _ in 0..<5 {
+            old.append(phone.device)
+            phone.turnOff()
+            try phone.turnOn(.merge)
+        }
+
+        // Act and assert - the same launch proves nothing
+        try phone.cycle(.timer)
+        #expect(Set(CloudReading(values: account.values, prefix: syncTestPrefix).sets.keys) == Set(old + [phone.device, pad.device]))
+        try phone.cycle(.launch)
+        #expect(Set(CloudReading(values: account.values, prefix: syncTestPrefix).sets.keys) == [phone.device, pad.device])
+        #expect(Set(padKeys).isSubset(of: account.values.keys))
+
+        try settle(phone, pad)
+        for device in [phone, pad] { #expect(device.lists.sameContent(as: sample)) }
+        // What was deleted stays deleted, though the set that said so first is gone
+        phone.remove(.favorite("f1"))
+        try settle(phone, pad)
+        for device in [phone, pad] { #expect(device.lists.favoriteNames == ["f2"]) }
+    }
+
+    /// An old set that says more than the present pages is needed.
+    @Test
+    func anOldSetWithSomethingNew_stays() throws {
+        let phone = device("phone", sample)
+        try phone.turnOn(.merge)
+        let old = phone.device
+        phone.turnOff()
+        var state = SyncState.started(.of(favorites: ["only here"]), device: "elsewher")
+        state.join(CloudReading(values: account.values, prefix: syncTestPrefix).sets.values.state)
+        phone.cloud.forget()
+        try phone.turnOn(.merge)
+        for (key, value) in try DeviceSet(old, state, libraries: phone.disk.memory?.libraries).values() { account.store(value, forKey: key) }
+
+        phone.cloud.receive()
+        try phone.cycle()
+        #expect(phone.setsDeleted == [])
+        #expect(phone.lists.favoriteNames.contains("only here"))
+
+        // Now the present pages say it too
+        try phone.cycle()
+        #expect(phone.setsDeleted == [syncTestPrefix + old])
+        #expect(CloudReading(values: account.values, prefix: syncTestPrefix).sets.values.state.hasFavorite("only here"))
+    }
+
+    /// The phone that a backup came from may still be in use.
+    @Test
+    func theSetOfADeviceThatABackupCameFrom_isNeverDeleted() throws {
+        let (phone, pad) = try pair(sample)
+        let restored = device("new")
+        restored.disk = phone.disk
+        restored.cloud.receive()
+        for _ in 0..<3 { try restored.cycle() }
+        #expect(restored.device != phone.device)
+        #expect(account.values.keys.contains { $0.contains(phone.device) })
+        #expect(restored.setsDeleted == [])
+        try settle(phone, pad, restored)
+        #expect(phone.disk.memory?.retired == [])
+    }
+
     // MARK: - Other libraries
 
     @Test
@@ -408,8 +479,76 @@ struct SyncCycleTests {
         #expect(phone.lists.named("ALF").count == 1)
         #expect(phone.faults == [] && pad.faults == [])
         // What only one has goes only when somebody has chosen that
-        if one != .useCloud, two != .useDevice { #expect(phone.lists.favoriteNames.contains("f1")) }
-        if two != .useCloud, one != .useDevice { #expect(phone.lists.favoriteNames.contains("f2")) }
+        if two != .useDevice { #expect(phone.lists.favoriteNames.contains("f1")) }
+        if one != .useDevice { #expect(phone.lists.favoriteNames.contains("f2")) }
+        if one != .useDevice, two != .useDevice {
+            #expect(Set(phone.lists.presets.flatMap(\.videoNames)) == ["1", "2", SyncSeed.alfVideo])
+        }
+    }
+
+    /// The app is killed after any save of an answer. Then the answer counts, or the question is asked again as if nothing had been said.
+    @Test(arguments: 1...12)
+    func aKillInAnAnswer_doesNotMixItWithTheNextOne(save: Int) throws {
+        // Arrange - "Use This iPhone" changes an id here, so the lists are saved
+        let phone = device("phone", .of([.sync("b", "Cars", videos: ["v1"], selected: true)], favorites: ["f1"]))
+        let pad = device("pad", .of([.sync("a", "Cars", videos: ["v2"])], favorites: ["f1", "f3"]))
+        try phone.turnOn(.merge)
+        try pad.turnOn(.merge)
+        phone.cloud.receive()
+
+        // Act
+        phone.killAfter = phone.saves + save
+        _ = try? phone.cycle(foreign: .useDevice)
+        phone.killAfter = nil
+        let isAnswered = phone.disk.memory?.incoming != nil || phone.disk.memory?.libraries.count == 2
+        try phone.cycle(foreign: .merge)
+        try settle(phone, pad)
+
+        // Assert
+        for device in [phone, pad] {
+            #expect(device.lists.favoriteNames == (isAnswered ? ["f1"] : ["f1", "f3"]))
+            #expect(device.lists.presets.map { Set($0.videoNames) } == [isAnswered ? ["v1"] : ["v1", "v2"]])
+        }
+    }
+
+    /// Merging gives one of two presets of the same name another id. That is no removal, on whatever device the ids are the larger ones.
+    @Test(arguments: [("a", "z"), ("z", "a")])
+    func presetsThatAnotherDeviceHasJoined_areNotHeldAsRemoved(phoneID: String, padID: String) throws {
+        // Arrange - enough videos for the guard to look at them
+        func lists(_ id: String, _ video: String) -> SyncLists {
+            .of(["Cars", "Trains", "Boats"].map { .sync("\(id)-\($0)", $0, videos: (0..<12).map { "\(video)\($0)" }, selected: $0 == "Cars") })
+        }
+        let (phone, pad) = (device("phone", lists(phoneID, "v")), device("pad", lists(padID, "w")))
+        try phone.turnOn(.merge)
+        try pad.turnOn(.merge)
+        pad.cloud.receive()
+        try pad.cycle(foreign: .merge)
+
+        // Act
+        phone.cloud.receive()
+        try phone.cycle()
+
+        // Assert
+        #expect(phone.log.last == "apply")
+        try settle(phone, pad)
+        for device in [phone, pad] {
+            #expect(device.lists.presets.map(\.name).sorted() == ["Boats", "Cars", "Trains"])
+            #expect(device.lists.presets.allSatisfy { $0.videoNames.count == 24 })
+            #expect(device.lists.presets.first(where: \.isSelected)?.name == "Cars")
+        }
+    }
+
+    /// A preset that is deleted is no joined one, only because another one has its name.
+    @Test
+    func aDeletedPreset_isNotTakenForAJoinedOne() throws {
+        let (phone, pad) = try pair(.of([.sync("p", "New", videos: ["1", "2"]), .sync("q", "New", videos: ["1"]), .sync("r", "New")]))
+        pad.remove(.preset("p"))
+        pad.remove(.preset("r"))
+        try pad.cycle()
+        phone.cloud.receive()
+        try phone.cycle()
+        #expect(phone.lastHold?.removes.presetsRemoved == ["New", "New"])
+        #expect(phone.lastHold?.removes.presetsJoined == [])
     }
 
     // MARK: - Large removals
@@ -444,6 +583,52 @@ struct SyncCycleTests {
         try phone.cycle(answer: .keep)
         try settle(phone, pad)
         for device in [phone, pad] { #expect(device.lists.sameContent(as: before)) }
+    }
+
+    /// Videos were taken out of a preset, then it was deleted, and both arrive together.
+    @Test
+    func keepThem_alsoBringsBackWhatHadLeftADeletedPreset() throws {
+        let (phone, pad) = try pair(.of([.sync("p", "Cars", videos: ["1", "2", "3"], collections: ["c", "d"], selected: true), .sync("q", "Trains", videos: ["4"])]))
+        let before = phone.lists
+        for removal in [SyncRemoval.video("1", preset: "p"), .video("2", preset: "p"), .collection("c", preset: "p"), .preset("p"), .preset("q")] {
+            pad.remove(removal)
+        }
+        try pad.cycle()
+        phone.cloud.receive()
+        try phone.cycle()
+        #expect(phone.log.last == "hold")
+
+        try phone.cycle(answer: .keep)
+        try settle(phone, pad)
+
+        for device in [phone, pad] { #expect(device.lists.sameContent(as: before)) }
+    }
+
+    /// What a cycle has removed before it was killed counts too.
+    @Test(arguments: 1...4)
+    func theGuard_remembersWhatAKilledCycleRemoved(save: Int) throws {
+        // Arrange
+        let (phone, pad) = try pair(.of(favorites: (0..<20).map { "item-\($0)" }))
+        for number in 0..<10 { pad.remove(.favorite("item-\(number)")) }
+        try pad.cycle()
+        phone.cloud.receive()
+        phone.killAfter = phone.saves + save
+        _ = try? phone.cycle()
+        phone.killAfter = nil
+
+        // Act
+        for number in 10..<19 { pad.remove(.favorite("item-\(number)")) }
+        try pad.cycle()
+        phone.cloud.receive()
+        try phone.cycle()
+
+        // Assert
+        #expect(phone.log.last == "hold")
+        #expect(phone.lists.favorites.count >= 10)
+        let held = try #require(phone.lastHold)
+        #expect(held.removes.favoritesRemoved + held.already.count == 19)
+        try phone.cycle(answer: .keep)
+        #expect(phone.lists.favorites.count == 20)
     }
 
     /// The pieces of one removal count together, in whatever order they come.

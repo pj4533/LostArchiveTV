@@ -101,6 +101,7 @@ final class ICloudSync: ObservableObject {
     var hasCycled = false
     private var hasRoom = true
     private var isOverQuota = false
+    private let pageCache = SyncPageCache()
     private var lastWrite: ContinuousClock.Instant?
     /// When parts of another library were first seen in this launch
     private var foreignSince: ContinuousClock.Instant?
@@ -188,7 +189,8 @@ final class ICloudSync: ObservableObject {
 
     func sceneIsActive() {
         guard readMemory(), isOn else { return }
-        cloud?.synchronize()
+        // Opened before the first cycle, so that a changed account is told before anything is written
+        connect()?.synchronize()
         wakeUp(after: timing.activation)
     }
 
@@ -336,10 +338,10 @@ final class ICloudSync: ObservableObject {
         var copy: Copy?
         if answer == .remove {
             copy = Copy(kind: .choice, reason: SyncTexts.Reason.removal)
-        } else if changes.removesSomething {
+        } else if changes.removesSomething || !changes.presetsJoined.isEmpty {
             let today = now().formatted(.iso8601.year().month().day())
             // Small removals come all the time, so the copy of the day is enough for them
-            if !changes.presetsRemoved.isEmpty || changes.removals.count >= 10 || newMemory.lastCopyDay != today {
+            if !changes.presetsRemoved.isEmpty || !changes.presetsJoined.isEmpty || changes.removals.count >= 10 || newMemory.lastCopyDay != today {
                 copy = Copy(kind: .routine, reason: SyncTexts.Reason.removal)
                 newMemory.lastCopyDay = today
             }
@@ -357,6 +359,7 @@ final class ICloudSync: ObservableObject {
         hold = nil
         looking?.cancel()
         offer = nil
+        delete(newMemory.outdated(in: reading))
         write(pages, of: newMemory, isUrgent: isUrgent)
 
         let foreign = reading.foreign(Set(newMemory.libraries))
@@ -455,16 +458,22 @@ final class ICloudSync: ObservableObject {
 
     /// Saves new lists and what sync knows then, in the order that makes it harmless to be stopped anywhere.
     private func carryOut(_ new: SyncLists, instead old: SyncLists, memory newMemory: SyncMemory, copy: Copy?) throws {
-        if !new.sameStored(as: old) {
-            // Says what is coming. After a kill, that is then not taken for something the user has added.
-            if var before = memory {
-                before.incoming = newMemory.state
-                guard save(before) else { throw Failure.notSaved }
-            }
-            if let copy { try keepCopy(copy.kind, reason: copy.reason) }
-            try saveLists(new, state: newMemory.state)
+        guard let before = memory, !new.sameStored(as: old) else {
+            guard save(newMemory) else { throw Failure.notSaved }
+            return
         }
-        guard save(newMemory) else { throw Failure.notSaved }
+        // Before anything says what is coming: without a copy it must not come
+        if let copy { try keepCopy(copy.kind, reason: copy.reason) }
+        guard save(before.expecting(newMemory)) else { throw Failure.notSaved }
+        do {
+            try saveLists(new, state: newMemory.state)
+            guard save(newMemory) else { throw Failure.notSaved }
+        } catch {
+            // The user is told that nothing was changed
+            try? saveLists(old, state: before.state)
+            save(before, evenInMemoryOnly: true)
+            throw error
+        }
     }
 
     func saveLists(_ new: SyncLists, state: SyncState) throws {
@@ -490,7 +499,8 @@ final class ICloudSync: ObservableObject {
 
     /// What iCloud had, before the lists of this device take its place.
     func keepCopy(of sets: [DeviceSet]) throws {
-        let lists = sets.state.lists(keeping: SyncLists(presets: [], favorites: []))
+        // With the texts and the playing preset of this device, for when it is put back
+        let lists = sets.state.lists(keeping: self.lists)
         do {
             try files.keepCopy(presets: JSONEncoder().encode(lists.presets), favorites: JSONEncoder().encode(lists.favorites),
                                useDefault: nil, kind: .choice, reason: SyncTexts.Reason.cloud(kind: kind), now: now())
@@ -561,22 +571,32 @@ final class ICloudSync: ObservableObject {
     }
 
     func reading(_ cloud: CloudStore) -> CloudReading {
-        CloudReading(values: cloud.values(), prefix: prefix)
+        CloudReading(values: cloud.values(), prefix: prefix, cache: pageCache)
     }
 
     private func encoded(_ pages: [Int: SyncPage], of memory: SyncMemory) throws -> [String: Data] {
         try pages.reduce(into: [:]) { $0[SyncKey.page($1.key, of: memory.device, prefix: prefix)] = try SyncPageCoder.data($1.value) }
     }
 
-    func fits(_ pages: [Int: SyncPage], of memory: SyncMemory) -> Bool {
+    func fits(_ pages: [Int: SyncPage], of memory: SyncMemory, without outdated: [DeviceSet] = []) -> Bool {
         guard let cloud, let values = try? encoded(pages, of: memory) else { return false }
-        return reading(cloud).hasRoom(for: values)
+        return reading(cloud).hasRoom(for: values, without: outdated)
+    }
+
+    /// Removes old sets of this device, see `SyncMemory.outdated`.
+    private func delete(_ sets: [DeviceSet]) {
+        guard let cloud, !sets.isEmpty else { return }
+        for key in sets.flatMap({ $0.keys(prefix: prefix) }) { cloud.set(nil, forKey: key) }
+        cloud.synchronize()
+        logger.info("Deleted \(sets.count) old sets of this device")
     }
 
     /// Writes pages of this device and reads them back. Nothing says so when iCloud doesn't take a value.
     ///
-    /// - Parameter isUrgent: Doesn't wait until some time has passed since the last write
-    func write(_ pages: [Int: SyncPage], of memory: SyncMemory, isUrgent: Bool) {
+    /// - Parameters:
+    ///   - isUrgent: Doesn't wait until some time has passed since the last write
+    ///   - outdated: Sets to delete once the pages are there
+    func write(_ pages: [Int: SyncPage], of memory: SyncMemory, isUrgent: Bool, replacing outdated: [DeviceSet] = []) {
         guard let cloud else { return }
         guard !pages.isEmpty else {
             hasRoom = true
@@ -586,7 +606,7 @@ final class ICloudSync: ObservableObject {
             let rest = timing.writeGap - (ContinuousClock.now - lastWrite) / .seconds(1)
             guard rest <= 0 else { return wakeUp(after: rest) }
         }
-        guard let values = try? encoded(pages, of: memory), reading(cloud).hasRoom(for: values) else {
+        guard let values = try? encoded(pages, of: memory), reading(cloud).hasRoom(for: values, without: outdated) else {
             logger.error("No room in iCloud for \(pages.count) pages")
             hasRoom = false
             return
@@ -596,6 +616,7 @@ final class ICloudSync: ObservableObject {
         cloud.synchronize()
         let present = cloud.values()
         hasRoom = values.allSatisfy { present[$0.key] == $0.value }
+        if hasRoom { delete(outdated) }
         logger.info("Wrote \(values.count) pages with \(values.values.reduce(0) { $0 + $1.count }) bytes, kept: \(self.hasRoom)")
     }
 
@@ -606,10 +627,12 @@ final class ICloudSync: ObservableObject {
             logger.info("\(keys.count) values arrived")
             // Another device may have made room
             deliver(keys: keys, isInitial: false)
+            lookAgainIfWaiting()
         case .initialDownload:
             logger.info("The first download has arrived")
             sawInitialDownload = true
             deliver(keys: [], isInitial: true)
+            lookAgainIfWaiting()
         case .quota:
             logger.error("iCloud has no room")
             isOverQuota = true

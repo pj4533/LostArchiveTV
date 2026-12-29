@@ -26,6 +26,17 @@ struct SyncWindow: Codable, Equatable {
         videos = Dictionary(lists.presets.map { ($0.id, $0.savedIdentifiers.count) }, uniquingKeysWith: max)
         removed = []
     }
+
+    /// A preset that goes on under another id keeps its number.
+    mutating func follow(_ joins: [String: String]) {
+        for (old, target) in joins where videos[target] == nil { videos[target] = videos[old] }
+    }
+
+    /// Some can be in here already: a cycle that was stopped is done again.
+    mutating func add(_ removals: [SyncRemoval]) {
+        let known = Set(removed)
+        removed += removals.filter { !known.contains($0) }
+    }
 }
 
 enum SyncPause: String, Codable {
@@ -63,6 +74,8 @@ struct SyncMemory: Codable, Equatable {
     var window: SyncWindow?
     /// Ids that this installation used before
     var retired: [DeviceID] = []
+    /// Those of them under which there may be newer pages than this device has read. They are never deleted.
+    var unread: [DeviceID] = []
     /// The last day on which a copy was made because of small removals
     var lastCopyDay: String?
 }
@@ -74,7 +87,7 @@ extension SyncMemory {
         self.init(isOn: true, device: device, vendor: vendor, state: outcome.state, incoming: nil,
                   libraries: sets.libraries.union([UUID().uuidString]).sorted(),
                   resetSeen: reset, window: SyncWindow(lists: outcome.lists, now: now),
-                  retired: earlier?.retired ?? [], lastCopyDay: earlier?.lastCopyDay)
+                  retired: earlier?.retired ?? [], unread: earlier?.unread ?? [], lastCopyDay: earlier?.lastCopyDay)
         if let old = earlier?.device, old != device, !retired.contains(old) { retired.append(old) }
     }
 
@@ -84,6 +97,16 @@ extension SyncMemory {
         incoming = nil
         libraries = sets.libraries.union(libraries).sorted()
         window = SyncWindow(lists: outcome.lists, now: now)
+    }
+
+    /// What to save before the lists of `next` are saved. After a kill, `next` is then carried out:
+    /// what it brings is no edit of the user, its answer is not asked for again, and its removals are counted.
+    func expecting(_ next: SyncMemory) -> SyncMemory {
+        var memory = self
+        memory.incoming = next.state
+        memory.libraries = next.libraries
+        memory.window = next.window
+        return memory
     }
 
     /// The lists, the pages in iCloud and the copies all stay.
@@ -115,8 +138,28 @@ extension SyncMemory {
         return pages
     }
 
+    /// Old sets of this installation that iCloud no longer needs. Each time sync is turned on leaves one behind.
+    ///
+    /// Only when everything in them is also in the present pages, and those were seen again after they were written.
+    func outdated(in reading: CloudReading) -> [DeviceSet] {
+        guard hasPublished, let own = reading.sets[device], own.isComplete else { return [] }
+        return outdated(in: reading, besides: own.state, libraries: own.libraries)
+    }
+
+    /// The same for pages that are about to be written. Only for when there is no room for them otherwise.
+    func outdatedByNextPages(in reading: CloudReading) -> [DeviceSet] {
+        outdated(in: reading, besides: state, libraries: Set(libraries))
+    }
+
+    private func outdated(in reading: CloudReading, besides state: SyncState, libraries: Set<String>) -> [DeviceSet] {
+        Set(retired).subtracting(unread + [device]).sorted().compactMap { reading.sets[$0] }.filter { set in
+            set.isComplete && set.libraries.isSubset(of: libraries) && state.joined(set.state) == state
+        }
+    }
+
     fileprivate mutating func useNewDevice(_ id: DeviceID) {
         if !retired.contains(device) { retired.append(device) }
+        unread.append(device)
         device = id
         hasPublished = false
     }
@@ -205,22 +248,25 @@ enum SyncCycle {
 
         var window = memory.window ?? SyncWindow(lists: lists, now: now)
         if abs(now.timeIntervalSince(window.since)) > windowLength { window = SyncWindow(lists: lists, now: now) }
-        var removes = SyncChanges(from: lists, to: new)
+        let joins = merged.joins(from: lists, to: new)
+        var removes = SyncChanges(from: lists, to: new, joins: joins)
         switch answer {
         case .keep:
             for removal in removes.removals + window.removed { merged.revive(removal, ticker: &ticker) }
             new = merged.lists(keeping: lists)
-            removes = SyncChanges(from: lists, to: new)
+            removes = SyncChanges(from: lists, to: new, joins: merged.joins(from: lists, to: new))
             window = SyncWindow(lists: new, now: now)
         case .remove:
             window = SyncWindow(lists: new, now: now)
         case nil:
+            window.follow(joins)
             if isLarge(removes, in: window) {
                 memory.window = window
-                let hold = SyncHold(removes: removes, already: window.removed, from: kinds(of: mine, besides: memory.device, that: removes))
+                let waiting = Set(removes.removals)
+                let hold = SyncHold(removes: removes, already: window.removed.filter { !waiting.contains($0) }, from: kinds(of: mine, besides: memory.device, that: removes))
                 return .hold(hold, memory: memory)
             }
-            window.removed += removes.removals
+            window.add(removes.removals)
         }
         memory.window = window
 

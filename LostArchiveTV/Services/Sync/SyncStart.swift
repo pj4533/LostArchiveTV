@@ -26,7 +26,7 @@ struct SyncChanges: Equatable {
     // Names of presets
     var presetsAdded: [String] = []
     var presetsRemoved: [String] = []
-    /// Two presets of the same name that became one. `SyncStart` fills this in.
+    /// Two presets of the same name that became one
     var presetsJoined: [String] = []
     var presetsChanged: [String] = []
     // Only in presets that stay
@@ -40,18 +40,25 @@ struct SyncChanges: Equatable {
     var favoritesChanged = 0
     /// By the id of the preset
     var videosRemovedByPreset: [String: Int] = [:]
+    /// Everything that goes. With a preset, that is also each thing in it: it can have a removal of its own.
     var removals: [SyncRemoval] = []
 
-    init(from old: SyncLists, to new: SyncLists) {
+    /// - Parameter joins: Presets that go on under another id, see `SyncState.joins`. They are not removed.
+    init(from old: SyncLists, to new: SyncLists, joins: [String: String] = [:]) {
         let before = old.presetContents
         let after = new.presetContents
-        presetsAdded = new.presets.filter { before[$0.id] == nil }.map(\.name)
+        let targets = Set(joins.values)
+        presetsAdded = new.presets.filter { before[$0.id] == nil && !targets.contains($0.id) }.map(\.name)
+        presetsJoined = old.presets.filter { joins[$0.id] != nil }.map(\.name)
 
         for preset in old.presets {
             guard let was = before[preset.id] else { continue }
-            guard let now = after[preset.id] else {
+            let id = joins[preset.id] ?? preset.id
+            guard let now = after[id] else {
                 presetsRemoved.append(preset.name)
-                removals.append(.preset(preset.id))
+                removals.append(.preset(id))
+                removals += was.videos.keys.sorted().map { .video($0, preset: id) }
+                removals += was.collections.sorted().map { .collection($0, preset: id) }
                 continue
             }
             if was != now { presetsChanged.append(now.name) }
@@ -62,9 +69,9 @@ struct SyncChanges: Equatable {
             videosRemoved += lostVideos.count
             collectionsAdded += now.collections.subtracting(was.collections).count
             collectionsRemoved += lostCollections.count
-            if !lostVideos.isEmpty { videosRemovedByPreset[preset.id] = lostVideos.count }
-            removals += lostVideos.sorted().map { .video($0, preset: preset.id) }
-            removals += lostCollections.sorted().map { .collection($0, preset: preset.id) }
+            if !lostVideos.isEmpty { videosRemovedByPreset[id] = lostVideos.count }
+            removals += lostVideos.sorted().map { .video($0, preset: id) }
+            removals += lostCollections.sorted().map { .collection($0, preset: id) }
         }
 
         let favoritesBefore = old.favoriteContents
@@ -105,6 +112,14 @@ struct SyncPreview {
     var othersInMyLibrary: Bool
     /// Everything that the numbers were made from. An answer only counts while this is unchanged.
     var basis: Data
+
+    /// What the user can pick from. A choice that gives the same as merging is left out.
+    var offered: [SyncChoice] {
+        guard let merged = outcomes[.merge]?.lists else { return [] }
+        return SyncChoice.allCases.filter { choice in
+            choice == .merge || outcomes[choice].map { !$0.lists.sameContent(as: merged) } ?? false
+        }
+    }
 }
 
 enum SyncDecision {
@@ -125,8 +140,9 @@ enum SyncStart {
     ///   - mine: What the library of this device knows. Empty while sync is off.
     ///   - isFirst: Sync is being turned on
     ///   - alfWasDeleted: The user deleted the ALF preset on this device at some time
+    ///   - isAnswer: False when the user is not asked
     static func apply(_ choice: SyncChoice, lists: SyncLists, cloud: SyncState, mine: SyncState, isFirst: Bool,
-                      seeds: SyncState.Seeds, alfWasDeleted: Bool, device: DeviceID, now: Date) -> SyncOutcome {
+                      seeds: SyncState.Seeds, alfWasDeleted: Bool, isAnswer: Bool = true, device: DeviceID, now: Date) -> SyncOutcome {
         var state = cloud.joined(mine)
         var ticker = Ticker(after: state, now: now, device: device)
         let pairing = Pairing(lists: lists, cloud: cloud, mine: mine, folds: choice != .useCloud)
@@ -144,9 +160,13 @@ enum SyncStart {
         switch choice {
         case .merge:
             for fold in pairing.folds { state.fold(fold.other, into: fold.target, ticker: &ticker) }
+            // Nothing may go, also when another device answers with "Use iCloud" at the same time. The price: something that
+            // was deleted there, and is still shown here, comes back.
+            if isAnswer, !isFirst { state.addAgain(pairing.renamed(cloudLists), ticker: &ticker) }
             state.absorb(pairing.lists, base: mine, incoming: nil, ticker: &ticker, everything: isFirst, seeds: seeds)
         case .useCloud:
-            state.absorb(cloudLists, base: SyncState(), incoming: nil, ticker: &ticker, everything: false, seeds: .keep)
+            // Added again first, like below: the other side may be choosing the same
+            state.absorb(cloudLists, base: SyncState(), incoming: nil, ticker: &ticker, everything: !isFirst, seeds: .keep)
             state.match(cloudLists, renaming: false, ticker: &ticker)
         case .useDevice:
             for fold in pairing.folds { state.fold(fold.other, into: fold.target, ticker: &ticker) }
@@ -156,7 +176,10 @@ enum SyncStart {
         }
 
         let result = state.lists(keeping: pairing.lists)
-        var here = SyncChanges(from: pairing.lists, to: result)
+        var before = pairing.lists
+        // Presets that the app has made by itself are nothing that the user could miss
+        if seeds == .leaveOut { before.presets.removeAll { SyncSeed.isUntouched($0) && !state.hasPreset($0.id) } }
+        var here = SyncChanges(from: before, to: result)
         var elsewhere = SyncChanges(from: pairing.renamed(cloudLists), to: result)
         here.presetsJoined = pairing.joined
         elsewhere.presetsJoined = pairing.joined
@@ -175,9 +198,9 @@ enum SyncStart {
 
         let cloud = sets.state
         let cloudLists = cloud.lists(keeping: SyncLists(presets: [], favorites: []))
-        func outcome(_ choice: SyncChoice, seeds: SyncState.Seeds = .keep) -> SyncOutcome {
+        func outcome(_ choice: SyncChoice, seeds: SyncState.Seeds = .keep, isAnswer: Bool = true) -> SyncOutcome {
             apply(choice, lists: lists, cloud: cloud, mine: mine, isFirst: isFirst, seeds: seeds,
-                  alfWasDeleted: alfWasDeleted, device: device, now: now)
+                  alfWasDeleted: alfWasDeleted, isAnswer: isAnswer, device: device, now: now)
         }
         func ask(_ choices: [SyncChoice], isIncomplete: Bool) -> SyncDecision {
             let decided = Set(sets.map(\.device)).union([device])
@@ -195,8 +218,8 @@ enum SyncStart {
         if isIncomplete(sets, in: reading) { return ask([.merge], isIncomplete: true) }
 
         let pairing = Pairing(lists: lists, cloud: cloud, mine: mine, folds: true)
-        if pairing.lists.sameContent(as: pairing.renamed(cloudLists)) { return .same(outcome(.merge)) }
-        if lists.isNothing { return .takeCloud(outcome(.merge, seeds: .leaveOut)) }
+        if pairing.lists.sameContent(as: pairing.renamed(cloudLists)) { return .same(outcome(.merge, isAnswer: false)) }
+        if lists.isNothing { return .takeCloud(outcome(.merge, seeds: .leaveOut, isAnswer: false)) }
         return ask(SyncChoice.allCases, isIncomplete: false)
     }
 

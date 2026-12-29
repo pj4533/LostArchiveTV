@@ -5,20 +5,6 @@
 
 import SwiftUI
 
-extension SyncPreview {
-    /// What the user can pick from. A choice that takes nothing away is the same as merging.
-    var offered: [SyncChoice] {
-        SyncChoice.allCases.filter { choice in
-            guard let outcome = outcomes[choice] else { return false }
-            switch choice {
-            case .merge: return true
-            case .useCloud: return outcome.here.removesSomething
-            case .useDevice: return outcome.elsewhere.removesSomething
-            }
-        }
-    }
-}
-
 /// What was found in iCloud, and what to do with it. Nothing changes before the user has answered here.
 struct SyncChoiceView: View {
     @ObservedObject var sync: ICloudSync
@@ -148,6 +134,8 @@ struct SyncChoiceView: View {
                 }
             } header: {
                 Text("Choose What to Keep")
+            } footer: {
+                if let missing = SyncTexts.missing(in: preview, kind: sync.kind) { Text(missing) }
             }
 
             if let outcome = preview.outcomes[choice] { changes(outcome) }

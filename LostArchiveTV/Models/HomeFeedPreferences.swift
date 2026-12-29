@@ -319,8 +319,10 @@ final class HomeFeedPreferences: @unchecked Sendable {
             : SavedList.load(UserSelectedIdentifier.self, forKey: Self.legacyIdentifiersKey, from: defaults)
         
         if presets.isEmpty && !shouldUseDefaultCollections() {
-            // The custom feed needs a preset, even an empty one
+            // The custom feed needs a preset, even an empty one. After the last preset was deleted, every device that syncs
+            // makes this one, so it has to be the same on all of them.
             insertPreset(FeedPreset(
+                id: hasMigratedIdentifiers ? SyncSeed.currentID : UUID().uuidString,
                 name: Self.migratedPresetName,
                 enabledCollections: legacyEnabledCollections ?? [],
                 savedIdentifiers: identifiers,

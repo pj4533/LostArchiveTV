@@ -223,13 +223,38 @@ struct ICloudSyncTests {
         await phone.turnOn()
         #expect(phone.asks == .nothingFound)
         try await pad().startAlone()
-        phone.cloud.receive()
+        phone.cloud.receive(notice: false)
 
         phone.sync.startWithThisDevice()
 
         #expect(phone.asks == .question)
         #expect(phone.sync.status == .off)
         #expect(phone.cloud.writes.isEmpty)
+    }
+
+    /// The screen says to wait, so it has to go on by itself.
+    @Test
+    func whatArrivesWhileTheUserWaits_isAskedAbout() async throws {
+        let phone = try phone()
+        await phone.turnOn()
+        #expect(phone.asks == .nothingFound)
+        try await pad().startAlone()
+
+        phone.cloud.receive(Array(account.values.keys.sorted().prefix(3)))
+        await eventually("A part is shown") { phone.asks == .incomplete }
+        phone.cloud.receive()
+        await eventually("The question is asked") { phone.asks == .question }
+
+        #expect(phone.sync.status == .off)
+        #expect(phone.cloud.writes.isEmpty)
+    }
+
+    /// Whether anything gets to iCloud is not known: without an account, nothing does.
+    @Test
+    func startingAlone_doesNotSayThatAnythingIsInICloud() async throws {
+        let phone = try phone()
+        try await phone.startAlone()
+        #expect(phone.sync.notice == "Sync is on. 2 presets and 3 favorites from this iPhone will be sent to iCloud.")
     }
 
     /// The first download is slow, and arrives in pieces.
@@ -265,6 +290,28 @@ struct ICloudSyncTests {
         #expect(phone.disk.presets == before.presets)
         #expect(phone.disk.files.isEmpty)
         #expect(phone.cloud.writes.isEmpty)
+    }
+
+    /// When iCloud was filled by turning sync on again and again, turning it on once more makes room.
+    @Test
+    func oldSetsOfThisDevice_canNotKeepSyncFromBeingTurnedOn() async throws {
+        let phone = try phone()
+        try await phone.startAlone()
+        for _ in 0..<3 {
+            phone.sync.turnOff()
+            await phone.turnOn()
+        }
+        phone.sync.turnOff()
+        let sets = CloudReading(values: account.values, prefix: syncTestPrefix).sets.keys.count
+        #expect(sets == 4)
+        account.store(Data(count: CloudReading.byteLimit - account.values.reduce(0) { $0 + $1.key.utf8.count + $1.value.count } - 100), forKey: "x")
+        phone.cloud.receive()
+
+        await phone.turnOn()
+
+        #expect(phone.sync.status == .on)
+        #expect(Set(CloudReading(values: account.values, prefix: syncTestPrefix).sets.keys) == [try #require(phone.memory?.device)])
+        #expect(phone.lists.sameContent(as: phoneLists))
     }
 
     @Test
@@ -615,6 +662,26 @@ struct ICloudSyncTests {
         #expect(!sent().hasFavorite("f1"))
     }
 
+    /// The account was changed while the app did not run. The notice comes when the store is opened, and has to be heard before the first cycle.
+    @Test
+    func anotherAccount_isNoticedBeforeTheFirstCycleOfALaunch() async throws {
+        var timing = SyncedApp.quick
+        timing.activation = 0.1
+        let phone = try phone(timing: timing)
+        try await phone.startAlone()
+        let other = FakeAccount()
+        phone.cloud.onChange = nil
+        phone.cloud.download(from: other)
+        phone.launch()
+
+        phone.sync.sceneIsActive()
+        phone.cloud.onChange?(.account)
+
+        await always("Nothing of this device gets into the other account", for: 0.4) { other.values.isEmpty }
+        #expect(phone.sync.status == .paused(.account))
+        #expect(phone.lists.sameContent(as: phoneLists))
+    }
+
     @Test
     func checkingAnotherAccount_asks_andCancellingKeepsThePause() async throws {
         let (phone, _) = try await pair()
@@ -811,6 +878,84 @@ struct ICloudSyncTests {
         #expect(pad.lists.named("Cars").count == 1)
     }
 
+    /// Both devices still ask, and the user answers on both.
+    @Test
+    func usingICloudOnBothDevices_emptiesNeither() async throws {
+        let phone = try phone(), pad = try pad()
+        try await phone.startAlone()
+        try await pad.startAlone()
+        phone.receiveAndCycle()
+        pad.receiveAndCycle()
+
+        phone.sync.choose(.useCloud, basis: try #require(phone.preview).basis)
+        pad.sync.choose(.useCloud, basis: try #require(pad.preview).basis)
+        exchange(phone, pad)
+
+        #expect(phone.lists.sameContent(as: pad.lists))
+        #expect(phone.lists.favoriteNames == ["both", "f1", "f2", "g1"])
+        #expect(Set(phone.lists.presets.map(\.name)) == ["Cars", "Trains", "Boats"])
+    }
+
+    /// The screen says that nothing was changed. So nothing may be changed later either.
+    @Test(arguments: SyncChoice.allCases)
+    func anAnswerThatFailed_isForgotten(choice: SyncChoice) async throws {
+        // Arrange
+        let phone = try phone(), pad = try pad()
+        try await phone.startAlone()
+        try await pad.startAlone()
+        phone.receiveAndCycle()
+        let before = phone.disk, memory = phone.memory
+        let copies = phone.folder.appendingPathComponent("copies"), aside = phone.folder.appendingPathComponent("aside")
+        try FileManager.default.moveItem(at: copies, to: aside)
+        try Data().write(to: copies)
+
+        // Act
+        phone.sync.choose(choice, basis: try #require(phone.preview).basis)
+        #expect(phone.asks == .failed(.noCopy))
+        #expect(phone.memory == memory)
+        try FileManager.default.removeItem(at: copies)
+        try FileManager.default.moveItem(at: aside, to: copies)
+        phone.sync.cancelOffer()
+        phone.sync.cycle(.timer)
+
+        // Assert
+        #expect(phone.asks == .question)
+        #expect(phone.disk.presets == before.presets)
+        #expect(phone.disk.favorites == before.favorites)
+    }
+
+    /// The lists were saved, and then what sync knows can't be.
+    @Test
+    func anAnswerThatFailsHalfWay_isTakenBack() async throws {
+        // Arrange
+        let phone = try phone(), pad = try pad()
+        try await phone.startAlone()
+        try await pad.startAlone()
+        phone.receiveAndCycle()
+        let before = phone.lists
+        let file = phone.folder.appendingPathComponent("memory.json")
+        let good = try Data(contentsOf: file)
+        phone.defaults.onSave = {
+            guard (try? Data(contentsOf: file)) != nil else { return }
+            try? FileManager.default.removeItem(at: file)
+            try? FileManager.default.createDirectory(at: file.appendingPathComponent("in the way"), withIntermediateDirectories: true)
+        }
+
+        // Act
+        phone.sync.choose(.useCloud, basis: try #require(phone.preview).basis)
+        phone.defaults.onSave = nil
+
+        // Assert
+        #expect(phone.asks == .failed(.notSaved))
+        #expect(phone.lists.sameStored(as: before))
+        try FileManager.default.removeItem(at: file)
+        try good.write(to: file)
+        phone.sync.cancelOffer()
+        #expect(phone.asks == .question)
+        #expect(phone.lists.sameStored(as: before))
+        #expect(phone.memory?.incoming == nil)
+    }
+
     @Test
     func anOldAnswerAboutAnotherLibrary_changesNothing() async throws {
         let phone = try phone(), pad = try pad()
@@ -916,6 +1061,54 @@ struct ICloudSyncTests {
         #expect(phone.copies.contains { $0.presets == now.presets && $0.favorites == now.favorites })
         exchange(pad)
         #expect(pad.lists.favoriteNames == ["both", "g1"])
+    }
+
+    /// Which preset is playing is the choice of the device, also in a copy of what iCloud had.
+    @Test
+    func aCopyOfICloud_keepsThePlayingPreset() async throws {
+        let pad = try pad(.of([.alf(SyncSeed.alfID, selected: true), .sync("p2", "Trains", videos: ["w"])], dated: ["g1"]))
+        let phone = try phone(.of([.sync("p2", "Trains", videos: ["v"], selected: true)], dated: ["f1"]))
+        try await pad.startAlone()
+        try await phone.join(.useDevice)
+
+        try phone.sync.putBack(try #require(phone.copies.first { $0.reason.contains("from iCloud") }))
+
+        #expect(phone.lists.named("ALF").count == 1)
+        #expect(phone.preferences.getSelectedPreset()?.id == "p2")
+    }
+
+    /// Without the default feed the app needs a preset, and makes one at each launch without any. All devices have to make the same one.
+    @Test
+    func afterTheLastPresetIsDeleted_thereIsOnlyOneNewOne() async throws {
+        let lists = SyncLists.of([.sync("p", "Cars", videos: ["v"], selected: true)], dated: ["f"])
+        let phone = try phone(lists), pad = try pad(lists)
+        for app in [phone, pad] { app.preferences.setUseDefaultCollections(false) }
+        try await phone.startAlone()
+        try await pad.join()
+        exchange(phone, pad)
+
+        phone.preferences.deletePreset(withId: "p")
+        exchange(phone, pad)
+        for _ in 0..<2 {
+            phone.launch()
+            pad.launch()
+            exchange(phone, pad)
+        }
+
+        for app in [phone, pad] { #expect(app.lists.presets.map(\.name) == ["Current"]) }
+
+        // It is deleted as well, made again, and used
+        phone.preferences.deletePreset(withId: SyncSeed.currentID)
+        exchange(phone, pad)
+        phone.launch()
+        pad.launch()
+        exchange(phone, pad)
+        #expect(phone.preferences.addVideo(UserSelectedIdentifier(id: "w", identifier: "w", title: "w", collection: "test", fileCount: 1), toPreset: SyncSeed.currentID))
+        exchange(phone, pad)
+        for app in [phone, pad] {
+            #expect(app.lists.presets.map(\.name) == ["Current"])
+            #expect(app.lists.presets.first?.videoNames == ["w"])
+        }
     }
 
     private func sent() -> SyncState {

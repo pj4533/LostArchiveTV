@@ -4,6 +4,7 @@ struct BaseFeedView<Item: FeedItem, ViewModel: BaseFeedViewModel<Item>>: View {
     @ObservedObject var viewModel: ViewModel
     
     var emptyStateView: AnyView
+    @State private var places = RowPlaces<Item.ID>()
     
     init(viewModel: ViewModel, emptyStateView: AnyView) {
         self.viewModel = viewModel
@@ -75,6 +76,7 @@ struct BaseFeedView<Item: FeedItem, ViewModel: BaseFeedViewModel<Item>>: View {
                     .accessibilityAction { viewModel.selectItem(item) }
                     .onAppear { viewModel.itemAppeared(item) }
                     .onDisappear { viewModel.itemDisappeared(item) }
+                    .placed(item.id, in: places)
                     .listRowBackground(Color.black)
             }
             
@@ -97,6 +99,7 @@ struct BaseFeedView<Item: FeedItem, ViewModel: BaseFeedViewModel<Item>>: View {
             }
         }
         .listStyle(.plain)
+        .keepsPlaces(of: viewModel.items.map(\.id), in: places, isOn: viewModel.keepsPlace)
         .refreshable {
             await viewModel.refreshItems()
         }

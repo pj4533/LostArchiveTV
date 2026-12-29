@@ -38,7 +38,13 @@ struct ICloudSyncView: View {
     @ObservedObject var sync: ICloudSync
     @State private var showsOffer = false
     @State private var copyToPutBack: SyncCopy?
-    @State private var putBackFailed = false
+    @State private var putBackResult: PutBackResult?
+    /// The removal that is being confirmed, with the numbers that are on screen
+    @State private var removalToConfirm: SyncHold?
+
+    private enum PutBackResult {
+        case done, failed
+    }
 
     private var isAsking: Bool { sync.offer != nil }
 
@@ -71,7 +77,8 @@ struct ICloudSyncView: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             sync.loadCopies()
-            if sync.status == .choose { showsOffer = true }
+            // The system builds this screen again when the text size changes, also while it is asking
+            if sync.status == .choose || isAsking { showsOffer = true }
         }
         .onChange(of: sync.status) { _, status in
             if status == .choose { showsOffer = true }
@@ -88,16 +95,34 @@ struct ICloudSyncView: View {
         ), presenting: copyToPutBack) { copy in
             Button("Cancel", role: .cancel) {}
             Button("Put Back", role: .destructive) {
-                do { try sync.putBack(copy) } catch { putBackFailed = true }
+                do {
+                    try sync.putBack(copy)
+                    putBackResult = .done
+                } catch {
+                    putBackResult = .failed
+                }
             }
         } message: { copy in
             Text("The presets and favorites on this \(sync.kind) are replaced by \(SyncTexts.counts(copy.counts)). What you have now is kept as another copy. iCloud Sync turns off, so nothing changes on your other devices.")
         }
-        .alert("The copy could not be put back", isPresented: $putBackFailed) {
+        // The list may be scrolled down to the copies, where the notice can't be seen
+        .alert(putBackResult == .failed ? "The Copy Could Not Be Put Back" : "The Copy Was Put Back", isPresented: Binding(
+            get: { putBackResult != nil }, set: { if !$0 { putBackResult = nil } }
+        ), presenting: putBackResult) { _ in
             Button("OK") {}
-        } message: {
-            Text("Nothing was changed. Check that this \(sync.kind) has free space.")
+        } message: { result in
+            Text(result == .done ? "iCloud Sync is off. You can turn it on again above."
+                : "Nothing was changed. Check that this \(sync.kind) has free space.")
         }
+        .alert("Remove Here Too?", isPresented: Binding(
+            get: { removalToConfirm != nil }, set: { if !$0 { removalToConfirm = nil } }
+        ), presenting: removalToConfirm) { asked in
+            Button("Cancel", role: .cancel) {}
+            Button("Remove", role: .destructive) {
+                // More may have arrived. Then the new numbers are on screen.
+                if sync.hold == asked { sync.answerHold(remove: true) }
+            }
+        } message: { Text(SyncTexts.confirmation($0, kind: sync.kind)) }
     }
 
     // MARK: - Sections
@@ -108,6 +133,7 @@ struct ICloudSyncView: View {
                 Label(explanation, systemImage: "exclamationmark.triangle")
             }
             if let notice = sync.notice { Text(notice) }
+            if sync.status == .on, sync.others.isEmpty { Text(SyncTexts.alone(kind: sync.kind)) }
 
             LabeledContent("On this \(sync.kind)", value: SyncTexts.counts(sync.lists.counts))
             ForEach(sync.others) { other in
@@ -144,7 +170,7 @@ struct ICloudSyncView: View {
         Section {
             Text(SyncTexts.hold(hold, kind: sync.kind))
             Button("Keep Them") { sync.answerHold(remove: false) }
-            Button("Remove Here Too", role: .destructive) { sync.answerHold(remove: true) }
+            Button("Remove Here Too", role: .destructive) { removalToConfirm = hold }
         } header: {
             Text("Your Choice")
         }

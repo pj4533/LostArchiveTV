@@ -18,6 +18,9 @@ enum SyncSeed {
     /// The id of the ALF preset, the same on every device
     static let alfID = "alf-preset"
     static let alfVideo = "ALF-The-Complete-Series"
+    /// The id of the empty "Current" that the app makes when the last preset was deleted. The same on every device, or each
+    /// device would send one of its own.
+    static let currentID = "current-preset"
 
     static func isALF(_ preset: FeedPreset) -> Bool {
         preset.id == alfID || (preset.name == "ALF" && preset.savedIdentifiers.contains { $0.identifier == alfVideo })
@@ -31,6 +34,9 @@ enum SyncSeed {
     static func isEmptyCurrent(_ preset: FeedPreset) -> Bool {
         preset.name == "Current" && preset.enabledCollections.isEmpty && preset.savedIdentifiers.isEmpty
     }
+
+    /// The app made it, and the user has put nothing into it
+    static func isUntouched(_ preset: FeedPreset) -> Bool { isUntouchedALF(preset) || isEmptyCurrent(preset) }
 }
 
 /// Something that leaves a list.
@@ -39,6 +45,14 @@ enum SyncRemoval: Codable, Hashable {
     case video(String, preset: String)
     case collection(String, preset: String)
     case favorite(String)
+
+    /// The preset that it is, or that it is in
+    var presetID: String? {
+        switch self {
+        case .preset(let id), .video(_, let id), .collection(_, let id): id
+        case .favorite: nil
+        }
+    }
 }
 
 // MARK: - Comparing Lists
@@ -110,9 +124,7 @@ extension SyncLists {
     }
 
     /// Whether the user has put nothing into these lists yet
-    var isNothing: Bool {
-        favorites.isEmpty && presets.allSatisfy { SyncSeed.isUntouchedALF($0) || SyncSeed.isEmptyCurrent($0) }
-    }
+    var isNothing: Bool { favorites.isEmpty && presets.allSatisfy(SyncSeed.isUntouched) }
 }
 
 // MARK: - Changing a State
@@ -163,7 +175,7 @@ extension SyncState {
         case .skipKnown:
             if SyncSeed.isUntouchedALF(preset), presets[key] != nil, !isKnown { return }
         case .leaveOut:
-            if SyncSeed.isUntouchedALF(preset) || SyncSeed.isEmptyCurrent(preset), !hasPreset(key) { return }
+            if SyncSeed.isUntouched(preset), !hasPreset(key) { return }
         }
 
         let earlier = [base.presets[key], incoming?.presets[key]].compactMap { $0 }
@@ -233,6 +245,33 @@ extension SyncState {
             guard favorites[identifier]?.presence.isPresent == false else { return }
             favorites[identifier]?.presence.add(ticker.next())
         }
+    }
+
+    /// Adds everything in `lists` again, which the state must know. A removal that has not seen this can't take it then.
+    mutating func addAgain(_ lists: SyncLists, ticker: inout Ticker) {
+        for preset in lists.presets {
+            for name in preset.enabledCollections { presets[preset.id]?.collections[name]?.add(ticker.next()) }
+            for video in preset.savedIdentifiers { presets[preset.id]?.videos[video.identifier]?.presence.add(ticker.next()) }
+            presets[preset.id]?.presence.add(ticker.next())
+        }
+        for favorite in lists.favorites { favorites[favorite.identifier]?.presence.add(ticker.next()) }
+    }
+
+    /// Presets of `old` that go on in `new` under another id: another device has joined two of the same name (`fold`).
+    /// The one that stays then knows everything that was in the other. By old id.
+    func joins(from old: SyncLists, to new: SyncLists) -> [String: String] {
+        let left = Set(new.presets.map(\.id))
+        var joins: [String: String] = [:]
+        for preset in old.presets where !left.contains(preset.id) {
+            let isEmpty = preset.enabledCollections.isEmpty && preset.savedIdentifiers.isEmpty
+            let name = Self.comparable(preset.name)
+            joins[preset.id] = new.presets.first { other in
+                guard Self.comparable(other.name) == name, let entry = presets[other.id], entry.isEmpty == isEmpty else { return false }
+                return preset.savedIdentifiers.allSatisfy { entry.videos[$0.identifier] != nil }
+                    && preset.enabledCollections.allSatisfy { entry.collections[$0] != nil }
+            }?.id
+        }
+        return joins
     }
 
     /// Joins two presets. The target gets what only the other one has, as new additions, and then the other one goes.

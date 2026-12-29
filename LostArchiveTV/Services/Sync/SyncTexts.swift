@@ -74,6 +74,17 @@ enum SyncTexts {
         return lines.joined(separator: " ")
     }
 
+    /// Why a choice is not there. Nil when all are.
+    static func missing(in preview: SyncPreview, kind: String) -> String? {
+        let lines = [
+            preview.offered.contains(.useCloud) ? nil
+                : "“\(title(.useCloud, kind: kind))” is not offered, because everything on this \(kind) is also in iCloud. “Merge Both” gives you exactly what is in iCloud.",
+            preview.offered.contains(.useDevice) ? nil
+                : "“\(title(.useDevice, kind: kind))” is not offered, because everything in iCloud is also on this \(kind). “Merge Both” gives iCloud exactly what is on this \(kind)."
+        ].compactMap { $0 }
+        return lines.isEmpty ? nil : lines.joined(separator: " ")
+    }
+
     private static func changesDetails(_ changes: SyncChanges) -> Bool {
         changes.favoritesChanged > 0 || !changes.presetsChanged.isEmpty
     }
@@ -95,23 +106,36 @@ enum SyncTexts {
 
     static func done(_ changes: SyncChanges) -> String {
         let added = added(changes), removed = removed(changes)
-        switch (added.isEmpty, removed.isEmpty) {
-        case (true, true): return "Sync is on. Nothing had to be changed here."
-        case (false, true): return "Added from iCloud: \(added)."
-        case (true, false): return "Removed here: \(removed)."
-        case (false, false): return "Added from iCloud: \(added). Removed here: \(removed)."
-        }
+        let sentences = [added.isEmpty ? nil : "Added from iCloud: \(added).",
+                         changes.presetsJoined.isEmpty ? nil : "Joined presets with the same name: \(names(changes.presetsJoined)).",
+                         removed.isEmpty ? nil : "Removed here: \(removed)."].compactMap { $0 }
+        return sentences.isEmpty ? "Sync is on. Nothing had to be changed here." : sentences.joined(separator: " ")
+    }
+
+    /// Nothing was found, and this device has begun. Whether anything gets to iCloud is not known.
+    static func started(_ counts: SyncCounts, kind: String) -> String {
+        "Sync is on. \(self.counts(counts)) from this \(kind) will be sent to iCloud."
+    }
+
+    /// While no other device was seen, nothing shows that sync works.
+    static func alone(kind: String) -> String {
+        "No other device has been seen yet. Check that this \(kind) is signed in to iCloud, and turn on iCloud Sync on your other device."
     }
 
     /// A large removal that was held back.
     static func hold(_ hold: SyncHold, kind: String) -> String {
         let from = hold.from.isEmpty ? "Another device" : "Your \(list(hold.from))"
-        let already = SyncCounts(presets: hold.already.filter { if case .preset = $0 { true } else { false } }.count,
-                                 favorites: hold.already.filter { if case .favorite = $0 { true } else { false } }.count)
-        let gone = list([part(already.presets, "preset"), part(already.favorites, "favorite")])
+        let gonePresets = Set(hold.already.compactMap { if case .preset(let id) = $0 { id } else { nil } })
+        let goneVideos = hold.already.filter { if case .video(_, let id) = $0 { !gonePresets.contains(id) } else { false } }.count
+        let goneFavorites = hold.already.filter { $0.presetID == nil }.count
+        let gone = list([part(gonePresets.count, "preset"), part(goneFavorites, "favorite"), part(goneVideos, "video")])
         let presets = hold.removes.presetsRemoved.isEmpty ? "" : " Presets: \(names(hold.removes.presetsRemoved))."
         return "\(from) removed \(removed(hold.removes)). They are still on this \(kind).\(presets)"
             + (gone.isEmpty ? "" : " \(gone) went before that. “Keep Them” brings these back too.")
+    }
+
+    static func confirmation(_ hold: SyncHold, kind: String) -> String {
+        "This removes \(removed(hold.removes)) from this \(kind). A copy is kept on this \(kind)."
     }
 
     static func failure(_ failure: ICloudSync.Failure, kind: String) -> String {

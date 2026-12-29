@@ -282,6 +282,46 @@ extension QueueSuites.PlayerAccessibilityTests {
         await always("and nothing beside it", for: 0.5) { list(in: window)?.bounds.width == 1210 }
     }
 
+    /// Another device can add favorites while somebody reads the list.
+    @Test
+    func favorites_stayInTheirPlace_whenOthersComeAboveThem() async throws {
+        // Arrange - more than one page
+        let favorites = try FavoritesManager.isolated()
+        for number in (0..<30).reversed() { favorites.addFavorite(.test("old\(number)")) }
+        let model = FavoritesFeedViewModel(favoritesManager: favorites, favoritesViewModel: FavoritesViewModel(favoritesManager: favorites))
+        let window = try openWindow(FavoritesFeedView(viewModel: model), size: nil)
+        defer { close(window) }
+        @MainActor func find(in view: UIView) -> UICollectionView? { view as? UICollectionView ?? view.subviews.lazy.compactMap { find(in: $0) }.first }
+        @MainActor func top(of name: String) -> CGFloat? {
+            elements(in: window).first { $0.accessibilityLabel?.contains("Title \(name),") == true }?.accessibilityFrame.minY
+        }
+        try await withAccessibility {
+            await eventually("the list is there") { top(of: "old0") != nil }
+            let list = try #require(find(in: window))
+            list.contentOffset.y += 730
+            await eventually("scrolled") { top(of: "old8") != nil && top(of: "old0") == nil }
+            try await Task.sleep(for: .seconds(0.5))
+            let shown = try #require((0..<30).map { "old\($0)" }.first { (top(of: $0) ?? 0) > list.adjustedContentInset.top })
+            let place = try #require(top(of: shown))
+
+            // Act - more than a page comes, and a row that is not on screen goes
+            for number in 0..<25 { favorites.addFavorite(.test("new\(number)")) }
+            favorites.removeFavorite(.test("old1"))
+
+            // Assert
+            await eventually("they are in the list") { model.items.contains { $0.cachedVideo.identifier == "new0" } }
+            await eventually("\(shown) is where it was") { top(of: shown).map { abs($0 - place) < 2 } ?? false }
+            await always("and stays there", for: 0.5) { top(of: shown).map { abs($0 - place) < 2 } ?? false }
+
+            // At the top, what is new is to be seen
+            list.setContentOffset(CGPoint(x: 0, y: -list.adjustedContentInset.top), animated: false)
+            await eventually("at the top") { top(of: "new24") != nil }
+            try await Task.sleep(for: .seconds(0.5))
+            favorites.addFavorite(.test("newest"))
+            await eventually("the newest is shown") { (top(of: "newest") ?? -1) > 0 }
+        }
+    }
+
     // MARK: - Keyboard
 
     @Observable @MainActor

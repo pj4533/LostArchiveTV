@@ -271,6 +271,9 @@ struct SyncStartTests {
         #expect(outcome.lists.presets.map(\.name) == ["Trains"])
         #expect(outcome.lists.presets.map(\.isSelected) == [true])
         #expect(outcome.lists.favoriteNames == ["f"])
+        // The user has never seen them, and must not read that something was removed
+        #expect(!outcome.here.removesSomething)
+        #expect(outcome.here.presetsAdded.count == 1 && outcome.here.favoritesAdded == 1)
 
         // One that has something is asked, and Merge brings ALF back
         var used = fresh

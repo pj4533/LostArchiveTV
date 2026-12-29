@@ -56,6 +56,31 @@ struct ListFeedSourceTests {
         #expect(source.descriptor(before: c)?.identifier.identifier == "b")
     }
 
+    /// Another device can take the current entry off the list and add others at the top, all at once.
+    @Test
+    func anEntryThatIsGone_isFoundByWhatCameAfterIt() throws {
+        var items = identifiers(["a", "b", "c", "d", "e"])
+        let source = ListFeedSource(items: { items })
+        func neighbours(_ position: FeedPosition) -> [String?] {
+            [source.descriptor(before: position), source.descriptor(after: position, context: FeedContext())].map { $0?.identifier.identifier }
+        }
+        let b = try #require(source.position(at: 1)), e = try #require(source.position(at: 4))
+
+        items = identifiers(["new1", "new2", "a", "c", "d", "e"])
+        source.itemsDidChange()
+        #expect(neighbours(b) == ["a", "c"])
+        // Then what came after it goes too, and the end of the list
+        items = identifiers(["new3", "new1", "new2", "a", "d"])
+        source.itemsDidChange()
+        #expect(neighbours(b) == ["a", "d"])
+        #expect(source.descriptor(before: e)?.identifier.identifier == "d")
+        #expect(source.descriptor(after: e, context: FeedContext())?.position == FeedPosition(index: 0, identifier: "new3", lap: 1))
+        // It comes back somewhere else
+        items = identifiers(["b", "a", "d"])
+        source.itemsDidChange()
+        #expect(source.descriptor(after: b, context: FeedContext())?.identifier.identifier == "a")
+    }
+
     @Test
     func nextPage_isRequestedEarly_andTheListDoesNotWrapWhileItLoads() async throws {
         var items = identifiers(["a", "b", "c", "d", "e"])

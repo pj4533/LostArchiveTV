@@ -24,6 +24,16 @@ extension ICloudSync {
         beginLooking { $0.lookAgain() }
     }
 
+    /// The user was told to wait for more. It has come, or a part of it.
+    func lookAgainIfWaiting() {
+        guard !isActive else { return }
+        switch offer {
+        case .nothingFound: keepWaiting()
+        case .ask(let preview) where preview.isIncomplete: keepWaiting()
+        case .ask, .looking, .failed, nil: break
+        }
+    }
+
     private func lookAgain() {
         // Sync may be on and paused, and its library may be back
         if isOn, let memory, let cloud, !reading(cloud).mine(Set(memory.libraries)).isEmpty {
@@ -120,7 +130,7 @@ extension ICloudSync {
         guard found.sets.isEmpty, !found.reading.needsNewerApp else { return decideStart() }
         let outcome = SyncStart.apply(.merge, lists: lists, cloud: SyncState(), mine: SyncState(), isFirst: true, seeds: .keep,
                                       alfWasDeleted: preferences.alfWasDeleted, device: found.device, now: now())
-        start(outcome, found, choice: nil, notice: "\(SyncTexts.counts(outcome.lists.counts)) from this \(kind) are now in iCloud.")
+        start(outcome, found, choice: nil, notice: SyncTexts.started(outcome.lists.counts, kind: kind))
     }
 
     /// - Parameter basis: That of the numbers that the user has seen
@@ -142,8 +152,10 @@ extension ICloudSync {
         let new = SyncMemory(turningOn: outcome, after: memory, device: found.device, vendor: vendor(), joining: found.sets,
                              reset: found.reading.reset, now: now())
         let pages = new.pages(besides: found.reading, kind: kind, now: now())
+        // Otherwise old sets could fill iCloud for good: they are normally deleted while sync is on
+        let outdated = fits(pages, of: new) ? [] : new.outdatedByNextPages(in: found.reading)
         do {
-            guard fits(pages, of: new) else { throw Failure.noRoom }
+            guard fits(pages, of: new, without: outdated) else { throw Failure.noRoom }
             let isFirst = !files.copies().contains { $0.kind == .first }
             try keepCopy(isFirst ? .first : .choice, reason: SyncTexts.Reason.before(choice, kind: kind))
             if choice == .useDevice { try keepCopy(of: found.sets) }
@@ -159,7 +171,7 @@ extension ICloudSync {
         hasNewNumbers = false
         offer = nil
         status = .on
-        write(pages, of: new, isUrgent: true)
+        write(pages, of: new, isUrgent: true, replacing: outdated)
         showStatus()
         self.notice = notice
         showOthers(in: found.reading, of: new)

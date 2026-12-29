@@ -39,17 +39,23 @@ Neither the keys nor the format may change. A new field is optional, and nil mea
 
 A device gets a new id each time sync is turned on, when a backup was put onto another device, and when one of its own confirmed pages is missing. So old marks can't touch what the user has just decided, and nothing is written over that was not read.
 
+The set of an earlier id of this device is deleted once the present pages are confirmed and contain all of it (`SyncMemory.outdated`). A set that was found missing or damaged, or that may belong to the phone a backup came from, is never deleted (`unread`). When there is no room to turn sync on, the old sets of this device don't count, and go as soon as the new pages were read back.
+
+Reading a page costs time on the main thread, so `SyncPageCache` keeps what was read, by its bytes.
+
 ## The order of the saves
 
 Whoever carries out `SyncStep.apply` has to keep this order. `ICloudSync.carryOut` does it, and `SimulatedDevice` in the tests of the core.
 
-1. If the lists change: save the memory with `incoming` set to the new state, and with the old `state`.
-2. If something is removed: keep a copy. Without a copy nothing is changed.
+1. If something is removed or joined: keep a copy. Without a copy nothing is changed.
+2. If the lists change: save what is coming (`SyncMemory.expecting`). This is the old memory with the new state as `incoming`, and with the libraries and the window of the guard.
 3. Save the presets, then the favorites.
 4. Save the new memory.
-5. Write the pages, and read them back.
+5. Delete old sets of this device, write the pages, and read them back.
 
-An answer about another library (`SyncMemory.adopt`) needs the same order. Without step 1, a kill between 3 and 4 makes things that have just arrived look like additions of the user. When they are deleted elsewhere, they come back.
+An answer about another library (`SyncMemory.adopt`) has the same order. When a step fails there, the lists and the memory are taken back, because the user reads that nothing was changed.
+
+Without step 2, a kill between 3 and 4 makes things that have just arrived look like additions of the user. When they are deleted elsewhere, they come back. Without the libraries in it, the same question is asked again after a kill, and "Merge Both" then carries out half of the first answer. Without the window, the guard forgets what was just removed.
 
 A deletion of the user is noted with `SyncMemory.note` after its list was saved.
 
@@ -57,11 +63,19 @@ A deletion of the user is noted with `SyncMemory.note` after its list was saved.
 
 1. The app looks in iCloud, for up to 15 seconds, and longer when the first download arrives. Nothing is written.
 2. Nothing found: the user can start with this device or keep waiting. What arrives later is asked about.
-3. Something found: Merge Both, Use iCloud or Use This iPhone, each with the exact numbers of what it adds and removes. A choice that removes nothing is not offered, because it is the same as merging. A device without own presets and favorites takes what is there, and equal lists are not asked about.
+3. Something found: Merge Both, Use iCloud or Use This iPhone, each with the exact numbers of what it adds and removes. A choice with the same result as merging is not offered, and the screen says why. A device without own presets and favorites takes what is there, and equal lists are not asked about.
 4. An answer only counts for the numbers that were on screen. If something has changed, the user sees the new ones.
 5. A copy of both lists is kept before anything changes. "Use This iPhone" also keeps a copy of what iCloud had.
 
 Two devices that both started alone have two libraries. Then the first one that sees the other asks the same question. Its status is "Needs Your Choice", and an orange dot is on the Settings button.
+
+Both devices can answer at the same moment. Then both answers count, and nothing goes that one of them keeps: "Merge Both" and "Use iCloud" add again what they keep. So "Use iCloud" on both devices ends with everything from both. Only "Use This iPhone" removes something on the other side.
+
+## Presets with the same name
+
+Merging joins two presets with the same name. One id goes, and what was in it goes on under the other. On another device this looks like a removed preset, so `SyncState.joins` looks for a preset with the same name that knows everything the removed one had. Such a preset is not counted as removed, neither by the guard nor in the texts. A copy is still kept.
+
+When the default feed is off and no preset is left, the app makes a preset "Current" at its launch. It has the same id on all devices (`SyncSeed.currentID`), so there is only one.
 
 ## While it is on
 
@@ -77,7 +91,16 @@ Settings shows the copies on this device, and a tap puts one back. That turns sy
 
 ## Large removals
 
-More than half of the presets (from 2), of the favorites (from 10) or of the videos of one preset (from 10) within a day is held until the user answers. Everything that arrived that day counts together, so it does not matter in how many pieces it comes. Up to half can be gone by then. "Keep Them" brings that back too.
+More than half of the presets (from 2), of the favorites (from 10) or of the videos of one preset (from 10) within a day is held until the user answers. Everything that arrived that day counts together, so it does not matter in how many pieces it comes. Up to half can be gone by then. "Keep Them" brings that back too, with everything that was in a removed preset.
+
+## Known limits
+
+- A backup from just before a sync, put back on the same device: something that was deleted between the two can come back.
+- A backup from before the first confirmation of a device's pages, put back while the store is still empty: the device writes over its own newer pages. What only these said is lost in iCloud, but not on devices that have read it.
+- Another account that was signed in while the app did not run is noticed when the system says so at the launch. If it doesn't, the store looks like one that was emptied.
+- Sets of a deleted app stay in iCloud. Nothing shows that nobody uses them any more.
+- When the pages of a merge arrive one after the other, a joined preset can look like a removed one for a moment. The question goes away with the rest of the pages.
+- When "Merge Both" is answered while a deletion on the other side is still on its way, the deleted item comes back. The answer says that it keeps everything.
 
 ## Signing
 

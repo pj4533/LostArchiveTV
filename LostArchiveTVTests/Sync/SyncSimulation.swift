@@ -31,6 +31,7 @@ final class SimulatedDevice {
     var killAfter: Int?
     private(set) var saves = 0
     private(set) var savesOfLists = 0
+    private(set) var setsDeleted: Set<String> = []
     /// What the last cycle or start did, for tests
     private(set) var log: [String] = []
     private(set) var lastHold: SyncHold?
@@ -159,6 +160,11 @@ final class SimulatedDevice {
         case .apply(let lists, let memory, let removes, let pages, let question):
             log.append("apply")
             try apply(lists, memory: memory, removes: removes)
+            for key in memory.outdated(in: reading).flatMap({ $0.keys(prefix: syncTestPrefix) }) {
+                setsDeleted.insert(String(key.dropLast(2)))
+                cloud.set(nil, forKey: key)
+                try saved()
+            }
             try write(pages)
             try decide(question, answer: foreign)
         }
@@ -168,8 +174,8 @@ final class SimulatedDevice {
     private func apply(_ lists: SyncLists, memory new: SyncMemory, removes: SyncChanges) throws {
         if savesMemoryFirst { try save { $0.memory = new } }
         if !lists.sameStored(as: disk.lists) {
-            if !forgetsIncoming, !savesMemoryFirst { try save { $0.memory?.incoming = new.state } }
             if removes.removesSomething { try save { $0.copies.append($0.lists) } }
+            if !forgetsIncoming, !savesMemoryFirst { try save { $0.memory = $0.memory?.expecting(new) } }
             try saveLists(lists)
         }
         if disk.memory != new { try save { $0.memory = new } }
@@ -191,7 +197,7 @@ final class SimulatedDevice {
         let reading = self.reading
         memory.adopt(outcome, joining: reading.foreign(Set(memory.libraries)), now: now())
         try save { $0.copies.append($0.lists) }
-        if !forgetsIncoming { try save { $0.memory?.incoming = outcome.state } }
+        if !forgetsIncoming { try save { $0.memory = $0.memory?.expecting(memory) } }
         try saveLists(outcome.lists)
         try save { $0.memory = memory }
         try write(memory.pages(besides: reading, kind: kind, now: now()))
@@ -285,6 +291,8 @@ struct SyncSimulation {
         var kept = Set(devices.flatMap { items($0.lists) })
         var deleted = Set<String>()
         var unclear = Set<String>()
+        /// What devices knew after an answer about another library
+        var answers: [(device: DeviceID, state: SyncState)] = []
         var snapshots: [(owner: Int, disk: SimulatedDevice.Disk)] = []
         var next = 0
 
@@ -341,6 +349,11 @@ struct SyncSimulation {
                 guard let favorite = device.lists.favorites.randomElement(using: &random)?.identifier else { break }
                 device.remove(.favorite(favorite))
                 deleted.insert(favorite)
+                // Another device has just answered with Merge to keep this one, and nobody here knows
+                let seen = device.disk.memory?.state.favorites[favorite]?.presence
+                if answers.contains(where: { answer in
+                    (answer.state.favorites[favorite]?.presence.added[answer.device] ?? 0) > max(seen?.added[answer.device] ?? 0, seen?.removed[answer.device] ?? 0)
+                }) { unclear.insert(favorite) }
                 kept.remove(favorite)
             case 22..<30:
                 guard let preset = device.lists.presets.randomElement(using: &random) else { break }
@@ -400,7 +413,14 @@ struct SyncSimulation {
                 device.cloud.receive(keys, age: random.chance(20) ? Int.random(in: 1...4, using: &random) : 0)
                 let trigger: SyncTrigger = random.chance(50) ? .launch : .notice(keys: keys)
                 let answer = choice()
+                let steps = device.log.count
                 try use(device) { try device.cycle(trigger, answer: .remove, foreign: answer, waits: false) }
+                // Merge was answered while something was still shown that is deleted elsewhere. It says that it keeps everything.
+                if device.log.dropFirst(steps).contains(where: { ["foreign ask", "foreign incomplete"].contains($0) }) {
+                    let coming = device.disk.memory?.incoming ?? device.disk.memory?.state ?? SyncState()
+                    unclear.formUnion(deleted.intersection(items(coming.plainLists)))
+                    answers.append((device.device, coming))
+                }
             }
         }
 
